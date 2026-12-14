@@ -126,7 +126,7 @@ export class FlightCamera {
     const jet = f.kind !== 'cub'
     // Match the rendered airframe, including angle of attack. Mouse look
     // stays relative to the aircraft even while inverted or going vertical.
-    quat.rotateX(view, f.orientation, f.alpha)
+    quat.copy(view, f.orientation)
     if (pilot) {
       vec3.transformQuat(eye, [0, jet ? 1.35 : 0.65, jet ? -4 : -1], view)
       quat.rotateY(view, view, -this.yaw)

@@ -497,7 +497,6 @@ test('both cameras stay aligned with the airframe throughout a pitching barrel r
     const framing = (time: number) => {
       camera.update(f, pilot ? 'pilot' : 'chase', time, world, 0)
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
-      mat4.rotateX(model, model, f.alpha)
       mat4.multiply(model, camera.matrix, model)
       // The chase distance changes with speed, but its direction stays fixed.
       const offset = mat4.getTranslation(vec3.create(), model)
