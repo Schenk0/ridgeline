@@ -1,0 +1,159 @@
+import { mat4, quat, vec3 } from 'gl-matrix'
+import type { Flight } from './flight.ts'
+import { clamp, surface, type World } from './terrain.ts'
+
+const ahead = [0, 0, -1] as const
+const above = [0, 1, 0] as const
+const rest = 1.1
+
+export type CameraMode = 'chase' | 'pilot' | 'cinematic'
+
+export class FlightCamera {
+  readonly eye = vec3.create()
+  readonly forward = vec3.create()
+  readonly up = vec3.create()
+  private readonly view = quat.create()
+  readonly matrix = mat4.create()
+  private readonly delta = quat.create()
+  private readonly axis = vec3.create()
+  private lastFlight?: Flight
+  private lastTime = 0
+  private yaw = 0
+  private pitch = 0
+  private targetYaw = 0
+  private targetPitch = 0
+  private idle = 0
+  private distance = 1
+  private targetDistance = 1
+  private shot?: { x: number; y: number; z: number; cut: number }
+  private angle = 0
+  flybyFov = 0
+
+  zoom(factor: number) {
+    this.targetDistance = clamp(this.targetDistance * factor, 0.65, 6)
+  }
+
+  look(dx: number, dy: number) {
+    // Restart at the current view if the player interrupts the return.
+    if (this.idle > rest) {
+      this.targetYaw = this.yaw
+      this.targetPitch = this.pitch
+    }
+    this.idle = 0
+    this.targetYaw = clamp(this.targetYaw + dx, -Math.PI, Math.PI)
+    this.targetPitch = clamp(this.targetPitch - dy, -1.16, 1.52)
+  }
+
+  center() {
+    this.yaw = this.pitch = this.targetYaw = this.targetPitch = this.idle = 0
+    this.shot = undefined
+  }
+
+  private updateLook(dt: number) {
+    this.idle += dt
+    const t = clamp((this.idle - rest) / 1.8)
+    const remaining = 1 - t * t * (3 - 2 * t)
+    const smoothing = 1 - Math.exp(-18 * dt)
+    this.yaw += (this.targetYaw * remaining - this.yaw) * smoothing
+    this.pitch += (this.targetPitch * remaining - this.pitch) * smoothing
+  }
+
+  // Minimum camera elevation for the entire sight line to clear the terrain.
+  private clearance(f: Flight, world: World, dx: number, dz: number, margin = 32) {
+    const steps = Math.ceil(Math.hypot(dx, dz) / 32)
+    let floor = surface(world, f.x + dx, f.z + dz) + margin
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps
+      const ground = surface(world, f.x + dx * t, f.z + dz * t)
+      floor = Math.max(floor, f.y + (ground + Math.min(7, t * margin) - f.y) / t)
+    }
+    return floor
+  }
+
+  private flyby(f: Flight, time: number, world: World) {
+    const x = f.x + f.originX,
+      z = f.z + f.originZ
+    const { eye, forward, up } = this
+    let shot = this.shot
+    const radius = f.profile.chase
+    if (
+      !shot ||
+      time >= shot.cut ||
+      Math.hypot(shot.x - x, shot.z - z) < radius ||
+      shot.y < this.clearance(f, world, shot.x - x, shot.z - z)
+    ) {
+      // Vary the side, height and length of successive passes. Keep the
+      // camera in absolute coordinates as the flight origin rolls over.
+      const angle = this.angle++ % 4
+      const lead = Math.min(2.35 + angle * 0.18, 1150 / Math.max(1, f.speed))
+      const travel = Math.max(4 * radius, f.speed * lead)
+      const offset = (angle % 2 ? -1 : 1) * (radius * 1.8 + travel * (angle < 2 ? 0.16 : 0.32))
+      const dx = f.forward[0] * travel + Math.cos(f.heading) * offset
+      const dz = f.forward[2] * travel + Math.sin(f.heading) * offset
+      const y = f.y + f.forward[1] * travel + travel * [0.18, 0.045, 0.36, -0.095][angle]
+      shot = {
+        x: x + dx,
+        z: z + dz,
+        y: Math.max(y, this.clearance(f, world, dx, dz) + 12),
+        cut: time + 2.1 * lead,
+      }
+      this.shot = shot
+    }
+    vec3.set(eye, shot.x - f.originX, shot.y, shot.z - f.originZ)
+    vec3.set(forward, f.x - eye[0], f.y - eye[1], f.z - eye[2])
+    // Let the plane grow in frame on approach without losing the wings.
+    this.flybyFov = 2 * Math.atan(0.018 + (0.68 * radius) / vec3.length(forward))
+    vec3.normalize(forward, forward)
+    vec3.cross(up, forward, above)
+    vec3.normalize(up, vec3.cross(up, up, forward))
+    mat4.lookAt(this.matrix, eye, [f.x, f.y, f.z], up)
+  }
+
+  update(f: Flight, mode: CameraMode, time: number, world: World, impactTime: number) {
+    if (f !== this.lastFlight) {
+      this.center()
+      this.distance = this.targetDistance = 1
+    } else {
+      const dt = time - this.lastTime
+      this.updateLook(dt)
+      this.distance += (this.targetDistance - this.distance) * (1 - Math.exp(-10 * dt))
+    }
+    this.lastTime = time
+    this.lastFlight = f
+    if (mode === 'cinematic') return this.flyby(f, time, world)
+    const pilot = mode === 'pilot'
+    const { view, eye, axis, delta, up, forward } = this
+    const jet = f.kind !== 'cub'
+    // Match the rendered airframe, including angle of attack. Mouse look
+    // stays relative to the aircraft even while inverted or going vertical.
+    quat.rotateX(view, f.orientation, f.alpha)
+    if (pilot) {
+      vec3.transformQuat(eye, [0, jet ? 1.35 : 0.65, jet ? -4 : -1], view)
+      quat.rotateY(view, view, -this.yaw)
+      quat.rotateX(view, view, this.pitch - 0.075)
+    } else {
+      const arm = this.distance * f.profile.chase * (0.95 + 0.08 * clamp(f.speed / f.profile.top))
+      quat.rotateY(view, view, -this.yaw)
+      quat.rotateX(view, view, this.pitch - 0.48 * clamp((this.distance - 1) / 5))
+      vec3.transformQuat(eye, [0, arm * (jet ? 0.39 : 0.3), arm], view)
+      quat.rotateX(view, view, jet ? -0.219 : -0.145)
+    }
+    if (f.status === 'crashed') eye[1] += Math.sin(impactTime * 35) * Math.exp(-impactTime * 6) * 1.3
+    const floor = this.clearance(f, world, eye[0], eye[2], 1.45)
+    if (eye[1] + f.y < floor) {
+      // Keep the plane framed when the orbit would put the eye underground.
+      vec3.normalize(axis, eye)
+      eye[1] = floor - f.y
+      if (!pilot) {
+        vec3.normalize(forward, eye)
+        quat.rotationTo(delta, axis, forward)
+        quat.multiply(view, delta, view)
+      }
+    }
+    vec3.add(eye, eye, [f.x, f.y, f.z])
+    vec3.transformQuat(forward, ahead, view)
+    vec3.transformQuat(up, above, view)
+    mat4.fromRotationTranslation(this.matrix, view, eye)
+    mat4.invert(this.matrix, this.matrix)
+  }
+}

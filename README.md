@@ -1,0 +1,59 @@
+# Ridgeline
+
+Ridgeline is a browser flight simulator with a procedurally generated world. Follow a river through an alpine valley, practice landing at a mountain airfield, or pause over a ridge to see how rainfall carved the terrain below.
+
+![A yellow bush plane following a winding river between forested slopes and rocky peaks in Ridgeline](docs/alpine-valley.jpg)
+
+## Run locally
+
+Use Node.js 24, pnpm 11 and a browser with WebGL 2 and hardware acceleration enabled.
+
+```sh
+git clone https://github.com/Schenk0/ridgeline.git
+cd ridgeline
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **`dist/Ridgeline.html`** directly in your browser. The file includes the simulator, shaders and sound. It needs no server, map downloads or API keys.
+
+## First flight
+
+You start on the runway in an F-22 Raptor. Hold **Shift** to add power. When the prompt changes to **Pull back to take off**, hold **S** to lift the nose. Press **G** to retract the gear once airborne.
+
+For the flight pictured above, open **Flight settings**, choose **Bush plane** and **Alpine valley**, then click **Fly**. The plane follows the river until you take control. Press **P** to hand it back to the guide.
+
+| Action | Controls |
+| --- | --- |
+| Pitch down / up, roll left / right | W / S, A / D or arrow keys |
+| Rudder left / right | Q / E |
+| Increase / decrease throttle | Shift / Ctrl |
+| Brake, toggle jet landing gear | Hold B, press G |
+| Restart in a bush plane, SR-71 Blackbird or F-22 Raptor | 1, 2 or 3 |
+| Open the map, practice a landing | M, L |
+| Cycle cameras, toggle cinematic flybys | C, K |
+| Look around, zoom in chase view | Move the mouse, scroll |
+| Hide instruments, toggle sound | H, T |
+| Pause, restart | Space, R |
+
+On a touchscreen, drag to steer. With a gamepad, use the left stick to fly, the bumpers for rudder and the triggers for throttle.
+
+## Explore the terrain
+
+Press **V** to pause the flight and open **God view**. Try **Explore → River valley**, then choose the **Erosion & deposition** overlay. Switch between **Before** and **After** to see where water cut into the valley and where sediment collected. Press **O** to hide the overlay or **[** and **]** to cycle through layers.
+
+Drag to pan, scroll to zoom and right-drag to orbit. Press **V** again to resume. Generating terrain with a new seed or erosion setting restarts the flight.
+
+## How it works
+
+- [Terrain](src/terrain.ts) generates nearby tiles from a seed and replaces them as you fly. Returning to the same coordinates recreates the same landscape.
+- [Watersheds](src/watershed.ts), [erosion](src/erosion.ts) and [climate](src/climate.ts) shape riverbeds, rain shadows and forests. [God view](src/overlays.ts) exposes the fields behind the scenery.
+- The [WebGL 2 renderer](src/renderer.ts) draws a detailed mesh near the camera and coarser terrain toward the horizon. The [shaders](src/shaders.ts) add rock, snow, vegetation and water.
+- The [flight model](src/flight.ts) tracks each aircraft's orientation, lift, drag and stall behavior. [Landing checks](src/landing.ts) sample the surface under the wheels.
+- [Web Audio](src/audio.ts) synthesizes the engine, wind, alerts and music in the browser.
+
+## Contributing
+
+Run `pnpm test` for the simulation and terrain tests and `pnpm build` for the TypeScript checks and standalone build. For a rendering change, include a screenshot and the terrain seed so others can compare the same view.
+
+When [reporting a bug](https://github.com/Schenk0/ridgeline/issues/new), include your browser, aircraft, starting location and steps to reproduce it. For terrain issues, include the seed and coordinates shown in God view.

@@ -1,0 +1,612 @@
+import { airportNetwork, approachStart, localPoint, runwayNumber, sectorSize } from '../src/airports.ts'
+import { relief } from '../src/relief.ts'
+import { smooth } from '../src/noise.ts'
+import { mat4, vec3 } from 'gl-matrix'
+import { FlightCamera } from '../src/camera.ts'
+import { layers } from '../src/overlays.ts'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  N,
+  mountains,
+  generatePage,
+  pageRows,
+  pageIndex,
+  pageRegion,
+  createWorld,
+  tile,
+  pages,
+  cell,
+  pendingPages,
+  river,
+  survey,
+  size,
+  ground,
+  sample,
+  biome,
+} from '../src/terrain.ts'
+import { Flight, input, departure } from '../src/flight.ts'
+import { plant, hitsTree } from '../src/forest.ts'
+const world = mountains(458)
+const strip = world.airports.nearest(0, 0)
+const range = world.h
+for (const p of world.slots) if (p) plant(world, p)
+
+test('distant terrain replaces a page and regenerates exactly on the return flight', () => {
+  const moving = createWorld(458)
+  const page = { x: 0, z: 0 }
+  const visit = (x: number) => {
+    generatePage(moving, { x, z: 0 })
+    plant(moving, { x, z: 0 })
+    return [moving.h.slice(), moving.climate.slice(), moving.forest[0].slice()]
+  }
+  const initial = visit(page.x)
+  assert.ok(moving.h.some((v, i) => v < moving.initial[i] - 0.05))
+  assert.ok(moving.h.some((v, i) => v > moving.initial[i] + 0.05))
+  const next = visit(pages)
+  assert.notDeepEqual(next[0], initial[0])
+  assert.notDeepEqual(next[1], initial[1])
+  assert.deepEqual(visit(page.x), initial)
+})
+test('turning back mid-stream restores the evicted page and its map overlays', () => {
+  const cache = createWorld(458)
+  const page = { x: -1, z: 0 }
+  const index = pageIndex(page.x, page.z)
+  generatePage(cache, page)
+  plant(cache, page)
+  const layersToCheck = layers.filter((layer) => layer.data && layer.categories)
+  const original = layersToCheck.map((layer) => layer.data!(cache))
+  const heights = cache.h.slice()
+  const originalClimate = cache.climate.slice()
+  const interrupted = pageRows(cache, { x: page.x + pages, z: 0 })
+  // Let generation overwrite some climate data before reversing course.
+  while (!interrupted.next().done && cache.climate.every((v, i) => v === originalClimate[i])) continue
+  assert.notDeepEqual(cache.climate, originalClimate)
+  assert.equal(cache.slots[index], undefined)
+  assert.ok(pendingPages(cache, 0, 0).some((p) => p.x === page.x && p.z === page.z))
+  interrupted.return()
+  generatePage(cache, page)
+  plant(cache, page)
+  assert.deepEqual(cache.h, heights)
+  assert.deepEqual(cache.climate, originalClimate)
+  for (const [i, layer] of layersToCheck.entries()) {
+    const pixels = new Uint8Array(original[i].length)
+    layer.data!(cache, pageRegion(page), pixels)
+    assert.deepEqual(pixels, original[i], layer.name)
+  }
+})
+test('fine relief follows the streamed world through a coordinate wrap', () => {
+  const w = createWorld(458)
+  const page = { x: pages + 1, z: -pages - 1 }
+  generatePage(w, page)
+  const x = tile * cell + 192,
+    z = -240
+  const u = x + size,
+    v = z - size
+  const i = x / cell + (N + z / cell) * N
+  const amplitude = w.climate[i * 4 + 3] / 255
+  assert.ok(amplitude > 0 && w.h[i] > 62)
+  // At a lattice point the quadratic spline has weights 1:6:1 on each axis.
+  const row = (k: number) => (w.h[k - 1] + 6 * w.h[k] + w.h[k + 1]) / 8
+  const rounded = (row(i - N) + 6 * row(i) + row(i + N)) / 8
+  // Gentler slopes only partially transition from the bilinear mesh to the spline.
+  const bed = w.h[i] + smooth(0.04, 0.44, amplitude) * (rounded - w.h[i])
+  const expected = bed + relief(u, v, w.seed, bed) * amplitude
+  assert.ok(Math.abs(ground(w, x, z) - expected) < 1e-5)
+  assert.equal(ground(w, u, v), ground(w, x, z))
+  assert.notEqual(relief(u, v, w.seed, w.h[i]), relief(u + 768, v, w.seed, w.h[i]))
+})
+test('level alpine shelves retain fine relief while the runway stays flat', () => {
+  const { initial, climate } = world
+  let shelves = 0
+  for (let i = N; i < initial.length - N; i++) {
+    if (initial[i] < 1340 || i % N === 0 || i % N === N - 1) continue
+    const rise = Math.hypot(initial[i + 1] - initial[i - 1], initial[i + N] - initial[i - N])
+    if (rise > 2 * cell * 0.18) continue
+    shelves++
+    assert.ok(climate[4 * i + 3] > 230)
+  }
+  assert.ok(shelves > 0)
+  for (let dz = -strip.halfLength; dz <= strip.halfLength; dz += 11) {
+    assert.ok(
+      Math.abs(ground(world, strip.x - dz * strip.sin, strip.z + dz * strip.cos) - strip.y) < 1e-6,
+    )
+  }
+})
+test('airport siting is seeded, survives sector eviction and rejects water and steep ground', () => {
+  const flat = { h: 96, water: 0, temp: 0.6, volcanic: 0, marsh: 0 }
+  const network = airportNetwork(7, cell, () => flat)
+  const site = network.at(0, 0)
+  assert.ok(site)
+  network.at(16 * sectorSize, 0)
+  assert.deepEqual(network.at(0, 0), site)
+  assert.notDeepEqual(airportNetwork(99, cell, () => flat).at(0, 0), site)
+  assert.equal(airportNetwork(7, cell, () => ({ ...flat, water: 100 })).at(0, 0), undefined)
+  assert.equal(airportNetwork(7, cell, (x) => ({ ...flat, h: 250 + x })).at(0, 0), undefined)
+})
+
+test('an airport across the floating origin stays dry, clear and usable from both ends', () => {
+  const w = createWorld(458)
+  const a = w.airports.nearest(0, size / 2)
+  assert.notEqual(a.name, strip.name)
+  assert.equal(Math.abs(runwayNumber(a) - runwayNumber(a, true)), 18)
+  const span = tile * cell
+  for (const page of pendingPages(w, a.x, a.z)) {
+    const dx = (page.x + 0.5) * span - a.x,
+      dz = (page.z + 0.5) * span - a.z
+    if (Math.max(Math.abs(dx), Math.abs(dz)) > span / 2 + a.halfLength + 550) continue
+    generatePage(w, page)
+    plant(w, page)
+  }
+  for (let d = -a.halfLength; d <= a.halfLength; d += 11) {
+    for (const u of [-a.halfWidth, 0, a.halfWidth]) {
+      const x = a.x - d * a.sin + u * a.cos,
+        z = a.z + d * a.cos + u * a.sin
+      assert.equal(biome(w, x, z), 'Airfield')
+      assert.ok(Math.abs(ground(w, x, z) - a.y) < 1e-6)
+      assert.ok(a.y > sample(w.water, x, z))
+      assert.ok(!hitsTree(w, x, z, 0))
+    }
+  }
+  for (const end of [a, { ...a, sin: -a.sin, cos: -a.cos, heading: a.heading + Math.PI }]) {
+    const f = new Flight(w, 'approach', 'raptor', approachStart(end))
+    for (let i = 0; i < 10 * 120 && f.status === 'flying'; i++) f.advance(w, 1 / 120)
+    assert.equal(f.status, 'landed', f.reason)
+    for (let i = 0; i < 6 * 120; i++) f.advance(w, 1 / 120, { ...input, brake: true })
+    assert.equal(f.speed, 0)
+    const { across, aft } = localPoint(a, f.x + f.originX, f.z + f.originZ)
+    assert.ok(Math.abs(aft) < a.halfLength && Math.abs(across) < a.halfWidth)
+  }
+})
+
+test('guidance follows the same river across multiple cache boundaries', () => {
+  const f = new Flight(world, 'valley')
+  const moving = createWorld(458)
+  let maxError = 0
+  const visited = new Set<string>()
+  for (let i = 0; i < 60 * 540; i++) {
+    const x = f.x + f.originX,
+      z = f.z + f.originZ
+    const a = Math.floor(x / (tile * cell)),
+      b = Math.floor(z / (tile * cell))
+    if (i % 30 === 0)
+      for (let j = b - 1; j <= b + 1; j++)
+        for (let k = a - 1; k <= a + 1; k++) {
+          const id = k + ',' + j
+          if (!visited.has(id)) {
+            generatePage(moving, { x: k, z: j })
+            visited.add(id)
+          }
+        }
+    f.advance(moving, 1 / 60)
+    maxError = Math.max(maxError, Math.abs(x - river(z, 458)))
+  }
+  assert.equal(f.status, 'flying')
+  assert.ok(Math.abs(f.originZ) >= size)
+  assert.ok(maxError < 200, String(maxError))
+})
+
+function fly(f: Flight, seconds: number, controls: Partial<typeof input> = {}) {
+  const stick = { ...input, ...controls }
+  for (let i = 0; i < seconds * 120; i++) f.advance(world, 1 / 120, stick)
+}
+test('elevator and throttle change forces without instant attitude or velocity changes', () => {
+  const f = new Flight(world, 'valley')
+  fly(f, 0.4, { pitch: -1, throttle: 1 })
+  assert.ok(f.pitchRate < 0 && f.climb < 0)
+  const throttle = f.throttle
+  const speed = f.speed
+  fly(f, 0.5)
+  assert.equal(f.throttle, throttle)
+  assert.ok(f.speed > speed && f.path < -0.01)
+  fly(f, 1.5, { pitch: 1 })
+  assert.ok(f.climb > 0)
+})
+test('a short tap gives fine control and a reversal has to unwind the roll', () => {
+  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+    const f = new Flight(world, 'valley', kind)
+    fly(f, 0.1, { bank: 1, pitch: 1 })
+    assert.ok(f.rollRate > 0 && f.pitchRate > 0)
+    fly(f, 0.75)
+    assert.ok(f.bank > 0 && f.bank < 0.06)
+    assert.ok(f.path > 0 && f.path < 0.02)
+    fly(f, 0.8, { bank: 1 })
+    const rolling = f.rollRate
+    assert.ok(rolling > 0.6)
+    fly(f, 0.12, { bank: -1 })
+    assert.ok(f.rollRate > 0 && f.rollRate < rolling)
+    fly(f, 0.7, { bank: -1 })
+    assert.ok(f.rollRate < -0.3)
+  }
+})
+
+test('the stall warning builds before loss of lift, followed by a gradual sink and recovery', () => {
+  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+    const f = new Flight(world, 'valley', kind)
+    f.speed = 1.16 * f.profile.stall
+    f.power = f.throttle = 0
+    let warned = false
+    for (let i = 0; i < 360 && !f.stall; i++) {
+      fly(f, 1 / 120, { brake: true })
+      if (!f.stall && f.stallWarning > 0.5) warned = true
+    }
+    assert.ok(warned && f.stall)
+    const nose = f.pitch
+    fly(f, 0.5, { brake: true })
+    assert.ok(Math.abs(f.pitch - nose) < 0.04)
+    assert.ok(f.climb < 0 && f.climb > -0.5)
+    fly(f, 1.5, { brake: true })
+    assert.ok(f.stall && f.climb < -1)
+    assert.ok(f.speed > 0.6 * f.profile.stall)
+    fly(f, 4, { throttle: 1 })
+    assert.ok(!f.stall && f.stallWarning === 0)
+    assert.equal(f.status, 'flying')
+  }
+})
+
+test('runway starts stay parked with the wheels locked until a manual takeoff', () => {
+  for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+    const f = new Flight(world, 'runway', kind)
+    const home = localPoint(strip, f.x + f.originX, f.z + f.originZ)
+    assert.ok(Math.abs(home.across) < 0.01 && home.aft > 0 && home.aft < strip.halfLength)
+    f.toggleGear()
+    fly(f, 2)
+    assert.equal(f.status, 'landed')
+    assert.equal(f.speed, 0)
+    assert.equal(f.agl, 0)
+    assert.equal(f.gearExtension, 1)
+    const power = { ...input, throttle: 1 }
+    for (let i = 0; i < 10 * 120 && f.speed < f.takeoffSpeed; i++) f.advance(world, 1 / 120, power)
+    assert.equal(f.status, 'landed')
+    assert.ok(f.speed >= f.takeoffSpeed, kind)
+    fly(f, 0.7, { throttle: 1, pitch: 1 })
+    assert.equal(f.status, 'flying')
+    assert.ok(f.agl > 0)
+    f.toggleGear()
+    fly(f, 2)
+    assert.equal(f.gearExtension, kind === 'cub' ? 1 : 0)
+  }
+})
+
+test('jets must finish extending the gear before runway contact', () => {
+  for (const delay of [2, 6, 10]) {
+    const f = new Flight(world, 'approach', 'raptor')
+    f.toggleGear()
+    fly(f, delay)
+    f.toggleGear()
+    fly(f, 7)
+    if (delay === 2) assert.equal(f.status, 'landed')
+    else assert.equal(f.reason, 'Gear not down')
+  }
+})
+
+test('touchdown, rollout, braking and a second takeoff', () => {
+  const f = new Flight(world, 'approach')
+  fly(f, 18)
+  assert.equal(f.status, 'landed')
+  fly(f, 6, { brake: true })
+  assert.equal(f.speed, 0)
+  fly(f, 8, { throttle: 1, pitch: 1 })
+  assert.equal(f.status, 'flying')
+  assert.ok(f.agl > 1)
+})
+test('a smooth arrival above the approach target still allows rollout in every aircraft', () => {
+  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+    const f = new Flight(world, 'approach', kind)
+    f.x = strip.x
+    f.z = strip.z
+    f.speed = 1.15 * f.landingSpeed
+    f.y = strip.y + f.profile.gear + 0.6
+    for (let i = 0; i < 120 && f.status === 'flying'; i++) f.advance(world, 1 / 120)
+    assert.equal(f.status, 'landed', kind)
+    assert.ok(f.speed > f.landingSpeed)
+    fly(f, 0.5, { pitch: 0.3 })
+    assert.equal(f.status, 'landed', 'holding a flare should not trigger takeoff')
+    assert.ok(f.speed > f.landingSpeed)
+    fly(f, 1, { brake: true })
+    assert.ok(f.speed < f.landingSpeed)
+  }
+})
+
+test('the same approach settles onto a cross slope but strikes rising ground hard', () => {
+  const field = createWorld(458)
+  // Use a northbound synthetic plane of known grade for the wheel-contact test.
+  const strip = { x: 1176, z: -3072, y: 144, heading: 0 }
+  const arrive = (grade: number, cross: number) => {
+    const f = new Flight(field, 'approach', 'raptor', strip)
+    f.y = strip.y + f.profile.gear + 0.6
+    for (let z = Math.floor(f.z / cell) - 8; z <= Math.ceil(f.z / cell) + 2; z++)
+      for (let x = strip.x / cell - 1; x <= strip.x / cell + 1; x++)
+        field.h[x + (N + z) * N] = strip.y + (f.z - z * cell) * grade + (x * cell - strip.x) * cross
+    for (let i = 0; i < 120; i++) f.advance(field, 1 / 120)
+    return f
+  }
+  const gentle = arrive(0.01, 0.16)
+  assert.equal(gentle.status, 'landed')
+  assert.ok(Math.abs(gentle.bank + Math.atan(0.16)) < 0.01)
+  assert.ok(Math.abs(gentle.path - Math.atan(0.01)) < 0.001)
+  const hard = arrive(0.065, 0)
+  assert.equal(hard.status, 'crashed')
+  assert.equal(hard.reason, 'Hard impact')
+  assert.match(hard.impactDetail, /^\d+\.\d m\/s into the ground$/)
+  assert.equal(arrive(0, 0.35).reason, 'Terrain too steep')
+})
+
+test('a dive, excess speed, steep bank or water prevents a landing', () => {
+  for (const condition of [{ pitch: -1 }, { speed: 60 }, { bank: 0.7 }, { water: true }]) {
+    const f = new Flight(world, 'approach')
+    if (condition.pitch) fly(f, 8, { pitch: condition.pitch })
+    else {
+      if (condition.bank) fly(f, 0.7, { bank: 1 })
+      f.x = strip.x
+      f.z = strip.z
+      f.y = strip.y + 1.34
+      if (condition.speed) f.speed = condition.speed
+
+      if (condition.water) {
+        f.x = river(0, 458)
+        f.z = 0
+        f.y = 1.34
+      }
+      fly(f, 0.2)
+      if (condition.bank) assert.equal(f.reason, 'Uneven touchdown')
+    }
+    assert.equal(f.status, 'crashed', JSON.stringify(condition))
+  }
+})
+
+test('scenic starts find each climate and clear their immediate flight path', () => {
+  for (const [start, expected] of [
+    ['forest', /Woodland|Pine forest/],
+    ['desert', /Desert/],
+    ['grassland', /Grassland/],
+  ] as const) {
+    const scene = createWorld(458)
+    const site = departure(scene, start)
+    for (const page of pendingPages(scene, site.x, site.z)) {
+      if (
+        Math.hypot((page.x + 0.5) * tile * cell - site.x, (page.z + 0.5) * tile * cell - site.z) > 3700
+      )
+        continue
+      generatePage(scene, page)
+      plant(scene, page)
+    }
+    const f = new Flight(scene, start, 'cub', site)
+    assert.match(biome(scene, site.x, site.z), expected)
+    for (let i = 0; i < 60 * 14; i++) f.advance(scene, 1 / 60)
+    assert.equal(f.status, 'flying')
+  }
+  const patch = world.forest.find((batch) => batch.length > 0)!
+  assert.ok(hitsTree(world, patch[0], patch[1], 5))
+  assert.ok(!hitsTree(world, strip.x, strip.z, 0))
+})
+
+test('tree overlays track the planted species and leave the runway clear', () => {
+  const placement = layers.find((l) => l.name === 'Tree placement')!.data!(world)
+  for (const patch of world.forest) {
+    if (!patch.length) continue
+    const index = Math.floor(patch[0] / (cell / 2)) + 2 * N * Math.floor(patch[1] / (cell / 2))
+    assert.equal(placement[index], patch[3] < 1 ? 128 : 255)
+  }
+  const treeCell = (x: number) => Math.floor(x / (cell / 2)) & (2 * N - 1)
+  const runway = treeCell(strip.x) + 2 * N * treeCell(strip.z)
+  assert.equal(placement[runway], 0)
+  assert.equal(world.maps.treeChance[runway], 0)
+})
+
+test('the erosion overlay distinguishes removal, no change and deposition', () => {
+  const modified = { ...world, h: world.initial.slice() }
+  modified.h[0] -= 25
+  modified.h[2] += 25
+  const values = layers.find((l) => l.name === 'Erosion & deposition')!.data!(modified)
+  assert.ok(values[0] < values[1] && values[1] < values[2])
+  assert.equal(values[1], 128)
+  assert.notDeepEqual(world.initial, range)
+})
+
+test('jets keep their bank on release and pull toward the top of the cockpit', () => {
+  const fast = new Flight(world, 'valley', 'blackbird')
+  const agile = new Flight(world, 'valley', 'raptor')
+  for (const f of [fast, agile]) {
+    fly(f, 0.92, { bank: 1, throttle: 1 })
+    fly(f, 0.6)
+    const bank = f.bank
+    fly(f, 0.7)
+    assert.ok(Math.abs(f.bank - bank) < 0.01)
+    assert.ok(Math.abs(f.rollRate) < 0.001)
+    const heading = f.heading
+    fly(f, 1, { pitch: 1 })
+    if (f === agile) {
+      assert.ok(Math.abs(bank - Math.PI / 2) < 0.1)
+      assert.ok(f.heading - heading > 0.36)
+      assert.ok(Math.abs(f.path) < 0.1)
+    } else {
+      assert.ok(bank > 0.5 && bank < 0.7)
+      assert.ok(f.heading - heading < 0.2)
+    }
+  }
+  assert.ok(fast.speed > agile.speed * 1.5)
+})
+
+test('all aircraft roll through inverted and upright and can combine roll with pitch', () => {
+  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+    const roll = new Flight(world, 'valley', kind)
+    const start = vec3.clone(roll.forward)
+    // Measure the actual roll, including control travel and acceleration.
+    const rollThrough = (f: Flight, bank: number, pitch: number, target: number) => {
+      for (let i = 0; i < 600 && f.up[1] * target < 0.99; i++) {
+        fly(f, 1 / 120, { bank, pitch })
+      }
+      assert.ok(f.up[1] * target >= 0.99, kind)
+    }
+    rollThrough(roll, 1, 0, -1)
+    rollThrough(roll, 1, 0, 1)
+    assert.ok(vec3.dot(start, roll.forward) > 0.999)
+    const barrel = new Flight(world, 'valley', kind)
+    const initial = barrel.y
+    rollThrough(barrel, -1, 1, -1)
+    assert.ok(barrel.y > initial + 10)
+    rollThrough(barrel, -1, 1, 1)
+    assert.ok(barrel.y < initial + 10)
+    assert.equal(barrel.status, 'flying')
+  }
+})
+
+test('a flyby tracks the aircraft from one fixed point across an origin wrap, then cuts', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  const camera = new FlightCamera()
+  f.y = 5000
+  f.z = -size / 2 + 40
+  const frame = (time: number) => {
+    camera.update(f, 'cinematic', time, world, 0)
+    const target = vec3.transformMat4(vec3.create(), [f.x, f.y, f.z], camera.matrix)
+    assert.ok(Math.hypot(target[0], target[1]) < 0.01 && target[2] < 0)
+    return vec3.add(vec3.create(), camera.eye, [f.originX, 0, f.originZ])
+  }
+  const anchor = frame(0)
+  f.z += size - 200
+  f.originZ -= size
+  assert.ok(vec3.distance(anchor, frame(1)) < 0.01)
+  f.z -= 480
+  assert.ok(vec3.distance(anchor, frame(3)) < 0.01)
+  assert.ok(vec3.distance(anchor, frame(6)) > 100)
+})
+
+test('chase zoom eases to a bounded high view and preserves distance across camera changes', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  const camera = new FlightCamera()
+  const distance = () => vec3.distance(camera.eye, [f.x, f.y, f.z])
+  camera.update(f, 'chase', 0, world, 0)
+  const original = distance()
+  camera.zoom(100)
+  camera.update(f, 'chase', 1 / 60, world, 0)
+  assert.ok(distance() > original && distance() < 2 * original)
+  camera.update(f, 'pilot', 1, world, 0)
+  camera.update(f, 'chase', 2, world, 0)
+  assert.ok(Math.abs(distance() / original - 6) < 0.01 && camera.forward[1] < -0.5)
+  camera.zoom(0.001)
+  camera.update(f, 'chase', 4, world, 0)
+  assert.ok(Math.abs(distance() / original - 0.65) < 0.01)
+})
+
+test('both cameras stay aligned with the airframe throughout a pitching barrel roll', () => {
+  for (const pilot of [false, true]) {
+    const f = new Flight(world, 'valley', 'raptor')
+    const camera = new FlightCamera()
+    const model = mat4.create()
+    const framing = (time: number) => {
+      camera.update(f, pilot ? 'pilot' : 'chase', time, world, 0)
+      mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
+      mat4.rotateX(model, model, f.alpha)
+      mat4.multiply(model, camera.matrix, model)
+      // The chase distance changes with speed, but its direction stays fixed.
+      const offset = mat4.getTranslation(vec3.create(), model)
+      return [...Array.from(model).slice(0, 12), ...Array.from(vec3.normalize(offset, offset))]
+    }
+    const start = framing(0)
+    const stick = { ...input, bank: 1, pitch: 0.6 }
+    let inverted = false
+    for (let i = 1; i <= 240; i++) {
+      f.advance(world, 1 / 60, stick)
+      const current = framing(i / 60)
+      assert.ok(current.every((v, j) => Math.abs(v - start[j]) < 0.001))
+      if (camera.up[1] < -0.8) inverted = true
+      if (inverted && camera.up[1] > 0.95) break
+    }
+    assert.ok(inverted && camera.up[1] > 0.8)
+  }
+})
+
+test('the flight path and chase camera stay continuous through a full loop', () => {
+  const camera = new FlightCamera()
+  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+    const f = new Flight(world, 'valley', kind)
+    const initial = vec3.clone(f.forward)
+    const previous = vec3.create()
+    const stick = { ...input, pitch: 1 }
+    camera.update(f, 'chase', 0, world, 0)
+    let stage = 0
+    for (let i = 1; i <= 1800 && stage < 4; i++) {
+      f.advance(world, 1 / 60, stick)
+      vec3.copy(previous, camera.up)
+      camera.update(f, 'chase', i / 60, world, 0)
+      assert.ok(vec3.dot(previous, camera.up) > 0.995)
+      if (stage === 0 && f.forward[1] > 0.99) stage++
+      if (stage === 1 && f.up[1] < -0.99 && vec3.dot(f.forward, initial) < -0.99) stage++
+      if (stage === 2 && f.forward[1] < -0.99) stage++
+      if (stage === 3 && f.up[1] > 0.99 && vec3.dot(f.forward, initial) > 0.99) stage++
+    }
+    assert.equal(stage, 4, kind)
+    assert.equal(f.status, 'flying')
+  }
+})
+
+test('mouse look leaves the flight alone and eases back in both views', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  for (const pilot of [false, true]) {
+    const camera = new FlightCamera()
+    camera.update(f, pilot ? 'pilot' : 'chase', 0, world, 0)
+    const initial = vec3.clone(camera.forward)
+    const eye = vec3.clone(camera.eye)
+    camera.look(1.6, -0.1)
+    const frames = (start: number, end: number) => {
+      for (let i = start; i <= end; i++) camera.update(f, pilot ? 'pilot' : 'chase', i / 60, world, 0)
+    }
+    frames(1, 60)
+    assert.ok(vec3.dot(camera.forward, f.right) > 0.95)
+    assert.equal(vec3.distance(eye, camera.eye) < 0.01, pilot)
+    frames(61, 120)
+    assert.ok(vec3.dot(camera.forward, f.right) > 0.4 && vec3.dot(camera.forward, f.right) < 0.85)
+    const before = vec3.clone(camera.forward)
+    camera.look(-0.15, 0)
+    frames(121, 121)
+    assert.ok(vec3.angle(before, camera.forward) < 0.08)
+    assert.ok(vec3.dot(camera.forward, f.right) < vec3.dot(before, f.right))
+    frames(122, 330)
+    assert.ok(vec3.distance(initial, camera.forward) < 0.001)
+    assert.ok(vec3.distance(eye, camera.eye) < 0.01)
+    assert.equal(f.guided, true)
+  }
+})
+test('both jets can touch down and brake on the practice strip', () => {
+  for (const kind of ['blackbird', 'raptor'] as const) {
+    const f = new Flight(world, 'approach', kind)
+    fly(f, 8)
+    assert.equal(f.status, 'landed')
+    fly(f, 7, { brake: true })
+    assert.equal(f.speed, 0)
+    const { across, aft } = localPoint(strip, f.x + f.originX, f.z + f.originZ)
+    assert.ok(Math.abs(aft) < strip.halfLength && Math.abs(across) < strip.halfWidth)
+  }
+})
+
+test('watershed boundaries remain continuous even beside a winding tributary', () => {
+  const z = -9425.22,
+    x = river(z, 458) - 3657
+  assert.ok(Math.abs(survey(world, x - 0.001, z).h - survey(world, x + 0.001, z).h) < 0.01)
+})
+test('erosion keeps the river boundary and every tree root stays above water', () => {
+  assert.ok(
+    world.h.every((y, i) => {
+      const submerged = world.initial[i] <= world.water[i]
+      return submerged === y <= world.water[i]
+    }),
+  )
+  for (const patch of world.forest)
+    for (let k = 0; k < patch.length; k += 4) {
+      const x = patch[k],
+        z = patch[k + 1]
+      if (ground(world, x, z) <= sample(world.water, x, z))
+        assert.fail('submerged tree at ' + x + ', ' + z)
+    }
+})
+
+test('sediment cannot build single-cell towers on the valley floor', () => {
+  const { h, initial } = world
+  for (let i = N; i < h.length - N; i++) {
+    if (initial[i] > 460 || i % N === 0 || i % N === N - 1) continue
+    const above = h[i] - Math.max(h[i - 1], h[i + 1], h[i - N], h[i + N])
+    if (above > cell && h[i] > initial[i])
+      assert.fail('isolated mound at ' + i + ' rises ' + above + ' m')
+  }
+})

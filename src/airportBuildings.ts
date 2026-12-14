@@ -1,0 +1,266 @@
+import type { mat4, vec3 } from 'gl-matrix'
+import type { Airport } from './airports.ts'
+import { random } from './noise.ts'
+
+// The same floor plan drives the scenery and collision probes. Keep all
+// buildings on the back of the apron, with doors facing the taxiway.
+function layout(site: Airport) {
+  const rand = random(site.code ^ 0x1435)
+  const bays = 3 + Number(site.halfLength > 740) + Number(rand() > 0.53) + Number(site.halfLength > 1080)
+  const office = Math.floor(bays / 2)
+  const tower = site.halfLength > 920 || rand() < 0.21
+  const trim = [0x526c79, 0x546560, 0x86493c, 0x444f57][Math.floor(rand() * 4)]
+  return Array.from({ length: bays }, (_, i) => {
+    const admin = i === office
+    const z = (i - (bays - 1) / 2) * (322 / bays) + (rand() - 0.5) * 5
+    const x = 157 + 6 * rand()
+    const depth = admin ? 24 : 27 + 10 * rand()
+    const width = admin ? 34 : (0.72 + 0.26 * rand()) * Math.min(59, 322 / bays - 10)
+    const height = admin ? 6 : 8 + width * 0.09
+    const cab = admin && tower ? 16 + 7 * rand() : 0
+    return { x, z, depth, width, height, cab, admin, trim }
+  })
+}
+
+export function hitsBuilding(site: Airport, across: number, aft: number, agl: number) {
+  if (agl > 30 || across < 155 || across > 201 || Math.abs(aft) > 166) return false
+  for (const b of layout(site)) {
+    const x = across - b.x,
+      z = Math.abs(aft - b.z)
+    if (b.cab && Math.abs(x - 9) < 6 && z < 6 && agl < b.cab + 4) return true
+    if (x < 0 || x > b.depth || z > b.width / 2) continue
+    const pitch = b.admin ? 0 : (b.width / 2 - z) * 0.15
+    if (agl <= b.height + pitch) return true
+  }
+  return false
+}
+
+type Point = [number, number, number]
+function build(site: Airport) {
+  const mesh: number[] = []
+  const lamps: number[] = []
+  const { cos: c, sin: s } = site
+  // Rotate once when building the mesh. Keep translation relative to the
+  // moving world origin so the door frames stay precise far from spawn.
+  function vertex(out: number[], [x, y, z]: Point, color: number, material: number) {
+    out.push(
+      c * x - s * z,
+      y,
+      s * x + c * z,
+      (color >> 16) / 255,
+      ((color >> 8) & 255) / 255,
+      (color & 255) / 255,
+      material,
+    )
+  }
+  function quad(a: Point, b: Point, c: Point, d: Point, color: number, material = 1) {
+    for (const p of [a, b, c, a, c, d]) vertex(mesh, p, color, material)
+  }
+  function box(
+    x: number,
+    y: number,
+    z: number,
+    depth: number,
+    height: number,
+    width: number,
+    color: number,
+    material = 1,
+  ) {
+    const u = x + depth,
+      v = y + height,
+      l = z - width / 2,
+      r = z + width / 2
+    for (const a of [x, u]) quad([a, y, l], [a, y, r], [a, v, r], [a, v, l], color, material)
+    for (const b of [l, r]) quad([x, y, b], [u, y, b], [u, v, b], [x, v, b], color, material)
+    quad([x, v, l], [u, v, l], [u, v, r], [x, v, r], color, material)
+  }
+
+  for (const { x, z, depth, width, height: h, cab, admin, trim } of layout(site)) {
+    const l = z - width / 2,
+      r = z + width / 2,
+      back = x + depth
+    // Extrude the two lee edges along the projection of the scene sun.
+    const dx = ((0.75 * c + 0.375 * s) * h) / 0.47,
+      dz = ((0.375 * c - 0.75 * s) * h) / 0.47
+    const u = dx > 0 ? back : x,
+      v = dz > 0 ? r : l
+    quad([u, 0.05, l], [u, 0.05, r], [u + dx, 0.05, r + dz], [u + dx, 0.05, l + dz], 0x162137, 0.42)
+    quad(
+      [x, 0.05, v],
+      [back, 0.05, v],
+      [back + dx, 0.05, v + dz],
+      [x + dx, 0.05, v + dz],
+      0x162137,
+      0.42,
+    )
+
+    box(x, -0.3, z, depth, h + 0.3, width, 0xc3c2b9)
+    if (admin) {
+      box(x - 0.2, 1, z, depth + 0.4, 3.3, width + 0.4, 0x314955, 2)
+      box(x - 1, h - 0.7, z, depth + 2, 0.95, width + 2, trim)
+      if (cab) {
+        box(x + 5, h, z, 8, cab - h, 8, 0xd7d5c8)
+        box(x + 3, cab - 0.8, z, 12, 1.1, 12, trim)
+        box(x + 4, cab + 0.3, z, 10, 3, 10, 0x203848, 2)
+        box(x + 3, cab + 3.3, z, 12, 0.8, 12, 0xc4c5c2)
+        box(x + 9, cab + 4, z, 0.24, 2.7, 0.24, 0x585e5f)
+        vertex(lamps, [x + 9, cab + 6.8, z], 0xff4433, 4)
+      }
+      continue
+    }
+    const ridge = h + 0.075 * width
+    for (const eave of [l, r])
+      quad(
+        [x - 0.8, h, eave],
+        [back + 0.8, h, eave],
+        [back + 0.8, ridge, z],
+        [x - 0.8, ridge, z],
+        trim,
+        3,
+      )
+    for (const end of [x, back])
+      for (const p of [
+        [end, h, l],
+        [end, h, r],
+        [end, ridge, z],
+      ] as Point[])
+        vertex(mesh, p, 0xd8d7ce, 1)
+    // Steel sliding doors, a daylight band and a projecting header.
+    box(x - 0.26, 0, z, 0.3, h - 0.65, width * 0.86, 0x878d8d, 3)
+    box(x - 0.32, h * 0.61, z, 0.1, 1.13, width * 0.82, 0x304551, 2)
+    box(x - 0.85, h - 0.75, z, 0.9, 0.7, width * 0.92, trim)
+    box(x - 0.36, 0, z, 0.13, h - 0.78, 0.35, trim)
+  }
+
+  // Opposite faces of each threshold lamp show green on approach, red on rollout.
+  const steps = Math.round(site.halfLength / 30)
+  for (const side of [-1, 1]) {
+    const x = side * (site.halfWidth + 2)
+    for (let i = 0; i <= steps; i++) {
+      const z = ((2 * i) / steps - 1) * site.halfLength
+      box(x - 0.1, -0.1, z, 0.2, 0.47, 0.2, 0xe9a12a)
+      vertex(lamps, [x, 0.4, z], 0xfff3c7, 4)
+    }
+    for (let j = -4; j <= 4; j++)
+      vertex(lamps, [(site.halfWidth * j) / 4.5, 0.15, side * site.halfLength], 0x4eff99, 5)
+  }
+  const data = new Float32Array(mesh.length + lamps.length)
+  data.set(mesh)
+  data.set(lamps, mesh.length)
+  return { data, triangles: mesh.length / 7, points: lamps.length / 7 }
+}
+
+const vertex = `#version 300 es
+layout(location=0) in vec3 local;
+layout(location=1) in vec4 paint;
+uniform mat4 vp;
+uniform vec3 center;
+uniform vec3 eye;
+out vec3 offset;
+flat out vec4 tint;
+void main(){
+  offset=local;
+  vec3 pos=local+center;
+  tint=paint;
+  gl_Position=vp*vec4(pos,1.);
+  if(paint.a>3.){
+    float d=distance(pos,eye);
+    gl_PointSize=clamp(2.6+320./max(1.,d),2.,19.);
+    if(paint.a>4. && dot(local.xz,eye.xz-pos.xz)<0.) tint.rgb=vec3(1.,.15,.06);
+  }
+  if(paint.a<1.) gl_Position.z-=.00000024*gl_Position.w;
+}`
+const fragment = `#version 300 es
+precision highp float;
+uniform vec3 eye;
+uniform vec3 center;
+in vec3 offset;
+flat in vec4 tint;
+out vec4 color;
+void main(){
+  vec3 pos=offset+center;
+  float d=length(pos-eye);
+  vec3 c=tint.rgb;
+  float opacity=min(1.,tint.a);
+  if(tint.a>3.){
+    float r=length(gl_PointCoord-.5)*2.;
+    opacity=(1.-smoothstep(.26,1.,r))*(1.-smoothstep(1650.,3700.,d));
+    if(opacity<.02)discard;
+  } else if(tint.a>=1.){
+    vec3 n=normalize(cross(dFdx(offset),dFdy(offset)));
+    vec3 sun=normalize(vec3(-.75,.47,-.375));
+    c*=vec3(.51,.56,.63)+.25*n.y+vec3(.62,.54,.43)*max(0.,dot(n,sun));
+    float u=dot(offset.xz,vec2(n.z,-n.x));
+    if(tint.a==2.)c+=vec3(.21,.29,.34)*pow(1.-clamp(dot(n,(eye-pos)/d),0.,1.),2.);
+    if(tint.a>=2.){
+      float rate=tint.a==2. ? .41 : 1.75;
+      float f=u*rate;
+      c*=1.-.24*(1.-smoothstep(.01,.08,abs(fract(f)-.5)))*(1.-smoothstep(.02,.55,length(fwidth(offset.xz))*rate));
+    }
+  }
+  float haze=exp(-d*.000093*exp(-max(0.,pos.y)*.00029));
+  c=mix(vec3(.334,.516,.711),c,haze);
+  c=mix(c,vec3(.681,.788,.886),.306*exp(-max(0.,pos.y)/530.)*smoothstep(600.,6900.,d));
+  color=vec4(c,opacity);
+}`
+
+export function airportBuildings(
+  gl: WebGL2RenderingContext,
+  program: (vertex: string, fragment: string) => { p: WebGLProgram },
+) {
+  const { p } = program(vertex, fragment)
+  const vp = gl.getUniformLocation(p, 'vp')
+  const eye = gl.getUniformLocation(p, 'eye')
+  const center = gl.getUniformLocation(p, 'center')
+  function upload(site: Airport) {
+    const { data, triangles, points } = build(site)
+    const mesh = gl.createVertexArray()
+    const buffer = gl.createBuffer()
+    gl.bindVertexArray(mesh)
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0)
+    gl.enableVertexAttribArray(1)
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12)
+    gl.bindBuffer(gl.ARRAY_BUFFER, null)
+    return { mesh, buffer, triangles, points }
+  }
+  const cache = new Map<Airport, ReturnType<typeof upload>>()
+  return (sites: readonly Airport[], originX: number, originZ: number, view: mat4, camera: vec3) => {
+    let active = false
+    for (const site of sites) {
+      const x = site.x - originX,
+        z = site.z - originZ
+      if ((x - camera[0]) ** 2 + (z - camera[2]) ** 2 > 6800 ** 2) continue
+      if (!active) {
+        gl.useProgram(p)
+        gl.uniformMatrix4fv(vp, false, view)
+        gl.uniform3fv(eye, camera)
+        gl.enable(gl.BLEND)
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+        active = true
+      }
+      let draw = cache.get(site)
+      if (!draw) {
+        if (cache.size >= 12) {
+          const [key, old] = cache.entries().next().value!
+          gl.deleteVertexArray(old.mesh)
+          gl.deleteBuffer(old.buffer)
+          cache.delete(key)
+        }
+        draw = upload(site)
+        cache.set(site, draw)
+      }
+      gl.uniform3f(center, x, site.y, z)
+      gl.bindVertexArray(draw.mesh)
+      gl.drawArrays(gl.TRIANGLES, 0, draw.triangles)
+      gl.drawArrays(gl.POINTS, draw.triangles, draw.points)
+    }
+    if (active) {
+      gl.disable(gl.BLEND)
+      gl.blendFunc(gl.ONE, gl.ZERO)
+      gl.bindVertexArray(null)
+    }
+  }
+}

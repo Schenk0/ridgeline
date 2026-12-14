@@ -1,0 +1,12 @@
+const wholeMetres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
+export const aboveGround = (agl: number) => wholeMetres.format(Math.max(0, agl))
+
+export const verticalSpeed = new Intl.NumberFormat('en-US', {
+  signDisplay: 'exceptZero',
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+})
+
+export const speedKmh = (metresPerSecond: number) => Math.round(metresPerSecond * 3.6)
+// Round up so the indicated takeoff speed is always enough to lift off.
+export const takeoffTarget = (metresPerSecond: number) => Math.ceil(metresPerSecond * 3.6) + ' km/h'

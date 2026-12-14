@@ -1,0 +1,1025 @@
+import { runwayNumber, sector } from './airports.ts'
+import { airportBuildings } from './airportBuildings.ts'
+import { surveyFov, type SurveyCamera } from './survey.ts'
+import type { MapCamera } from './map.ts'
+import { makeStone, resolution } from './material.ts'
+import { FlightCamera, type CameraMode } from './camera.ts'
+import { layers, palette } from './overlays.ts'
+import { mat4, vec3 } from 'gl-matrix'
+import { aircraft } from './aircraft.ts'
+import type { Flight } from './flight.ts'
+import * as shader from './shaders.ts'
+import { blockSize, blockIndex, shadeSize, treesPerCell } from './forest.ts'
+import { leafLayers, leafSize, treeMesh } from './canopy.ts'
+import {
+  cell,
+  N,
+  pages,
+  random,
+  sample,
+  size,
+  tile,
+  wrap,
+  type Page,
+  type Region,
+  type World,
+} from './terrain.ts'
+
+// Widen only the 24, 48 and 96 m rings to hold the skyline longer.
+// Each ring's inner edge must still meet the previous ring's outer edge.
+function terrainGrid(gl: WebGL2RenderingContext, factor: number) {
+  const edge = 24 / factor
+  const finest = (cell * factor) / 64,
+    coarsest = cell * 8 * factor
+  const mesh = gl.createVertexArray()
+  gl.bindVertexArray(mesh)
+  const indices = new Uint16Array(6 * edge * edge)
+  const vertices = new Uint8Array(2 * (edge + 1) ** 2)
+  let n = 0
+  for (let z = 0; z <= edge; z++)
+    for (let x = 0; x <= edge; x++) {
+      const i = z * (edge + 1) + x
+      vertices[2 * i] = x
+      vertices[2 * i + 1] = z
+      if (x === edge || z === edge) continue
+      indices[n++] = i
+      indices[n++] = i + edge + 1
+      indices[n++] = i + edge + 2
+      indices[n++] = i
+      indices[n++] = i + edge + 2
+      indices[n++] = i + 1
+    }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
+  gl.enableVertexAttribArray(0)
+  gl.vertexAttribPointer(0, 2, gl.UNSIGNED_BYTE, false, 0, 0)
+  const rings = 1 + Math.log2(coarsest / finest)
+  const patches = new Float32Array(3 * rings * ((2 * 192) / (factor * edge)) ** 2)
+  const instances = gl.createBuffer()
+  gl.bindBuffer(gl.ARRAY_BUFFER, instances)
+  gl.enableVertexAttribArray(1)
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0)
+  gl.vertexAttribDivisor(1, 1)
+  // Test each patch against the four side planes. Use the full height
+  // range from sea level to the maximum encoded elevation plus relief.
+  const planes = new Float64Array(16)
+  function visible(x: number, z: number, half: number) {
+    for (let i = 0; i < 16; i += 4)
+      if (planes[i] * x + planes[i + 1] * z + planes[i + 2] + planes[i + 3] * half < 0) return false
+    return true
+  }
+  return (altitude: number, eye: vec3, vp: mat4, innerRadius: number) => {
+    const radius = (spacing: number) => {
+      if (spacing < cell * factor) return innerRadius / factor
+      return (spacing <= cell * 4 * factor ? 192 : 144) / factor
+    }
+    for (let k = 0; k < 4; k++) {
+      const row = k % 2,
+        sign = k < 2 ? 1 : -1
+      const x = vp[3] + sign * vp[row],
+        y = vp[7] + sign * vp[row + 4],
+        z = vp[11] + sign * vp[row + 8]
+      planes[4 * k] = x
+      planes[4 * k + 1] = z
+      planes[4 * k + 2] = vp[15] + sign * vp[row + 12] + Math.max(0, 5300 * y)
+      planes[4 * k + 3] = Math.abs(x) + Math.abs(z)
+    }
+    let step = finest,
+      count = 0
+    while (step * radius(step) <= altitude && step < coarsest) step *= 2
+    for (let spacing = step; spacing <= coarsest; spacing *= 2) {
+      const cx = Math.floor(eye[0] / spacing),
+        cz = Math.floor(eye[2] / spacing)
+      const half = edge * 0.5 * spacing
+      const outer = radius(spacing),
+        inner = spacing > step ? radius(spacing / 2) / 2 : 0
+      for (let j = -outer; j < outer; j += edge)
+        for (let i = -outer; i < outer; i += edge) {
+          if (Math.max(Math.abs(i + edge / 2), Math.abs(j + edge / 2)) < inner) continue
+          const x = (cx + i) * spacing,
+            z = (cz + j) * spacing
+          // Edge vertices can move one cell onto the parent grid.
+          if (!visible(x + half, z + half, half + spacing)) continue
+          patches[count++] = x
+          patches[count++] = z
+          patches[count++] = spacing
+        }
+    }
+    gl.bindVertexArray(mesh)
+    gl.bindBuffer(gl.ARRAY_BUFFER, instances)
+    gl.bufferData(gl.ARRAY_BUFFER, patches, gl.STREAM_DRAW, 0, count)
+    gl.drawElementsInstanced(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0, count / 3)
+  }
+}
+
+export function renderer(gl: WebGL2RenderingContext) {
+  function program(vertex: string, fragment: string) {
+    const p = gl.createProgram()!
+    for (const [type, src] of [
+      [gl.VERTEX_SHADER, vertex],
+      [gl.FRAGMENT_SHADER, fragment],
+    ] as const) {
+      const s = gl.createShader(type)!
+      gl.shaderSource(s, src)
+      gl.compileShader(s)
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)!)
+      gl.attachShader(p, s)
+    }
+    gl.linkProgram(p)
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p)!)
+    return {
+      p,
+      vp: gl.getUniformLocation(p, 'vp'),
+      eye: gl.getUniformLocation(p, 'eye'),
+      survey: gl.getUniformLocation(p, 'survey'),
+      altitude: gl.getUniformLocation(p, 'altitude'),
+      gridScale: gl.getUniformLocation(p, 'gridScale'),
+      origin: gl.getUniformLocation(p, 'origin'),
+      time: gl.getUniformLocation(p, 'time'),
+      inverse: gl.getUniformLocation(p, 'inverseView'),
+      wheels: gl.getUniformLocation(p, 'wheels'),
+      rates: gl.getUniformLocation(p, 'rates'),
+      power: gl.getUniformLocation(p, 'power'),
+      jet: gl.getUniformLocation(p, 'jet'),
+      model: gl.getUniformLocation(p, 'model'),
+      viewport: gl.getUniformLocation(p, 'viewport'),
+      grain: gl.getUniformLocation(p, 'grain'),
+      distant: gl.getUniformLocation(p, 'distant'),
+      farWater: gl.getUniformLocation(p, 'farWater'),
+      flow: gl.getUniformLocation(p, 'runoff'),
+      climate: gl.getUniformLocation(p, 'climateMap'),
+      hydrology: gl.getUniformLocation(p, 'hydrology'),
+      geography: gl.getUniformLocation(p, 'geography'),
+      seed: gl.getUniformLocation(p, 'terrainSeed'),
+      stone: gl.getUniformLocation(p, 'stoneMap'),
+      shadows: gl.getUniformLocation(p, 'shadows'),
+      aircraftPos: gl.getUniformLocation(p, 'aircraftPos'),
+      fields: gl.getUniformLocation(p, 'fields[0]'),
+      nearTree: gl.getUniformLocation(p, 'nearTree'),
+      reflectedTree: gl.getUniformLocation(p, 'reflectedTree'),
+      treeRange: gl.getUniformLocation(p, 'treeRange'),
+      elapsed: gl.getUniformLocation(p, 'elapsed'),
+      pixelScale: gl.getUniformLocation(p, 'pixelScale'),
+      splash: gl.getUniformLocation(p, 'splash'),
+      reflection: gl.getUniformLocation(p, 'reflection'),
+    }
+  }
+  function geometry(vertices: Float32Array, attributes: number) {
+    const vao = gl.createVertexArray()
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
+    for (let j = 0; j < attributes; j++) {
+      gl.enableVertexAttribArray(j)
+      gl.vertexAttribPointer(j, 3, gl.FLOAT, false, attributes * 12, j * 12)
+    }
+    return () => {
+      gl.bindVertexArray(vao)
+      gl.drawArrays(gl.TRIANGLES, 0, vertices.length / (attributes * 3))
+    }
+  }
+  const sky = program(shader.skyVert, shader.skyFrag)
+  // The reflection has one third the linear resolution. Keep each patch's
+  // world extent and morph range but shade only one ninth of its triangles.
+  const mirrorFactor = 3
+  const land = program(shader.groundVert, shader.groundFrag)
+  const mirrorLand = program(shader.groundVert, shader.reflectedFrag)
+  const overlay = {
+    index: gl.getUniformLocation(land.p, 'overlayIndex'),
+    opacity: gl.getUniformLocation(land.p, 'opacity'),
+    map: gl.getUniformLocation(land.p, 'overlayMap'),
+    colors: gl.getUniformLocation(land.p, 'ramp[0]'),
+    stops: gl.getUniformLocation(land.p, 'stops'),
+    discrete: gl.getUniformLocation(land.p, 'discrete'),
+    cells: gl.getUniformLocation(land.p, 'cellCentered'),
+  }
+  const fir = program(shader.firVert, shader.firFrag)
+  const rocks = program(shader.rockVert, shader.rockFrag)
+  const cover = program(shader.groundCoverVert, shader.groundCoverFrag)
+  const impact = program(shader.impactVert, shader.impactFrag)
+  const wake = program(shader.wakeVert, shader.wakeFrag)
+  const plane = program(shader.planeVert, shader.planeFrag)
+  const drawAirports = airportBuildings(gl, program)
+  // Index directly by sector in the shaders, independent of how many
+  // airports are in sight. Four sectors cover the detailed chart on each axis.
+  const fields = new Float32Array(16 * 8)
+  function prepareFields(world: World, x: number, z: number, ox: number, oz: number) {
+    const sites = world.airports.nearby(x, z, size / 2 - tile * cell)
+    fields.fill(0)
+    for (const a of sites) {
+      const slot = (sector(a.x) & 3) + 4 * (sector(a.z) & 3)
+      fields.set(
+        [
+          a.x - ox,
+          a.z - oz,
+          a.cos,
+          a.sin,
+          a.halfWidth,
+          a.halfLength,
+          runwayNumber(a),
+          runwayNumber(a, true),
+        ],
+        8 * slot,
+      )
+    }
+    return sites
+  }
+  const drawLand = terrainGrid(gl, 1)
+  const drawCoarse = terrainGrid(gl, mirrorFactor)
+  function airframe(kind: Flight['kind']) {
+    const mesh = aircraft(kind)
+    const lo = vec3.fromValues(Infinity, Infinity, Infinity),
+      hi = vec3.fromValues(-Infinity, -Infinity, -Infinity)
+    for (let i = 0; i < mesh.length; i += 9)
+      for (let j = 0; j < 3; j++) {
+        lo[j] = Math.min(lo[j], mesh[i + j])
+        hi[j] = Math.max(hi[j], mesh[i + j])
+      }
+    const corners = Array.from({ length: 8 }, (_, i) =>
+      vec3.fromValues(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]),
+    )
+    return { draw: geometry(mesh, 3), corners }
+  }
+  const planes = { cub: airframe('cub'), raptor: airframe('raptor'), blackbird: airframe('blackbird') }
+  // Share the two hexagonal rings and cap across all faces of a rock.
+  const rockMesh = gl.createVertexArray()
+  gl.bindVertexArray(rockMesh)
+  const faces = []
+  for (let i = 0; i < 6; i++) {
+    const next = (i + 1) % 6
+    faces.push(i, next, i + 6, i + 6, next, next + 6, i + 6, next + 6, 12)
+  }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(faces), gl.STATIC_DRAW)
+  const grassMesh = gl.createVertexArray()
+  gl.bindVertexArray(grassMesh)
+  const blades = []
+  for (let i = 0; i < 35; i += 5) blades.push(i, i + 1, i + 2, i + 1, i + 3, i + 2, i + 2, i + 3, i + 4)
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(blades), gl.STATIC_DRAW)
+  const tree = treeMesh()
+  gl.useProgram(fir.p)
+  gl.uniform1i(gl.getUniformLocation(fir.p, 'canopy'), 15)
+  gl.activeTexture(gl.TEXTURE15)
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture())
+  gl.texImage3D(
+    gl.TEXTURE_2D_ARRAY,
+    0,
+    gl.RG8,
+    leafSize,
+    leafSize,
+    leafLayers,
+    0,
+    gl.RG,
+    gl.UNSIGNED_BYTE,
+    tree.pixels,
+  )
+  gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  const trees = gl.createVertexArray()
+  gl.bindVertexArray(trees)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER, tree.vertices, gl.STATIC_DRAW)
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, tree.indices, gl.STATIC_DRAW)
+  for (let i = 0; i < 3; i++) {
+    gl.enableVertexAttribArray(i)
+    gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 36, i * 12)
+  }
+  const instances = gl.createBuffer()
+  const nearby = gl.createBuffer()
+  gl.bindBuffer(gl.ARRAY_BUFFER, instances)
+  gl.enableVertexAttribArray(3)
+  gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 16, 0)
+  gl.vertexAttribDivisor(3, 1)
+  let forest: Float32Array[] = []
+  let lastBlock = -1,
+    lastNear = -1,
+    nearCount = 0,
+    count = 0
+  // Bound the nearest drawable terrain, including the displacement in
+  // relief.ts. Recheck block heights only as the cache or camera moves.
+  const peaks = new Float32Array(49)
+  let peakBlock = -1
+  function clearance(world: World) {
+    const x = Math.floor(eye[0] / blockSize),
+      z = Math.floor(eye[2] / blockSize)
+    const key = blockIndex(x, z)
+    let nearest = 1100
+    for (let j = -3; j <= 3; j++)
+      for (let i = -3; i <= 3; i++) {
+        const k = (j + 3) * 7 + i + 3
+        if (key !== peakBlock) {
+          let high = 0
+          // Include the spline's outer taps and the local water surface.
+          for (let b = (z + j) * 16 - 1; b <= (z + j + 1) * 16 + 1; b++)
+            for (let a = (x + i) * 16 - 1; a <= (x + i + 1) * 16 + 1; a++) {
+              const index = (b & (N - 1)) * N + (a & (N - 1))
+              high = Math.max(high, world.initial[index], world.eroded[index], world.water[index])
+            }
+          peaks[k] = high + 80
+        }
+        const dx = Math.abs(eye[0] - (x + i + 0.5) * blockSize) - blockSize * 0.5
+        const dz = Math.abs(eye[2] - (z + j + 0.5) * blockSize) - blockSize * 0.5
+        nearest = Math.min(nearest, Math.max(dx, dz, eye[1] - peaks[k], 0))
+      }
+    peakBlock = key
+    return nearest
+  }
+  let data = new Float32Array(0)
+  // Group the full meshes around 96 m squares. Each square needs all trees
+  // within the last LOD transition (280 m) plus its 68 m half-diagonal.
+  const nearStep = blockSize / 4
+  const padding = Math.ceil(nearStep * Math.SQRT1_2)
+  const nearRadius = 280 + padding
+  const nearData = new Float32Array(4 * treesPerCell * (Math.ceil((4 * nearRadius) / cell) + 2) ** 2)
+  function drawTrees(distance: number, mirror: boolean, treeRange: number) {
+    gl.uniform1f(fir.treeRange, treeRange)
+    gl.uniform1i(fir.reflectedTree, Number(mirror))
+    const x = Math.floor(eye[0] / blockSize),
+      z = Math.floor(eye[2] / blockSize)
+    if (lastBlock !== blockIndex(x, z)) {
+      lastBlock = blockIndex(x, z)
+      const batches: Float32Array[] = []
+      let total = 0
+      for (let j = -9; j <= 9; j++)
+        for (let i = -9; i <= 9; i++) {
+          const d = Math.hypot(i, j)
+          if (d > 10.1) continue
+          const batch = forest[blockIndex(x + i, z + j)]
+          if (batch.length) {
+            batches.push(batch)
+            total += batch.length
+          }
+        }
+      if (data.length < total) data = new Float32Array(Math.ceil(total * 1.25))
+      let cursor = 0
+      for (const batch of batches) {
+        data.set(batch, cursor)
+        cursor += batch.length
+      }
+      count = total / 4
+      gl.bindBuffer(gl.ARRAY_BUFFER, instances)
+      gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, total), gl.DYNAMIC_DRAW)
+    }
+    gl.bindVertexArray(trees)
+    if (!mirror && distance < 280 * treeRange) {
+      const cx = (Math.floor(eye[0] / nearStep) + 0.5) * nearStep
+      const cz = (Math.floor(eye[2] / nearStep) + 0.5) * nearStep
+      const radius = 280 * treeRange + padding
+      const key = cx + cz * 1024 + treeRange
+      gl.bindBuffer(gl.ARRAY_BUFFER, nearby)
+      if (lastNear !== key) {
+        let n = 0
+        for (let j = z - 1; j <= z + 1; j++)
+          for (let i = x - 1; i <= x + 1; i++) {
+            const batch = forest[blockIndex(i, j)]
+            for (let k = 0; k < batch.length; k += 4) {
+              const dx = wrap(batch[k] - cx)
+              const dz = wrap(batch[k + 1] - cz)
+              if (dx * dx + dz * dz > radius * radius) continue
+              for (let a = 0; a < 4; a++) nearData[n++] = batch[k + a]
+            }
+          }
+        gl.bufferData(gl.ARRAY_BUFFER, nearData.subarray(0, n), gl.DYNAMIC_DRAW)
+        nearCount = n / 4
+        lastNear = key
+      }
+      gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 16, 0)
+      gl.uniform1i(fir.nearTree, 1)
+      gl.drawElementsInstanced(gl.TRIANGLES, tree.indices.length, gl.UNSIGNED_SHORT, 0, nearCount)
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, instances)
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 16, 0)
+    gl.uniform1i(fir.nearTree, 0)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count)
+  }
+  function texture(unit: number, filter: number = gl.LINEAR) {
+    const tex = gl.createTexture()
+    gl.activeTexture(gl.TEXTURE0 + unit)
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter)
+    return tex
+  }
+  // The number atlas is generated once and mipmapped like the terrain materials.
+  const atlas = document.createElement('canvas')
+  atlas.width = atlas.height = 6 * 128
+  const ink = atlas.getContext('2d')!
+  ink.font = 'bold 134px Arial, sans-serif'
+  ink.textAlign = 'center'
+  for (let i = 0; i < 36; i++)
+    ink.fillText(String(i + 1).padStart(2, '0'), (i % 6) * 128 + 64, Math.floor(i / 6) * 128 + 111, 111)
+  texture(15)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas)
+  gl.generateMipmap(gl.TEXTURE_2D)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+  gl.useProgram(land.p)
+  gl.uniform1i(gl.getUniformLocation(land.p, 'numbers'), 15)
+  texture(6)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, null)
+  texture(7)
+  texture(8)
+  texture(11)
+  texture(12)
+  texture(14)
+  texture(3)
+  function material(unit: number, pixels: Uint8ClampedArray) {
+    texture(unit)
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      resolution,
+      resolution,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      pixels,
+    )
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+  }
+  material(4, makeStone())
+  texture(5)
+  texture(0)
+  texture(1)
+  const rng = random(129)
+  gl.texImage2D(
+    gl.TEXTURE_2D,
+    0,
+    gl.R8,
+    256,
+    256,
+    0,
+    gl.RED,
+    gl.UNSIGNED_BYTE,
+    Uint8Array.from({ length: 65536 }, () => rng() * 256),
+  )
+  gl.generateMipmap(gl.TEXTURE_2D)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+  // Only the scenery follows adaptive resolution. Reconstruct the colour
+  // and depth behind the aircraft in a small multisampled viewport.
+  const screen = program(shader.presentVert, shader.presentFrag(false))
+  gl.useProgram(screen.p)
+  gl.uniform1i(gl.getUniformLocation(screen.p, 'scenery'), 9)
+  const present = program(shader.presentVert, shader.presentFrag(true))
+  gl.useProgram(present.p)
+  gl.uniform1i(gl.getUniformLocation(present.p, 'scenery'), 9)
+  gl.uniform1i(gl.getUniformLocation(present.p, 'sceneDepth'), 10)
+  const scenery = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, scenery)
+  function attachment(unit: number, point: number, filter: number) {
+    const tex = texture(unit, filter)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, point, gl.TEXTURE_2D, tex, 0)
+  }
+  attachment(9, gl.COLOR_ATTACHMENT0, gl.LINEAR)
+  attachment(10, gl.DEPTH_ATTACHMENT, gl.NEAREST)
+  let w = 0,
+    h = 0
+  const detail = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, detail)
+  function buffer(point: number) {
+    const rb = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, point, gl.RENDERBUFFER, rb)
+    return rb
+  }
+  const detailColor = buffer(gl.COLOR_ATTACHMENT0),
+    detailDepth = buffer(gl.DEPTH_ATTACHMENT)
+  // MSAA resolve requires matching source and destination rectangles.
+  const resolved = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, resolved)
+  const resolvedColor = buffer(gl.COLOR_ATTACHMENT0)
+  let capacityX = 0,
+    capacityY = 0
+  const mvp = mat4.create(),
+    corner = vec3.create()
+  const reflected = texture(2)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  const target = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, reflected, 0)
+  const depth = buffer(gl.DEPTH_ATTACHMENT)
+  const camera = new FlightCamera()
+  const { eye, matrix: view } = camera
+  const projection = mat4.create(),
+    vp = mat4.create()
+  const inverse = mat4.create(),
+    model = mat4.create()
+  function aircraftBounds(corners: vec3[]) {
+    const width = gl.drawingBufferWidth,
+      height = gl.drawingBufferHeight
+    // Project the mesh bounds so looking around, rolling and switching
+    // aircraft never clips the tips of the wings.
+    mat4.multiply(mvp, vp, model)
+    let x0 = width,
+      y0 = height,
+      x1 = 0,
+      y1 = 0
+    for (const point of corners) {
+      vec3.transformMat4(corner, point, mvp)
+      const x = (corner[0] + 1) * width * 0.5,
+        y = (corner[1] + 1) * height * 0.5
+      x0 = Math.min(x0, Math.floor(x) - 3)
+      y0 = Math.min(y0, Math.floor(y) - 3)
+      x1 = Math.max(x1, Math.ceil(x) + 3)
+      y1 = Math.max(y1, Math.ceil(y) + 3)
+    }
+    x0 = Math.max(0, x0)
+    y0 = Math.max(0, y0)
+    x1 = Math.min(width, x1)
+    y1 = Math.min(height, y1)
+    const dx = x1 - x0,
+      dy = y1 - y0
+    return { x0, y0, x1, y1, dx, dy }
+  }
+  type ScreenRect = ReturnType<typeof aircraftBounds>
+  function beginAircraft({ x0, y0, dx, dy }: ScreenRect) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, detail)
+    // Grow in blocks so a camera turn does not reallocate on every frame.
+    if (dx > capacityX || dy > capacityY) {
+      capacityX = Math.max(capacityX, Math.ceil(dx / 256) * 256)
+      capacityY = Math.max(capacityY, Math.ceil(dy / 256) * 256)
+      gl.bindRenderbuffer(gl.RENDERBUFFER, detailColor)
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.RGBA8, capacityX, capacityY)
+      gl.bindRenderbuffer(gl.RENDERBUFFER, detailDepth)
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.DEPTH_COMPONENT24, capacityX, capacityY)
+      gl.bindRenderbuffer(gl.RENDERBUFFER, resolvedColor)
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, capacityX, capacityY)
+    }
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(0, 0, dx, dy)
+    gl.viewport(-x0, -y0, gl.drawingBufferWidth, gl.drawingBufferHeight)
+    gl.depthFunc(gl.ALWAYS)
+    gl.useProgram(present.p)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.depthFunc(gl.LEQUAL)
+  }
+  function resolveAircraft({ dx, dy }: ScreenRect) {
+    gl.disable(gl.SCISSOR_TEST)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolved)
+    gl.blitFramebuffer(0, 0, dx, dy, 0, 0, dx, dy, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
+  }
+  let rw = 0,
+    rh = 0
+  // Only the first three mip levels are sampled by the canopy shader.
+  // Box-filter the incoming tile in place instead of regenerating the
+  // entire 4096-square shadow map when a row of terrain finishes loading.
+  const shadowLevels = 3
+  const shadeTile = new Uint8Array((tile * 2) ** 2)
+  function shadowMips(shade: Uint8Array, area: Region) {
+    let source = shade,
+      stride = shadeSize,
+      offset = (area.z * stride + area.x) * 4
+    for (let level = 1; level <= shadowLevels; level++) {
+      const factor = 4 / (1 << level)
+      const width = tile * factor
+      for (let z = 0; z < width; z++)
+        for (let x = 0; x < width; x++) {
+          const i = offset + 2 * (x + z * stride)
+          shadeTile[z * width + x] =
+            (source[i] + source[i + 1] + source[i + stride] + source[i + stride + 1] + 2) >> 2
+        }
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        level,
+        area.x * factor,
+        area.z * factor,
+        width,
+        width,
+        gl.RED,
+        gl.UNSIGNED_BYTE,
+        shadeTile,
+      )
+      source = shadeTile
+      stride = width
+      offset = 0
+    }
+  }
+  let layerPixels: Uint8Array | undefined
+  function patch(unit: number, data: Uint8Array, area: Region, n: number, format: number, factor = 1) {
+    const x = area.x * factor,
+      z = area.z * factor
+    gl.activeTexture(gl.TEXTURE0 + unit)
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, n)
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      x,
+      z,
+      area.width * factor,
+      area.height * factor,
+      format,
+      gl.UNSIGNED_BYTE,
+      data,
+      (x + z * n) * (format === gl.RGBA ? 4 : format === gl.RG ? 2 : 1),
+    )
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+  }
+  let marker: WebGLSync | null = null
+  // Allocate the map pass only when opened. It shares the flight textures
+  // and needs just one extra byte per page to mask pending replacements.
+  function prepareMap() {
+    const map = program(shader.presentVert, shader.mapFrag)
+    const area = gl.getUniformLocation(map.p, 'mapArea')
+    const ready = new Uint8Array(pages * pages)
+    texture(13, gl.NEAREST)
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, pages, pages)
+    gl.useProgram(map.p)
+    gl.uniform1i(gl.getUniformLocation(map.p, 'resident'), 13)
+    gl.uniform1i(map.climate, 3)
+    gl.uniform1i(map.geography, 11)
+    gl.uniform1i(map.shadows, 5)
+    return (view: MapCamera, w: World) => {
+      const { x, z, width, height, metresPerPixel } = view
+      const cx = Math.round(x / (tile * cell)),
+        cz = Math.round(z / (tile * cell))
+      for (let i = 0; i < ready.length; i++) {
+        const page = w.slots[i]
+        ready[i] =
+          page &&
+          page.x >= cx - pages / 2 &&
+          page.x < cx + pages / 2 &&
+          page.z >= cz - pages / 2 &&
+          page.z < cz + pages / 2
+            ? 255
+            : 0
+      }
+      gl.activeTexture(gl.TEXTURE13)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pages, pages, gl.RED, gl.UNSIGNED_BYTE, ready)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
+      gl.bindVertexArray(null)
+      gl.useProgram(map.p)
+      gl.uniform2f(map.viewport, gl.drawingBufferWidth, gl.drawingBufferHeight)
+      gl.uniform4f(area, wrap(x), wrap(z), width * metresPerPixel, -height * metresPerPixel)
+      const ox = x - wrap(x),
+        oz = z - wrap(z)
+      prepareFields(w, x, z, ox, oz)
+      gl.uniform2f(map.origin, ox, oz)
+      gl.uniform4fv(map.fields, fields)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    }
+  }
+  let drawMap: ReturnType<typeof prepareMap> | undefined
+  gl.enable(gl.DEPTH_TEST)
+  gl.depthFunc(gl.LEQUAL)
+  return {
+    camera,
+    map(view: MapCamera, world: World) {
+      drawMap ??= prepareMap()
+      drawMap(view, world)
+    },
+    // Check an older frame without ever waiting on the GPU. Animation
+    // callbacks can stay at 60 Hz while the command queue grows behind them.
+    gpuBehind() {
+      const late = marker !== null && gl.clientWaitSync(marker, 0, 0) === gl.TIMEOUT_EXPIRED
+      if (marker) gl.deleteSync(marker)
+      marker = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      return late
+    },
+    overlay(index: number, world: World) {
+      gl.useProgram(land.p)
+      gl.uniform1i(overlay.index, index)
+      gl.uniform1i(overlay.map, 6)
+      const layer = layers[index - 1]
+      layerPixels = undefined
+      if (!layer) return
+      gl.uniform3fv(overlay.colors, palette(layer))
+      gl.uniform1i(overlay.stops, layer.colors.length)
+      gl.uniform1i(overlay.discrete, Number(!!layer.categories))
+      gl.uniform1i(overlay.cells, Number(!!layer.cells))
+      if (!layer.data) return
+      const pixels = layer.data(world)
+      layerPixels = pixels
+      const n = Math.sqrt(pixels.length)
+      gl.activeTexture(gl.TEXTURE6)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, n, n, 0, gl.RED, gl.UNSIGNED_BYTE, pixels)
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_MAG_FILTER,
+        layer.categories || layer.cells ? gl.NEAREST : gl.LINEAR,
+      )
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_MIN_FILTER,
+        layer.categories ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR,
+      )
+      if (!layer.categories) gl.generateMipmap(gl.TEXTURE_2D)
+    },
+    opacity(amount: number) {
+      gl.useProgram(land.p)
+      gl.uniform1f(overlay.opacity, amount)
+    },
+    region(world: World, shade: Uint8Array) {
+      gl.activeTexture(gl.TEXTURE7)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.far)
+      gl.activeTexture(gl.TEXTURE12)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 512, 512, 0, gl.RG, gl.UNSIGNED_BYTE, world.farWater)
+      gl.activeTexture(gl.TEXTURE14)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, N, N, 0, gl.RG, gl.UNSIGNED_BYTE, world.hydrology)
+      gl.activeTexture(gl.TEXTURE11)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.geography)
+      gl.activeTexture(gl.TEXTURE8)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, N, N, 0, gl.RED, gl.UNSIGNED_BYTE, world.maps.flow)
+      forest = world.forest
+      peakBlock = lastBlock = lastNear = -1
+      gl.activeTexture(gl.TEXTURE3)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.climate)
+      gl.activeTexture(gl.TEXTURE5)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, shadowLevels)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, shadeSize, shadeSize, 0, gl.RED, gl.UNSIGNED_BYTE, shade)
+      gl.generateMipmap(gl.TEXTURE_2D)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    },
+    horizon(world: World, page: Page) {
+      const area = { x: (page.x * tile) & 511, z: (page.z * tile) & 511, width: tile, height: tile }
+      patch(7, world.far, area, 512, gl.RGBA)
+      patch(12, world.farWater, area, 512, gl.RG)
+    },
+    page(world: World, area: Region) {
+      patch(14, world.hydrology, area, N, gl.RG)
+      patch(11, world.geography, area, N, gl.RGBA)
+      patch(8, world.maps.flow, area, N, gl.RED)
+      patch(3, world.climate, area, N, gl.RGBA)
+      patch(5, world.shade, area, shadeSize, gl.RED, 4)
+      shadowMips(world.shade, area)
+    },
+    surface(world: World, area: Region) {
+      // Split the lighting apron only at a wrapped texture boundary.
+      for (let j = 0; j < area.height;) {
+        const z = (area.z + j) & (N - 1)
+        const height = Math.min(N - z, area.height - j)
+        for (let i = 0; i < area.width;) {
+          const x = (area.x + i) & (N - 1)
+          const width = Math.min(N - x, area.width - i)
+          patch(0, world.pixels, { x, z, width, height }, N, gl.RGBA)
+          i += width
+        }
+        j += height
+      }
+    },
+    updateLayer(index: number, world: World, area: Region, live = false) {
+      const layer = layers[index - 1]
+      if (!layer?.data || (live && !layer.dynamic)) return
+      const factor = layer.cells ? 2 : 1
+      const pixels = layer.data(world, area, layerPixels)
+      patch(6, pixels, area, N * factor, gl.RED, factor)
+      if (!layer.categories) gl.generateMipmap(gl.TEXTURE_2D)
+    },
+    resize(width: number, height: number) {
+      if (width === w && height === h) return
+      w = width
+      h = height
+      gl.activeTexture(gl.TEXTURE9)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      gl.activeTexture(gl.TEXTURE10)
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.DEPTH_COMPONENT24,
+        w,
+        h,
+        0,
+        gl.DEPTH_COMPONENT,
+        gl.UNSIGNED_INT,
+        null,
+      )
+      if (rw !== Math.ceil(w / 3) || rh !== Math.ceil(h / 3)) {
+        rw = Math.ceil(w / 3)
+        rh = Math.ceil(h / 3)
+        gl.activeTexture(gl.TEXTURE2)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, rw, rh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+        gl.bindRenderbuffer(gl.RENDERBUFFER, depth)
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, rw, rh)
+      }
+    },
+    upload(pixels: Uint8Array) {
+      gl.activeTexture(gl.TEXTURE0)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+    },
+    draw(
+      f: Flight,
+      mode: CameraMode,
+      time: number,
+      world: World,
+      impactTime: number,
+      survey?: SurveyCamera,
+      economy = false,
+    ) {
+      const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight
+      const speed = Math.min(1, f.speed / f.profile.top)
+      const jet = f.kind !== 'cub'
+      const fov = 0.94 + speed * (jet ? 0.32 : 0.12)
+      mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
+      mat4.rotateX(model, model, f.alpha)
+      const crash = !survey && f.status === 'crashed'
+      if (crash) {
+        mode = 'chase'
+        const settle = 1 - Math.exp(-impactTime * 8)
+        mat4.rotateX(model, model, -0.39 * settle)
+        mat4.rotateZ(model, model, 0.44 * settle)
+      }
+      if (survey) survey.update(world, eye, view)
+      else camera.update(f, mode, time, world, impactTime)
+      mat4.perspective(
+        projection,
+        survey
+          ? surveyFov
+          : mode === 'cinematic'
+            ? 2 * Math.atan(Math.tan(camera.flybyFov / 2) / Math.min(1, aspect))
+            : Math.max(fov, 2 * Math.atan(0.65 / aspect)),
+        aspect,
+        survey ? Math.min(1.1, 0.055 * survey.distance) : 1.1,
+        34000,
+      )
+      const { originX, originZ } = survey ?? f
+      const sites = prepareFields(world, eye[0] + originX, eye[2] + originZ, originX, originZ)
+      function use(program: typeof sky) {
+        gl.useProgram(program.p)
+        gl.uniformMatrix4fv(program.vp, false, vp)
+        gl.uniform3fv(program.eye, eye)
+        gl.uniform2f(program.origin, originX, originZ)
+        gl.uniform1i(program.survey, Number(!!survey))
+        gl.uniform1f(program.time, time)
+        gl.uniform1i(program.grain, 1)
+        gl.uniform1i(program.distant, 7)
+        gl.uniform1i(program.farWater, 12)
+        gl.uniform1i(program.flow, 8)
+        gl.uniform1i(program.climate, 3)
+        gl.uniform1i(program.geography, 11)
+        gl.uniform1i(program.hydrology, 14)
+        gl.uniform1ui(program.seed, world.seed)
+        gl.uniform1i(program.stone, 4)
+        gl.uniform1i(program.shadows, 5)
+        if (program.fields) gl.uniform4fv(program.fields, fields)
+        gl.uniform1f(program.power, f.power)
+        gl.uniform1f(program.jet, jet ? (f.kind === 'raptor' ? 1 : 1.55) : 0)
+        gl.uniform4f(program.aircraftPos, f.x, survey ? -1e6 : f.y, f.z, f.heading)
+      }
+      const distance = clearance(world)
+      // Above three metres of travel per frame, concentrate fine triangles
+      // closer to the jet. The outer mountain rings keep their full density.
+      const fast = !survey && f.speed >= 180
+      const treeRange = economy ? 0.4 : fast ? 0.5 : 1
+      // Skip sub-metre rings that would pass under the jet in one frame.
+      // Ease back into them near the ground or when slowing for landing.
+      const motion = survey ? 0 : Math.min(360, 1.5 * f.agl, (f.speed - 110) * 0.85)
+      // Looking across a lake from a mountainside, the ground under the
+      // camera can belong to a different watershed from the water in view.
+      const mirrorLevel =
+        survey && survey.elevation <= sample(world.water, survey.x, survey.z) + 1
+          ? survey.elevation
+          : sample(world.water, eye[0], eye[2])
+      function landscape(mirror: boolean) {
+        gl.clear(gl.DEPTH_BUFFER_BIT)
+        mat4.multiply(vp, projection, view)
+        if (mirror) {
+          mat4.translate(vp, vp, [0, 2 * mirrorLevel, 0])
+          mat4.scale(vp, vp, [1, -1, 1])
+        }
+        const surface = mirror ? mirrorLand : land
+        use(surface)
+        if (!mirror) {
+          gl.uniform2f(land.viewport, w, h)
+          gl.uniform1i(land.reflection, 2)
+        }
+        const altitude = mirror
+          ? Math.max(360, 3 * (eye[1] - mirrorLevel))
+          : Math.max(distance * 0.55, motion)
+        gl.uniform1f(surface.altitude, altitude)
+        // Reuse the reflection grid only at the lowest moving quality.
+        const coarse = mirror || economy
+        const innerRadius = fast && !coarse ? 96 : 144
+        gl.uniform2f(surface.gridScale, coarse ? mirrorFactor : 1, 144 / innerRadius)
+        const draw = coarse ? drawCoarse : drawLand
+        if (!mirror) gl.enable(gl.CULL_FACE)
+        draw(altitude, eye, vp, innerRadius)
+        if (!mirror) gl.disable(gl.CULL_FACE)
+      }
+      function clouds(mirror: boolean) {
+        gl.bindVertexArray(null)
+        // Invert the rotation only so the sky stays infinitely far away.
+        mat4.copy(inverse, view)
+        inverse[12] = inverse[13] = inverse[14] = 0
+        mat4.multiply(inverse, projection, inverse)
+        if (mirror) mat4.scale(inverse, inverse, [1, -1, 1])
+        mat4.invert(inverse, inverse)
+        use(sky)
+        gl.uniformMatrix4fv(sky.inverse, false, inverse)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+      gl.viewport(0, 0, rw, rh)
+      // Clouds are soft, but ray marching them at every output pixel
+      // is expensive. Reuse the reflection target before drawing water.
+      gl.clear(gl.DEPTH_BUFFER_BIT)
+      clouds(false)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, scenery)
+      gl.blitFramebuffer(0, 0, rw, rh, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target)
+      landscape(true)
+      // The reduced reflection target only needs tree silhouettes.
+      if (eye[1] - mirrorLevel < 360 * treeRange) {
+        use(fir)
+        drawTrees(distance, true, treeRange)
+      }
+      clouds(true)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, scenery)
+      gl.viewport(0, 0, w, h)
+      landscape(false)
+      drawAirports(sites, originX, originZ, vp, eye)
+      if (eye[1] < 4900) {
+        use(fir)
+        drawTrees(distance, false, treeRange)
+      }
+      // The ground can be far below while the camera skims a cliff.
+      if (distance < 345) {
+        use(rocks)
+        gl.bindVertexArray(rockMesh)
+        gl.drawElementsInstanced(gl.TRIANGLES, faces.length, gl.UNSIGNED_BYTE, 0, 128 * 128)
+      }
+      if (survey ? distance < 44 : f.agl < 64) {
+        use(cover)
+        gl.bindVertexArray(grassMesh)
+        gl.drawElementsInstanced(gl.TRIANGLES, blades.length, gl.UNSIGNED_BYTE, 0, 128 * 128 * 2)
+      }
+      const width = gl.drawingBufferWidth,
+        height = gl.drawingBufferHeight
+      function effects(pixelScale: number) {
+        if (jet && !crash) {
+          use(wake)
+          gl.uniform3f(wake.rates, -f.right[1], f.pitchRate, f.rollRate)
+          gl.uniformMatrix4fv(wake.model, false, model)
+          gl.enable(gl.BLEND)
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
+          gl.depthMask(false)
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 66, 4)
+          gl.depthMask(true)
+          gl.disable(gl.BLEND)
+        }
+        if (crash && impactTime < 1.35) {
+          use(impact)
+          gl.uniform1f(impact.elapsed, impactTime)
+          gl.uniform1f(impact.pixelScale, pixelScale)
+          gl.uniform1i(impact.splash, Number(f.reason === 'Water impact'))
+          gl.enable(gl.BLEND)
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+          gl.depthMask(false)
+          gl.drawArrays(gl.POINTS, 0, 128)
+          gl.depthMask(true)
+          gl.disable(gl.BLEND)
+        }
+      }
+      function background() {
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
+        gl.viewport(0, 0, width, height)
+        gl.useProgram(screen.p)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+      }
+      if (mode === 'pilot' || survey) {
+        background()
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+        return
+      }
+      const aircraft = planes[f.kind]
+      const rect = aircraftBounds(aircraft.corners)
+      beginAircraft(rect)
+      use(plane)
+      gl.uniformMatrix4fv(plane.model, false, model)
+      gl.uniform1f(plane.wheels, f.gearExtension)
+      aircraft.draw()
+
+      effects(height / h)
+      resolveAircraft(rect)
+      // Trails and crash particles can extend beyond the airframe.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, scenery)
+      gl.viewport(0, 0, w, h)
+      effects(1)
+      background()
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, resolved)
+      gl.blitFramebuffer(
+        0,
+        0,
+        rect.dx,
+        rect.dy,
+        rect.x0,
+        rect.y0,
+        rect.x1,
+        rect.y1,
+        gl.COLOR_BUFFER_BIT,
+        gl.NEAREST,
+      )
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+    },
+  }
+}

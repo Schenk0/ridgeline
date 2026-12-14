@@ -1,0 +1,110 @@
+import { N, cell, tau, full, type Region, type World } from './terrain.ts'
+import type { Flight } from './flight.ts'
+
+const tape = document.querySelector<HTMLCanvasElement>('#tape')!.getContext('2d')!
+const map = document.querySelector<HTMLCanvasElement>('#map')!.getContext('2d')!
+const chart = document.createElement('canvas')
+chart.width = chart.height = N
+const ctx = chart.getContext('2d')!
+let pattern: CanvasPattern
+const img = ctx.createImageData(N, N)
+export function contours(
+  { h, climate, water: level }: World,
+  { x: x0, z: z0, width, height }: Region = full,
+) {
+  for (let z = z0; z < z0 + height; z++)
+    for (let x = x0; x < x0 + width; x++) {
+      const i = x + N * z
+      const band = Math.floor(h[i] / 175)
+      const line =
+        band !== Math.floor(h[i % N ? i - 1 : i + N - 1] / 175) ||
+        band !== Math.floor(h[(i - N + h.length) % h.length] / 175)
+      const tone = band * 3 + (line ? 61 : 0)
+      const dry = climate[4 * i + 2] / 255,
+        wet = climate[4 * i + 1] / 255
+      const water = h[i] <= level[i]
+      img.data[4 * i] = water ? 64 : 40 + tone + dry * 99 - wet * 23
+      img.data[4 * i + 1] = water ? 160 : 39 + tone + dry * 48 + wet * 25
+      img.data[4 * i + 2] = water ? 180 : 29 + tone + wet * 17
+      img.data[4 * i + 3] = 255
+    }
+  ctx.putImageData(img, 0, 0, x0, z0, width, height)
+  pattern = map.createPattern(chart, 'repeat')!
+}
+
+const marker = new Path2D(
+  'M160 130L165 151L185 163V169L164 164L163 178L170 183V187L160 185L150 187V183L157 178L156 164L135 169V163L155 151Z',
+)
+const mask = tape.createLinearGradient(0, 0, 680, 0)
+mask.addColorStop(0, 'transparent')
+mask.addColorStop(0.21, 'white')
+mask.addColorStop(0.79, 'white')
+mask.addColorStop(1, 'transparent')
+export function instruments(f: Flight, world: World) {
+  const deg = ((((f.heading / tau) * 360) % 360) + 360) % 360
+  tape.clearRect(0, 0, 680, 120)
+  tape.fillStyle = mask
+  tape.font = '600 23px Helvetica Neue, Arial'
+  tape.textAlign = 'center'
+  for (let i = Math.floor(deg / 5) * 5 - 40; i < deg + 40; i += 5) {
+    const x = 340 + 9 * (i - deg)
+    const major = i % 15 === 0
+    tape.fillRect(x - 1, 39, 2, major ? 16 : 9)
+    if (major) {
+      const angle = (i + 360) % 360
+      tape.fillText(['N', 'E', 'S', 'W'][angle / 90] ?? String(angle), x, 29)
+    }
+  }
+  tape.fillStyle = '#ffca44'
+  tape.beginPath()
+  tape.moveTo(340, 57)
+  tape.lineTo(332, 71)
+  tape.lineTo(348, 71)
+  tape.fill()
+  tape.fillStyle = 'white'
+  tape.font = 'bold 28px Helvetica Neue, Arial'
+  tape.fillText(String(Math.round(deg) % 360).padStart(3, '0') + '°', 340, 105)
+  map.clearRect(0, 0, 320, 320)
+  map.save()
+  map.translate(160, 160)
+  map.beginPath()
+  map.arc(0, 0, 156, 0, tau)
+  map.clip()
+  map.globalAlpha = 0.87
+  map.rotate(-f.heading)
+  const zoom = 1 / Math.max(1, Math.min(2.45, f.speed / 130))
+  pattern.setTransform(new DOMMatrix().scale(zoom).translate(-f.x / cell, -f.z / cell))
+  map.fillStyle = pattern
+  map.fillRect(-160, -160, 320, 320)
+  const x = f.x + f.originX,
+    z = f.z + f.originZ
+  const scale = zoom / cell
+  for (const a of world.airports.nearby(x, z, 156 / scale + 1300)) {
+    const length = a.halfLength * scale
+    map.save()
+    map.translate((a.x - x) * scale, (a.z - z) * scale)
+    map.rotate(a.heading)
+    map.fillStyle = '#08171b'
+    map.fillRect(-6, -length - 2, 12, 2 * length + 4)
+    map.fillStyle = '#fffbec'
+    map.fillRect(-4, -length, 8, 2 * length)
+    map.fillStyle = '#283638'
+    map.fillRect(-2, -length + 2, 4, 2 * length - 4)
+    map.restore()
+  }
+  map.globalAlpha = 1
+  map.translate(0, -129)
+  map.rotate(f.heading)
+  map.fillStyle = 'white'
+  map.textAlign = 'center'
+  map.font = 'bold 23px Helvetica Neue, Arial'
+  map.fillText('N', 0, 8)
+  map.restore()
+  map.lineWidth = 3
+  map.strokeStyle = '#ffffffaa'
+  map.stroke()
+  map.fillStyle = '#ffce47'
+  map.strokeStyle = '#14232b'
+  map.stroke(marker)
+  map.fill(marker)
+}
