@@ -210,6 +210,21 @@ test('the runway supports the parked plane without phantom braking force', () =>
   assert.ok(vec3.length(vec3.add(vec3.create(), f.loads.support, f.loads.weight)) < 1e-5)
 })
 
+test('steering and braking share tire grip and report the sideways acceleration', () => {
+  const f = new Flight(world, 'runway', 'raptor')
+  f.speed = 45
+  fly(f, 1, { yaw: 1 })
+  const dt = 1 / 120
+  for (const brake of [false, true]) {
+    const right = vec3.clone(f.right)
+    f.advance(world, dt, { ...input, yaw: 1, brake })
+    const lateral = (vec3.dot(right, f.track) * f.speed) / dt
+    assert.ok(lateral > 1)
+    assert.ok(Math.abs(lateral - vec3.dot(right, f.loads.friction)) < 0.001)
+    assert.ok(vec3.length(f.loads.friction) <= 0.72 * vec3.length(f.loads.support) + 1e-5)
+  }
+})
+
 test('elevator and throttle change forces without instant attitude or velocity changes', () => {
   const f = new Flight(world, 'valley')
   fly(f, 0.4, { pitch: -1, throttle: 1 })

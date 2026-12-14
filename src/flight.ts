@@ -348,22 +348,27 @@ export class Flight {
     if (onGround) {
       const normal = gravity * Math.cos(this.path) - aero.lift - thrust * Math.sin(this.alpha)
       const drive = thrust * Math.cos(this.alpha) - aero.drag - gravity * Math.sin(this.path)
-      const friction = Math.min(
-        Math.max(0, normal) * (controls.brake ? 0.72 : 0.025),
-        Math.max(0, this.speed / dt + drive),
-      )
-      vec3.scale(loads.support, loads.lift, Math.max(0, normal))
+      // Braking and cornering share the grip of the loaded wheels.
+      const support = Math.max(0, normal)
+      const grip = 0.72 * support
+      const braking = Math.min(controls.brake ? grip : 0.025 * support, Math.max(0, this.speed / dt + drive))
+      const rolling = Math.max(0, this.speed + dt * (drive - braking))
+      const steer = clamp(yaw + bank, -1, 1) * clamp(rolling / 12) * 0.38
+      const lateral = rolling * approach(this.yawRate, steer, 4, dt)
+      const fraction = Math.min(1, grip / Math.max(1e-6, Math.hypot(braking, lateral)))
+      vec3.scale(loads.support, loads.lift, support)
       vec3.scale(loads.lift, loads.lift, aero.lift)
-      vec3.scale(loads.friction, this.track, -friction)
+      vec3.scale(loads.friction, this.track, -braking * fraction)
+      vec3.scaleAndAdd(loads.friction, loads.friction, this.right, lateral * fraction)
       vec3.zero(loads.side)
-      this.speed = Math.max(0, this.speed + dt * (drive - friction))
-      this.yawRate = approach(this.yawRate, (yaw + bank) * clamp(this.speed / 12) * 0.38, 4, dt)
+      this.speed = Math.max(0, this.speed + dt * (drive - braking * fraction))
+      this.yawRate = this.speed > 0 ? (lateral * fraction) / this.speed : 0
       this.heading += this.yawRate * dt
       // As weight comes off the gear the aircraft can pivot on the mains.
       // The third wheel prevents the nose (or the Cub's tail) passing through the strip.
       const { main } = wheels[this.kind]
       const inertia = (p.span * 0.28) ** 2
-      this.pitchRate += dt * (aero.pitch + (main * Math.max(0, normal)) / inertia - 3 * this.pitchRate)
+      this.pitchRate += dt * (aero.pitch + (main * support) / inertia - 3 * this.pitchRate)
       const attitude = this.alpha + this.pitchRate * dt
       this.alpha = this.kind === 'cub' ? clamp(attitude, -0.07, tailDown) : clamp(attitude, 0, 0.22)
       if (attitude !== this.alpha) this.pitchRate = 0
