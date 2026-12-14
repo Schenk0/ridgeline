@@ -232,20 +232,47 @@ export function renderer(gl: WebGL2RenderingContext) {
   const drawLand = terrainGrid(gl, 1)
   const drawCoarse = terrainGrid(gl, mirrorFactor)
   function airframe(kind: Flight['kind']) {
-    const mesh = aircraft(kind)
+    const { vertices, hinges } = aircraft(kind)
+    const drawBody = geometry(new Float32Array(vertices), 3)
+    const parts = hinges.map(({ pivot, axis, surface, vertices }) => ({
+      draw: geometry(new Float32Array(vertices), 3),
+      pivot,
+      axis,
+      surface,
+      offset: vec3.negate(vec3.create(), pivot),
+    }))
+    const joint = mat4.create()
     const lo = vec3.fromValues(Infinity, Infinity, Infinity),
       hi = vec3.fromValues(-Infinity, -Infinity, -Infinity)
-    for (let i = 0; i < mesh.length; i += 9)
-      for (let j = 0; j < 3; j++) {
-        lo[j] = Math.min(lo[j], mesh[i + j])
-        hi[j] = Math.max(hi[j], mesh[i + j])
-      }
+    for (const mesh of [vertices, ...hinges.map((h) => h.vertices)])
+      for (let i = 0; i < mesh.length; i += 9)
+        for (let j = 0; j < 3; j++) {
+          lo[j] = Math.min(lo[j], mesh[i + j])
+          hi[j] = Math.max(hi[j], mesh[i + j])
+        }
+    // A canted fin sweeps upward at full rudder (up to 0.189 m on the Blackbird).
+    hi[1] += 0.2
     const corners = Array.from({ length: 8 }, (_, i) =>
       vec3.fromValues(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]),
     )
-    return { draw: geometry(mesh, 3), corners }
+    function draw(f: Flight) {
+      gl.uniformMatrix4fv(plane.model, false, model)
+      drawBody()
+      for (const part of parts) {
+        mat4.translate(joint, model, part.pivot)
+        mat4.rotate(joint, joint, f.surfaces[part.surface], part.axis)
+        mat4.translate(joint, joint, part.offset)
+        gl.uniformMatrix4fv(plane.model, false, joint)
+        part.draw()
+      }
+    }
+    return { draw, corners }
   }
-  const planes = { cub: airframe('cub'), raptor: airframe('raptor'), blackbird: airframe('blackbird') }
+  const planes = {
+    cub: airframe('cub'),
+    raptor: airframe('raptor'),
+    blackbird: airframe('blackbird'),
+  }
   // Share the two hexagonal rings and cap across all faces of a rock.
   const rockMesh = gl.createVertexArray()
   gl.bindVertexArray(rockMesh)
@@ -678,6 +705,7 @@ export function renderer(gl: WebGL2RenderingContext) {
   gl.depthFunc(gl.LEQUAL)
   return {
     camera,
+    vp,
     map(view: MapCamera, world: World) {
       drawMap ??= prepareMap()
       drawMap(view, world)
@@ -824,7 +852,6 @@ export function renderer(gl: WebGL2RenderingContext) {
       const jet = f.kind !== 'cub'
       const fov = 0.94 + speed * (jet ? 0.32 : 0.12)
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
-      mat4.rotateX(model, model, f.alpha)
       const crash = !survey && f.status === 'crashed'
       if (!jet && !crash) bladeAngle = spinPropeller(bladeAngle, f.power, Math.max(0, time - lastTime))
       lastTime = time
@@ -1000,10 +1027,9 @@ export function renderer(gl: WebGL2RenderingContext) {
       const rect = aircraftBounds(aircraft.corners)
       beginAircraft(rect)
       use(plane)
-      gl.uniformMatrix4fv(plane.model, false, model)
       gl.uniform1f(plane.wheels, f.gearExtension)
       if (!jet) gl.uniform1f(propAngle, bladeAngle)
-      aircraft.draw()
+      aircraft.draw(f)
 
       effects(height / h)
       resolveAircraft(rect)

@@ -27,6 +27,7 @@ import {
   tile,
   type Page,
 } from './terrain.ts'
+import { drawForces } from './vectors.ts'
 import { Flight, departure, input, type Start, type Kind } from './flight.ts'
 import { renderer } from './renderer.ts'
 import { contours, instruments } from './instruments.ts'
@@ -393,6 +394,15 @@ document.addEventListener('pointerlockchange', () => {
   mouseHelp()
 })
 document.addEventListener('pointerlockerror', () => mouseHelp(false))
+const forces = document.querySelector<HTMLInputElement>('#forces')!
+const vectors = document.querySelector<HTMLCanvasElement>('#vectors')!
+function updateForces() {
+  const hidden = !forces.checked || !!survey || cameraMode === 'pilot' || flight.status === 'crashed'
+  if (vectors.hidden !== hidden) vectors.hidden = hidden
+  if (!hidden && !el('hud').hidden) drawForces(vectors, flight, world.vp)
+}
+forces.onchange = updateForces
+
 function render() {
   if (mapView) {
     lastMap = undefined
@@ -408,6 +418,7 @@ function render() {
     survey,
     !survey && reduction === scales.length - 1,
   )
+  updateForces()
   if (survey) return surveyReadings(survey)
   updateAudio()
   readout('speed', String(speedKmh(flight.speed)))
@@ -991,8 +1002,12 @@ window.addEventListener('keydown', (e) => {
     case 'KeyK':
       camera(cameraMode === 'cinematic' ? previousCamera : 'cinematic')
       break
+    case 'KeyI':
+      forces.click()
+      break
     case 'KeyH':
       el('hud').hidden = !el('hud').hidden
+      updateForces()
       break
     case 'KeyR':
       restart()
@@ -1008,6 +1023,7 @@ window.addEventListener('keydown', (e) => {
       break
     case 'Escape':
       el('hud').hidden = false
+      updateForces()
       break
     default:
       keys.add(e.code)

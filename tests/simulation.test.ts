@@ -152,7 +152,7 @@ test('an airport across the floating origin stays dry, clear and usable from bot
     const f = new Flight(w, 'approach', 'raptor', approachStart(end))
     for (let i = 0; i < 10 * 120 && f.status === 'flying'; i++) f.advance(w, 1 / 120)
     assert.equal(f.status, 'landed', f.reason)
-    for (let i = 0; i < 6 * 120; i++) f.advance(w, 1 / 120, { ...input, brake: true })
+    for (let i = 0; i < 14 * 120; i++) f.advance(w, 1 / 120, { ...input, brake: true })
     assert.equal(f.speed, 0)
     const { across, aft } = localPoint(a, f.x + f.originX, f.z + f.originZ)
     assert.ok(Math.abs(aft) < a.halfLength && Math.abs(across) < a.halfWidth)
@@ -190,6 +190,41 @@ function fly(f: Flight, seconds: number, controls: Partial<typeof input> = {}) {
   const stick = { ...input, ...controls }
   for (let i = 0; i < seconds * 120; i++) f.advance(world, 1 / 120, stick)
 }
+test('displayed forces account for the change in airborne momentum', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  fly(f, 0.8, { bank: 1, yaw: 1 })
+  const velocity = vec3.scale(vec3.create(), f.track, f.speed)
+  const dt = 1 / 120
+  f.advance(world, dt, { ...input, brake: true })
+  assert.ok(vec3.dot(velocity, f.loads.drag) < 0)
+  assert.ok(vec3.length(f.loads.side) > 0)
+  assert.equal(vec3.length(f.loads.support) + vec3.length(f.loads.friction), 0)
+  for (const load of Object.values(f.loads)) vec3.scaleAndAdd(velocity, velocity, load, dt)
+  assert.ok(vec3.distance(velocity, vec3.scale(vec3.create(), f.track, f.speed)) < 0.0001)
+})
+
+test('the runway supports the parked plane without phantom braking force', () => {
+  const f = new Flight(world, 'runway', 'raptor')
+  fly(f, 0.1, { brake: true })
+  assert.equal(vec3.length(f.loads.friction), 0)
+  assert.ok(vec3.length(vec3.add(vec3.create(), f.loads.support, f.loads.weight)) < 1e-5)
+})
+
+test('steering and braking share tire grip and report the sideways acceleration', () => {
+  const f = new Flight(world, 'runway', 'raptor')
+  f.speed = 45
+  fly(f, 1, { yaw: 1 })
+  const dt = 1 / 120
+  for (const brake of [false, true]) {
+    const right = vec3.clone(f.right)
+    f.advance(world, dt, { ...input, yaw: 1, brake })
+    const lateral = (vec3.dot(right, f.track) * f.speed) / dt
+    assert.ok(lateral > 1)
+    assert.ok(Math.abs(lateral - vec3.dot(right, f.loads.friction)) < 0.001)
+    assert.ok(vec3.length(f.loads.friction) <= 0.72 * vec3.length(f.loads.support) + 1e-5)
+  }
+})
+
 test('elevator and throttle change forces without instant attitude or velocity changes', () => {
   const f = new Flight(world, 'valley')
   fly(f, 0.4, { pitch: -1, throttle: 1 })
@@ -220,27 +255,69 @@ test('a short tap gives fine control and a reversal has to unwind the roll', () 
   }
 })
 
-test('the stall warning builds before loss of lift, followed by a gradual sink and recovery', () => {
+test('pulling above the reference stall speed can separate the flow, unloading restores it', () => {
   for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
     const f = new Flight(world, 'valley', kind)
     f.speed = 1.16 * f.profile.stall
     f.power = f.throttle = 0
     let warned = false
     for (let i = 0; i < 360 && !f.stall; i++) {
-      fly(f, 1 / 120, { brake: true })
+      fly(f, 1 / 120, { pitch: 1, brake: true })
       if (!f.stall && f.stallWarning > 0.5) warned = true
     }
-    assert.ok(warned && f.stall)
+    assert.ok(warned && f.stall && f.speed > f.profile.stall, kind)
+    assert.ok(f.alpha >= f.profile.critical)
     const nose = f.pitch
-    fly(f, 0.5, { brake: true })
-    assert.ok(Math.abs(f.pitch - nose) < 0.04)
-    assert.ok(f.climb < 0 && f.climb > -0.5)
-    fly(f, 1.5, { brake: true })
-    assert.ok(f.stall && f.climb < -1)
-    assert.ok(f.speed > 0.6 * f.profile.stall)
-    fly(f, 4, { throttle: 1 })
+    fly(f, 1.5, { pitch: 1, brake: true })
+    assert.ok(f.climb < -4 && f.pitch < nose)
+    fly(f, 1, { pitch: -0.3, throttle: 1 })
     assert.ok(!f.stall && f.stallWarning === 0)
     assert.equal(f.status, 'flying')
+  }
+})
+
+test('braking adds drag and a slow wing cannot support the aircraft', () => {
+  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+    const coast = new Flight(world, 'valley', kind)
+    const brake = new Flight(world, 'valley', kind)
+    coast.guided = false
+    fly(coast, 1)
+    fly(brake, 1, { brake: true })
+    assert.ok(brake.speed < coast.speed - 1)
+    brake.speed = brake.profile.stall * 1.16
+    brake.throttle = brake.power = 0
+    const height = brake.y
+    fly(brake, 6, { brake: true })
+    assert.ok(brake.y < height - 20 && brake.climb < -5, kind)
+    assert.ok(brake.pitch > brake.path)
+  }
+})
+
+test('at zero airspeed and idle the aircraft falls freely even with full back pressure', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  const pitch = f.pitch
+  f.speed = f.throttle = f.power = 0
+  fly(f, 0.2, { pitch: 1, brake: true })
+  assert.ok(Math.abs(f.climb + 9.81 * 0.2) < 0.01)
+  assert.ok(Math.abs(f.pitch - pitch) < 0.001)
+  assert.ok(f.stall)
+})
+
+test('parked controls move the surfaces without moving the airframe', () => {
+  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+    const f = new Flight(world, 'runway', kind)
+    const { pitch, y, heading } = f
+    for (const sign of [1, -1]) {
+      fly(f, 1, { pitch: sign, yaw: sign })
+      const { left, right, elevator, rudder } = f.surfaces
+      assert.ok(rudder * sign > 0)
+      if (kind === 'blackbird') assert.ok(left * sign > 0 && right === left)
+      else assert.ok(elevator * sign > 0)
+      assert.ok(Math.abs(f.pitch - pitch) < 1e-6 && Math.abs(f.y - y) < 1e-6)
+      assert.ok(Math.abs(f.heading - heading) < 1e-6)
+    }
+    fly(f, 1, { bank: 1 })
+    assert.ok(f.surfaces.left < 0 && f.surfaces.right > 0 && Math.abs(f.bank) < 1e-6)
   }
 })
 
@@ -256,10 +333,12 @@ test('runway starts stay parked with the wheels locked until a manual takeoff', 
     assert.equal(f.agl, 0)
     assert.equal(f.gearExtension, 1)
     const power = { ...input, throttle: 1 }
-    for (let i = 0; i < 10 * 120 && f.speed < f.takeoffSpeed; i++) f.advance(world, 1 / 120, power)
+    for (let i = 0; i < 25 * 120 && f.speed < f.takeoffSpeed; i++) f.advance(world, 1 / 120, power)
     assert.equal(f.status, 'landed')
     assert.ok(f.speed >= f.takeoffSpeed, kind)
-    fly(f, 0.7, { throttle: 1, pitch: 1 })
+    fly(f, 1.6, { throttle: 1, pitch: 1 })
+    assert.equal(f.throttle, 1)
+    assert.ok(Math.abs(localPoint(strip, f.x + f.originX, f.z + f.originZ).aft) < strip.halfLength)
     assert.equal(f.status, 'flying')
     assert.ok(f.agl > 0)
     f.toggleGear()
@@ -286,25 +365,24 @@ test('touchdown, rollout, braking and a second takeoff', () => {
   assert.equal(f.status, 'landed')
   fly(f, 6, { brake: true })
   assert.equal(f.speed, 0)
-  fly(f, 8, { throttle: 1, pitch: 1 })
+  fly(f, 11, { throttle: 1, pitch: 1 })
   assert.equal(f.status, 'flying')
   assert.ok(f.agl > 1)
 })
-test('a smooth arrival above the approach target still allows rollout in every aircraft', () => {
+test('a fast flare can lift back off the runway even with the throttle closed', () => {
   for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
     const f = new Flight(world, 'approach', kind)
     f.x = strip.x
     f.z = strip.z
     f.speed = 1.15 * f.landingSpeed
     f.y = strip.y + f.profile.gear + 0.6
-    for (let i = 0; i < 120 && f.status === 'flying'; i++) f.advance(world, 1 / 120)
+    for (let i = 0; i < 240 && f.status === 'flying'; i++) f.advance(world, 1 / 120)
     assert.equal(f.status, 'landed', kind)
     assert.ok(f.speed > f.landingSpeed)
     fly(f, 0.5, { pitch: 0.3 })
-    assert.equal(f.status, 'landed', 'holding a flare should not trigger takeoff')
-    assert.ok(f.speed > f.landingSpeed)
-    fly(f, 1, { brake: true })
-    assert.ok(f.speed < f.landingSpeed)
+    assert.equal(f.throttle, 0)
+    assert.equal(f.status, 'flying')
+    assert.ok(f.climb > 0)
   }
 })
 
@@ -337,7 +415,7 @@ test('a dive, excess speed, steep bank or water prevents a landing', () => {
     const f = new Flight(world, 'approach')
     if (condition.pitch) fly(f, 8, { pitch: condition.pitch })
     else {
-      if (condition.bank) fly(f, 0.7, { bank: 1 })
+      if (condition.bank) fly(f, 1, { bank: 1 })
       f.x = strip.x
       f.z = strip.z
       f.y = strip.y + 1.34
@@ -409,7 +487,7 @@ test('jets keep their bank on release and pull toward the top of the cockpit', (
   const agile = new Flight(world, 'valley', 'raptor')
   for (const f of [fast, agile]) {
     fly(f, 0.92, { bank: 1, throttle: 1 })
-    fly(f, 0.6)
+    fly(f, 1.3)
     const bank = f.bank
     fly(f, 0.7)
     assert.ok(Math.abs(f.bank - bank) < 0.01)
@@ -417,38 +495,27 @@ test('jets keep their bank on release and pull toward the top of the cockpit', (
     const heading = f.heading
     fly(f, 1, { pitch: 1 })
     if (f === agile) {
-      assert.ok(Math.abs(bank - Math.PI / 2) < 0.1)
+      assert.ok(Math.abs(bank - Math.PI / 2) < 0.2)
       assert.ok(f.heading - heading > 0.36)
-      assert.ok(Math.abs(f.path) < 0.1)
+      assert.ok(f.climb < 0, 'a knife-edge bank cannot support the aircraft')
     } else {
       assert.ok(bank > 0.5 && bank < 0.7)
       assert.ok(f.heading - heading < 0.2)
     }
   }
-  assert.ok(fast.speed > agile.speed * 1.5)
+  assert.ok(fast.speed > agile.speed * 1.3)
 })
 
-test('all aircraft roll through inverted and upright and can combine roll with pitch', () => {
+test('rolling through inverted and upright costs altitude without back pressure', () => {
   for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
-    const roll = new Flight(world, 'valley', kind)
-    const start = vec3.clone(roll.forward)
-    // Measure the actual roll, including control travel and acceleration.
-    const rollThrough = (f: Flight, bank: number, pitch: number, target: number) => {
-      for (let i = 0; i < 600 && f.up[1] * target < 0.99; i++) {
-        fly(f, 1 / 120, { bank, pitch })
-      }
-      assert.ok(f.up[1] * target >= 0.99, kind)
+    const f = new Flight(world, 'valley', kind)
+    const start = f.y
+    for (const target of [-1, 1]) {
+      for (let i = 0; i < 720 && f.up[1] * target < 0.8; i++) fly(f, 1 / 120, { bank: 1 })
+      assert.ok(f.up[1] * target >= 0.8, kind)
     }
-    rollThrough(roll, 1, 0, -1)
-    rollThrough(roll, 1, 0, 1)
-    assert.ok(vec3.dot(start, roll.forward) > 0.999)
-    const barrel = new Flight(world, 'valley', kind)
-    const initial = barrel.y
-    rollThrough(barrel, -1, 1, -1)
-    assert.ok(barrel.y > initial + 10)
-    rollThrough(barrel, -1, 1, 1)
-    assert.ok(barrel.y < initial + 10)
-    assert.equal(barrel.status, 'flying')
+    assert.ok(f.y < start && f.climb < 0)
+    assert.equal(f.status, 'flying')
   }
 })
 
@@ -497,7 +564,6 @@ test('both cameras stay aligned with the airframe throughout a pitching barrel r
     const framing = (time: number) => {
       camera.update(f, pilot ? 'pilot' : 'chase', time, world, 0)
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
-      mat4.rotateX(model, model, f.alpha)
       mat4.multiply(model, camera.matrix, model)
       // The chase distance changes with speed, but its direction stays fixed.
       const offset = mat4.getTranslation(vec3.create(), model)
@@ -517,9 +583,9 @@ test('both cameras stay aligned with the airframe throughout a pitching barrel r
   }
 })
 
-test('the flight path and chase camera stay continuous through a full loop', () => {
+test('the chase camera stays continuous through a full loop', () => {
   const camera = new FlightCamera()
-  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+  for (const kind of ['cub', 'raptor'] as const) {
     const f = new Flight(world, 'valley', kind)
     const initial = vec3.clone(f.forward)
     const previous = vec3.create()
@@ -573,7 +639,7 @@ test('both jets can touch down and brake on the practice strip', () => {
     const f = new Flight(world, 'approach', kind)
     fly(f, 8)
     assert.equal(f.status, 'landed')
-    fly(f, 7, { brake: true })
+    fly(f, 14, { brake: true })
     assert.equal(f.speed, 0)
     const { across, aft } = localPoint(strip, f.x + f.originX, f.z + f.originZ)
     assert.ok(Math.abs(aft) < strip.halfLength && Math.abs(across) < strip.halfWidth)

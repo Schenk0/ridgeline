@@ -41,7 +41,10 @@ export function contact(world: World, f: Flight, floor: number) {
   const single = end + drop - third * Math.sin(f.pitch)
   const onMain = axle >= single
   const rotation = onMain ? side * halfTrack * f.rollRate - main * f.pitchRate : -third * f.pitchRate
-  const sink = Math.max(0, (f.speed * Math.cos(f.path) * grade - f.climb + rotation) / normal)
+  // In a sideslip the ground track differs from the fuselage heading.
+  const alongSpeed = f.speed * (f.track[0] * sin - f.track[2] * cos)
+  const acrossSpeed = f.speed * (f.track[0] * cos + f.track[2] * sin)
+  const sink = Math.max(0, (alongSpeed * grade + acrossSpeed * cross - f.climb + rotation) / normal)
   return {
     height: Math.max(axle, single, floor + 0.65 * f.profile.gear),
     water: wetLeft || wetRight || wetEnd || floor <= sample(world.water, f.x, f.z),

@@ -14,6 +14,7 @@
       aria-label="Flight through procedurally eroded mountains. Use arrow keys to fly and the mouse to look around. Drag to fly on touchscreens."
     ></canvas>
     <main id="hud">
+      <canvas id="vectors" hidden aria-label="Forces on the aircraft in kilonewtons"></canvas>
       <header>
         <h1>
           <svg viewBox="0 0 52 32" width="46" aria-hidden="true">
@@ -205,6 +206,10 @@
           <option value="blackbird">2 · SR-71 Blackbird</option>
           <option value="raptor">3 · F-22 Raptor</option>
         </select>
+      </div>
+      <div class="row">
+        <label for="forces">Force vectors <kbd>I</kbd></label>
+        <input id="forces" type="checkbox" aria-keyshortcuts="I" />
       </div>
       <div id="layer-slot">
         <div id="layer-settings">

@@ -1,5 +1,5 @@
 import { wheels } from './landing.ts'
-import { profiles, type Kind } from './flight.ts'
+import { profiles, type Kind } from './aerodynamics.ts'
 import { Airframe, section, circle, type V } from './airframe.ts'
 import { blackbird, raptor } from './jets.ts'
 
@@ -23,7 +23,7 @@ export function aircraft(kind: Kind) {
   else if (kind === 'raptor') raptor(mesh)
   else blackbird(mesh)
   landingGear(mesh, kind)
-  return new Float32Array(mesh.vertices)
+  return mesh
 }
 
 function landingGear(mesh: Airframe, kind: Kind) {
@@ -193,6 +193,8 @@ function cub(mesh: Airframe) {
         if (j === 4 && i < 9) return amber
         return j >= 8 ? [1, 0.586, 0.04] : gold
       },
+      false,
+      { surface: s < 0 ? 'left' : 'right', spans: [[3, 10]] },
     )
     mesh.hull(
       s * 5.685,
@@ -221,6 +223,8 @@ function cub(mesh: Airframe) {
         [s * 1.54, 0.224, 3.916, 4.012, 0.025],
       ],
       (_, j) => (j === 4 ? amber : gold),
+      false,
+      { surface: 'elevator', spans: [[1, 6]] },
     )
     mesh.tube([s * 1.085, 0.218, 3.76], [s * 0.026, 1.08, 4.026], 0.009, steel)
     mesh.tube([s * 1.085, 0.218, 3.76], [0, 0.053, 4.22], 0.009, steel)
@@ -240,6 +244,7 @@ function cub(mesh: Airframe) {
     ],
     (i, j) => (i === 3 ? ivory : i === 4 ? navy : j === 4 ? amber : gold),
     true,
+    { surface: 'rudder', spans: [[0, 9]] },
   )
   // Two balanced blades rotate around the spinner. Negative green marks
   // moving parts, including the ivory tip stripes.

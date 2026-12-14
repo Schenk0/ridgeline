@@ -1,4 +1,7 @@
 import { vec3 } from 'gl-matrix'
+import type { deflections } from './aerodynamics.ts'
+
+type Surface = keyof ReturnType<typeof deflections>
 
 export type V = [number, number, number]
 type Section = [z: number, y: number, width: number, height: number]
@@ -35,9 +38,16 @@ export function section(z: number, side: number[][]): V[] {
   return ring
 }
 
-// Closed solids in metres, nose along -Z. Every part shares one draw call.
+// Closed solids in metres, nose along -Z. Moving parts have their own local hinge.
 export class Airframe {
   readonly vertices: number[] = []
+  readonly hinges: { surface: Surface; pivot: V; axis: V; vertices: number[] }[] = []
+
+  hinge(surface: Surface, pivot: V, axis: V) {
+    const part = new Airframe()
+    this.hinges.push({ surface, pivot, axis, vertices: part.vertices })
+    return part
+  }
 
   // Stitch corresponding rings, cap both ends and keep sharp creases when
   // averaging normals. Mirroring a part reverses the winding of its rings.
@@ -131,6 +141,7 @@ export class Airframe {
     stations: [x: number, y: number, leading: number, trailing: number, thickness: number][],
     paint: Paint,
     vertical = false,
+    control?: { surface: Surface; spans: [number, number][] },
   ) {
     const profile = [
       [0, 0],
@@ -147,15 +158,40 @@ export class Airframe {
       [0.08, -0.29],
       [0.015, -0.16],
     ]
-    this.loft(
-      stations.map(([x, y, front, back, h]) =>
-        profile.map(([fraction, height]): V => [
-          x + (vertical ? h * height : 0),
-          y + (vertical ? 0 : h * height),
-          front + fraction * (back - front),
-        ]),
-      ),
-      paint,
+    const rings = stations.map(([x, y, front, back, h]) =>
+      profile.map(([fraction, height]): V => [
+        x + (vertical ? h * height : 0),
+        y + (vertical ? 0 : h * height),
+        front + fraction * (back - front),
+      ]),
     )
+    if (!control) return this.loft(rings, paint)
+
+    // Cut along the upper and lower hinge seams. Cap both halves, including
+    // the ends of each span, so deflecting the surface never opens the wing.
+    const color = (start: number, edges?: number[]) => (i: number, j: number) =>
+      typeof paint === 'function' ? paint(i + start, edges?.[j] ?? j) : paint
+    const leading = [0, 1, 2, 3, 4, 5, 9, 10, 11, 12]
+    const trailing = [5, 6, 7, 8, 9]
+    let start = 0
+    for (const [from, to] of control.spans) {
+      if (from > start) this.loft(rings.slice(start, from + 1), color(start))
+      const span = rings.slice(from, to + 1)
+      const pivot = center([rings[from][5], rings[from][9]])
+      const end = center([rings[to][5], rings[to][9]])
+      const axis = difference(end, pivot)
+      // Left-pointing axes raise trailing edges. Upward axes turn rudders right.
+      if (!vertical && axis[0] > 0) vec3.negate(axis, axis)
+      this.loft(
+        span.map((ring) => leading.map((j) => ring[j])),
+        color(from, leading),
+      )
+      this.hinge(control.surface, pivot, axis).loft(
+        span.map((ring) => trailing.map((j) => ring[j])),
+        color(from, trailing),
+      )
+      start = to
+    }
+    if (start < rings.length - 1) this.loft(rings.slice(start), color(start))
   }
 }
