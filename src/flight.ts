@@ -1,12 +1,23 @@
-import { profiles, gravity, densityRatio, loading, propulsion, dragCoefficient, trim, deflections, wing, type Kind } from './aerodynamics.ts'
+import {
+  profiles,
+  gravity,
+  densityRatio,
+  loading,
+  propulsion,
+  trim,
+  deflections,
+  forces,
+  type Kind,
+} from './aerodynamics.ts'
 import { smooth } from './noise.ts'
-export { profiles, type Kind } from './aerodynamics.ts'
 import { quat, vec3 } from 'gl-matrix'
 import { wheels, contact, finalApproach, landingHint, touchdown } from './landing.ts'
 import { approachStart, finalDistance, localPoint } from './airports.ts'
 import { hitsBuilding } from './airportBuildings.ts'
 import { hitsTree } from './forest.ts'
 import { cell, survey, clamp, surface, river, tau, wrap, type World } from './terrain.ts'
+
+export { profiles, type Kind }
 
 export const input = { bank: 0, pitch: 0, yaw: 0, throttle: 0, brake: false }
 const tailDown = Math.asin((profiles.cub.gear - 0.435) / (wheels.cub.main - wheels.cub.third))
@@ -100,10 +111,12 @@ export class Flight {
   private rudder = 0
   private separation = 0
   private stalled = false
+  private rotating = false
   private warning = 0
   surfaces: ReturnType<typeof deflections>
   pitch = 0
-  private readonly track = vec3.create()
+  // Unit velocity, independent of the nose direction.
+  readonly track = vec3.create()
   private readonly normal = vec3.create()
   private readonly side = vec3.create()
   path = 0
@@ -129,7 +142,12 @@ export class Flight {
   readonly up = vec3.create()
   private readonly delta = quat.create()
 
-  private align() {
+  // Only wheel contact and spawn require a shared heading for body and track.
+  private alignTrack() {
+    const a = this.path,
+      h = this.heading
+    vec3.set(this.track, Math.sin(h) * Math.cos(a), Math.sin(a), -Math.cos(h) * Math.cos(a))
+    this.pitch = this.path + this.alpha
     quat.setAxisAngle(this.orientation, [0, 1, 0], -this.heading)
     quat.rotateX(this.orientation, this.orientation, this.pitch)
     quat.rotateZ(this.orientation, this.orientation, -this.bank)
@@ -161,7 +179,7 @@ export class Flight {
     return this.stalled ? 1 : this.warning
   }
   get landingSpeed() {
-    return this.profile.approach * 1.25 / Math.sqrt(densityRatio(this.y))
+    return (this.profile.approach * 1.25) / Math.sqrt(densityRatio(this.y))
   }
   // Reserve lift for the initial pull away from the runway.
   get takeoffSpeed() {
@@ -178,7 +196,6 @@ export class Flight {
   ) {
     this.kind = kind
     const p = (this.profile = profiles[kind])
-    this.surfaces = deflections(kind, 0, 0)
     this.speed = p.cruise
     this.guided = start === 'valley'
     this.gearDown = kind === 'cub' || start === 'runway' || start === 'approach'
@@ -190,6 +207,7 @@ export class Flight {
     this.originZ = site.z - this.z
     if (start === 'runway') {
       this.status = 'landed'
+      this.surfaces = deflections(kind, 0, 0)
       this.speed = this.power = this.throttle = 0
       this.alpha = kind === 'cub' ? tailDown : 0
       this.alignTrack()
@@ -214,8 +232,15 @@ export class Flight {
       this.heading = Math.atan2(river(this.z - ahead, world.seed) - this.x, ahead)
     }
     const density = densityRatio(this.y)
-    const balance = trim(p, loading(p, this.speed, density), this.path, kind === 'cub' ? 0 : this.gearExtension, this.speed)
+    const balance = trim(
+      p,
+      loading(p, this.speed, density),
+      this.path,
+      kind === 'cub' ? 0 : this.gearExtension,
+      this.speed,
+    )
     this.alpha = balance.alpha
+    this.surfaces = deflections(kind, 0, this.alpha)
     this.alignTrack()
     this.throttle = this.power = clamp(balance.thrust / propulsion(p, this.speed, density))
     this.agl = this.y - surface(world, this.x, this.z) - p.gear
@@ -239,7 +264,7 @@ export class Flight {
     const x = this.x + this.originX
     const dx = river(z, world.seed, Math.round(x / 20480)) - x
     const turn = angle(Math.atan2(dx, ahead) - Math.atan2(this.track[0], -this.track[2]))
-    const bank = clamp(Math.atan(0.52 * this.speed * turn / gravity), -0.84, 0.84)
+    const bank = clamp(Math.atan((0.52 * this.speed * turn) / gravity), -0.84, 0.84)
     let target = jet ? (this.kind === 'raptor' ? 1510 : 2520) : 615 + 145 * Math.sin(z * 0.00051)
     for (let d = 0; d <= ahead; d += jet ? 150 : 45) {
       target = Math.max(
@@ -257,7 +282,9 @@ export class Flight {
   }
 
   private rotate(dt: number) {
-    const x = this.pitchRate, y = -this.yawRate, z = -this.rollRate
+    const x = this.pitchRate,
+      y = -this.yawRate,
+      z = -this.rollRate
     const rate = Math.hypot(x, y, z)
     const half = rate * dt * 0.5
     const scale = rate > 0 ? Math.sin(half) / rate : 0
@@ -266,11 +293,11 @@ export class Flight {
     this.readAxes()
   }
 
-  private alignTrack() {
-    const a = this.path, h = this.heading
-    vec3.set(this.track, Math.sin(h) * Math.cos(a), Math.sin(a), -Math.cos(h) * Math.cos(a))
-    this.pitch = this.path + this.alpha
-    this.align()
+  private readVelocity() {
+    this.speed = vec3.length(this.track)
+    vec3.normalize(this.track, this.track)
+    this.path = Math.atan2(this.track[1], Math.hypot(this.track[0], this.track[2]))
+    this.alpha = Math.atan2(-vec3.dot(this.track, this.up), vec3.dot(this.track, this.forward))
   }
 
   advance(world: World, dt: number, controls = input) {
@@ -283,11 +310,10 @@ export class Flight {
     const density = densityRatio(this.y)
     const q = loading(p, this.speed, density)
     const gear = this.kind === 'cub' ? 0 : this.gearExtension
-    const available = propulsion(p, this.speed, density)
-    const balance = trim(p, q, this.path, gear, this.speed)
+    const neutral = onGround ? 0 : trim(p, q, this.path, gear, this.speed).alpha
     this.throttle = clamp(this.throttle + controls.throttle * 0.46 * dt)
     this.power = approach(this.power, this.throttle, 2.8, dt)
-    const thrust = available * this.power
+    const thrust = propulsion(p, this.speed, density) * this.power
     const travel = p.travel * dt
     this.aileron = deflect(this.aileron, stick.bank, travel)
     this.elevator = deflect(this.elevator, stick.pitch, travel)
@@ -295,9 +321,7 @@ export class Flight {
     const bank = this.guided ? stick.bank : command(this.aileron)
     const pitch = this.guided ? stick.pitch : command(this.elevator)
     const yaw = command(this.rudder)
-    this.surfaces = deflections(this.kind, q, onGround ? 0 : balance.alpha, pitch, bank, yaw)
-    const { left, right, elevator, rudder } = this.surfaces
-    const tail = this.kind === 'blackbird' ? (left + right) / 2 : elevator
+    this.surfaces = deflections(this.kind, q, neutral, pitch, bank, yaw)
     const incidence = this.alpha + p.incidence
     const ratio = Math.abs(incidence) / (p.critical + (incidence > 0 ? p.incidence : 0))
     this.stalled = !onGround && ratio > (this.stalled ? 0.89 : 1)
@@ -305,28 +329,22 @@ export class Flight {
     const detached = smooth(0.94, 1.24, ratio)
     this.separation = approach(this.separation, detached, detached > this.separation ? 7 : 3, dt)
     const slip = vec3.dot(this.track, this.right)
-    const coefficient = wing(p, this.alpha, this.separation)
-    const lift = q * coefficient * (1 - slip * slip)
-    const drag = q * (dragCoefficient(p, coefficient, gear, Number(controls.brake && !onGround), this.speed)
-      + this.separation * (0.25 + 1.3 * Math.sin(this.alpha) ** 2) + 0.65 * slip * slip
-      + 0.04 * (left * left + right * right + rudder * rudder))
-    // Static stability opposes incidence and sideslip. Rotating a surface
-    // through the air adds local flow proportional to rate times lever arm.
-    const inverseSpeed = 1 / Math.max(1, this.speed)
-    const flow = 1 - 0.68 * this.separation
-    const pitchAccel = q * p.pitchMoment * (tail * flow - Math.sin(this.alpha)
-      - p.pitchDamping * this.pitchRate * inverseSpeed)
+    const aero = forces(this, q, slip, this.separation, gear, controls.brake && !onGround)
     if (onGround) {
-      const normal = gravity * Math.cos(this.path) - lift - thrust * Math.sin(this.alpha)
+      const normal = gravity * Math.cos(this.path) - aero.lift - thrust * Math.sin(this.alpha)
       const friction = Math.max(0, normal) * (controls.brake ? 0.72 : 0.025)
-      this.speed = Math.max(0, this.speed + dt * (thrust * Math.cos(this.alpha) - drag - friction - gravity * Math.sin(this.path)))
+      this.speed = Math.max(
+        0,
+        this.speed +
+          dt * (thrust * Math.cos(this.alpha) - aero.drag - friction - gravity * Math.sin(this.path)),
+      )
       this.yawRate = approach(this.yawRate, (yaw + bank) * clamp(this.speed / 12) * 0.38, 4, dt)
       this.heading += this.yawRate * dt
       // As weight comes off the gear the aircraft can pivot on the mains.
       // The third wheel prevents the nose (or the Cub's tail) passing through the strip.
       const { main } = wheels[this.kind]
       const inertia = (p.span * 0.28) ** 2
-      this.pitchRate += dt * (pitchAccel + main * Math.max(0, normal) / inertia - 3 * this.pitchRate)
+      this.pitchRate += dt * (aero.pitch + (main * Math.max(0, normal)) / inertia - 3 * this.pitchRate)
       const attitude = this.alpha + this.pitchRate * dt
       this.alpha = this.kind === 'cub' ? clamp(attitude, -0.07, tailDown) : clamp(attitude, 0, 0.22)
       if (attitude !== this.alpha) this.pitchRate = 0
@@ -336,30 +354,26 @@ export class Flight {
         const departure = Math.atan2(rise, this.speed)
         this.path += departure
         this.alpha -= departure
+        this.rotating = true
         this.status = 'flying'
       }
       this.alignTrack()
     } else {
-      this.pitchRate += dt * pitchAccel
-      this.rollRate += dt * q * p.rollMoment * ((right - left) * 0.5 * flow
-        - p.rollDamping * p.span * this.rollRate * inverseSpeed)
-      this.yawRate += dt * q * p.yawMoment * (slip + 0.29 * rudder * flow
-        - 1.7 * p.span * this.yawRate * inverseSpeed)
+      this.pitchRate += dt * aero.pitch
+      this.rollRate += dt * aero.roll
+      this.yawRate += dt * aero.yaw
       // Integrate momentum in world axes. Lift and fin force are perpendicular
       // to travel, even when the nose and the velocity disagree.
       vec3.cross(this.normal, this.right, this.track)
       vec3.normalize(this.normal, this.normal)
       vec3.cross(this.side, this.track, this.normal)
-      vec3.scale(this.track, this.track, this.speed - drag * dt)
-      vec3.scaleAndAdd(this.track, this.track, this.normal, lift * dt)
-      vec3.scaleAndAdd(this.track, this.track, this.side, -q * (0.65 * slip + 0.12 * rudder) * dt)
+      vec3.scale(this.track, this.track, this.speed - aero.drag * dt)
+      vec3.scaleAndAdd(this.track, this.track, this.normal, aero.lift * dt)
+      vec3.scaleAndAdd(this.track, this.track, this.side, aero.side * dt)
       vec3.scaleAndAdd(this.track, this.track, this.forward, thrust * dt)
       this.track[1] -= gravity * dt
-      this.speed = vec3.length(this.track)
-      vec3.normalize(this.track, this.track)
-      this.path = Math.atan2(this.track[1], Math.hypot(this.track[0], this.track[2]))
       this.rotate(dt)
-      this.alpha = Math.atan2(-vec3.dot(this.track, this.up), vec3.dot(this.track, this.forward))
+      this.readVelocity()
     }
     const step = this.speed * dt
     const x = this.x + step * this.track[0],
@@ -386,6 +400,7 @@ export class Flight {
     if (this.status === 'flying' && this.agl > 67) return
     const support = contact(world, this, floor)
     if (this.status === 'flying' && this.y > support.height) {
+      if (this.y - support.height > 0.3) this.rotating = false
       if (this.climb > 0.5) return
       this.approachHint ||= landingHint(this, support)
       if (this.gearExtension < 1 && this.climb < 0 && this.speed < 1.4 * this.landingSpeed)
@@ -395,15 +410,19 @@ export class Flight {
     if (support.water) return this.crash('Water impact')
     if (support.steep) return this.crash('Terrain too steep')
     if (this.status === 'flying') {
-      const failure = touchdown(this, support)
-      if (failure) return this.crash(failure.reason, failure.detail)
-      // A rotating wheel can still touch as lift unloads the gear.
-      // Keep the airframe above the contact plane while climbing away.
-      if (this.pitchRate > 0 && this.path > support.pitch) {
+      // During rotation the main wheels can still touch as the centre
+      // of mass rises. Transfer their upward impulse until they clear.
+      if (this.rotating && this.pitchRate > 0 && this.path > support.pitch && support.sink > 0) {
         this.y = support.height
+        vec3.scale(this.track, this.track, this.speed)
+        this.track[1] += support.sink
+        this.readVelocity()
         return
       }
+      const failure = touchdown(this, support)
+      if (failure) return this.crash(failure.reason, failure.detail)
       this.status = 'landed'
+      this.rotating = false
       this.separation = 0
       this.stalled = false
       this.warning = 0

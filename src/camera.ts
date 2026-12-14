@@ -88,9 +88,9 @@ export class FlightCamera {
       const lead = Math.min(2.35 + angle * 0.18, 1150 / Math.max(1, f.speed))
       const travel = Math.max(4 * radius, f.speed * lead)
       const offset = (angle % 2 ? -1 : 1) * (radius * 1.8 + travel * (angle < 2 ? 0.16 : 0.32))
-      const dx = f.forward[0] * travel + Math.cos(f.heading) * offset
-      const dz = f.forward[2] * travel + Math.sin(f.heading) * offset
-      const y = f.y + f.forward[1] * travel + travel * [0.18, 0.045, 0.36, -0.095][angle]
+      const dx = f.track[0] * travel + Math.cos(f.heading) * offset
+      const dz = f.track[2] * travel + Math.sin(f.heading) * offset
+      const y = f.y + f.track[1] * travel + travel * [0.18, 0.045, 0.36, -0.095][angle]
       shot = {
         x: x + dx,
         z: z + dz,
@@ -124,8 +124,7 @@ export class FlightCamera {
     const pilot = mode === 'pilot'
     const { view, eye, axis, delta, up, forward } = this
     const jet = f.kind !== 'cub'
-    // Match the rendered airframe, including angle of attack. Mouse look
-    // stays relative to the aircraft even while inverted or going vertical.
+    // Mouse look stays relative to the airframe even when inverted or going vertical.
     quat.copy(view, f.orientation)
     if (pilot) {
       vec3.transformQuat(eye, [0, jet ? 1.35 : 0.65, jet ? -4 : -1], view)

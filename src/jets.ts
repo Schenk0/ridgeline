@@ -131,6 +131,14 @@ export function blackbird(mesh: Airframe) {
         if (j < 2 || j === 6 || j === 12) return graphite
         return j === 5 ? panel : skin
       },
+      false,
+      {
+        surface: s < 0 ? 'left' : 'right',
+        spans: [
+          [0, 5],
+          [9, 13],
+        ],
+      },
     )
     // Recessed inlet, projecting spike and a fluted exhaust with a dark bore.
     mesh.hull(
@@ -179,7 +187,7 @@ export function blackbird(mesh: Airframe) {
       (i) => (i ? seam : graphite),
       28,
     )
-    mesh.foil(
+    mesh.hinge('rudder', [x, 0.836, 9.1], [-s * 0.662, 2.814, 0]).foil(
       [
         [x, 0.836, 6.23, 11.11, 0.29],
         [s * 4.156, 1.32, 6.695, 11.46, 0.268],
@@ -433,9 +441,11 @@ export function raptor(mesh: Airframe) {
     mesh.foil(
       wing.map(([u, back, h]) => [s * u, 0.177 - 0.0065 * u * u, 0.9 * u - 3.55, back, h]),
       (_, j) => (j === 0 || j === 12 || j === 7 ? edge : j >= 8 ? panel : skin),
+      false,
+      { surface: s < 0 ? 'left' : 'right', spans: [[2, 4]] },
     )
     // The stabilators leave a visible gap behind the main wing.
-    mesh.foil(
+    mesh.hinge('elevator', [0, 0.1, 6.85], [-1, 0, 0]).foil(
       [
         [s * 1.752, 0.103, 5.883, 7.956, 0.317],
         [s * 1.847, 0.097, 5.802, 8.073, 0.31],
@@ -456,6 +466,7 @@ export function raptor(mesh: Airframe) {
       ],
       (i, j) => (i === 4 ? seam : i === 3 || j <= 1 || j === 12 || j === 6 ? edge : skin),
       true,
+      { surface: 'rudder', spans: [[1, 5]] },
     )
   }
 }
