@@ -26,7 +26,9 @@ const { outputFiles } = await build({
   target: 'es2022',
   legalComments: 'inline',
 })
+const favicon = await readFile('src/favicon.svg', 'utf8')
 const html = (await readFile('index.html', 'utf8'))
+  .replace('href="/src/favicon.svg"', `href="data:image/svg+xml,${encodeURIComponent(favicon)}"`)
   .replace(
     '<link rel="stylesheet" href="/src/style.css" />',
     '<style>' + (await readFile('src/style.css', 'utf8')) + '</style>',
@@ -35,7 +37,9 @@ const html = (await readFile('index.html', 'utf8'))
     '<script type="module" src="/src/main.ts"></script>',
     () => '<script>' + outputFiles[0].text + '</script>',
   )
-if (/<link |<script [^>]*src=/.test(html)) throw Error('Expected a standalone HTML file')
+if (/<link (?!rel="icon" href="data:image\/svg\+xml,)|<script [^>]*src=/.test(html)) {
+  throw Error('Expected a standalone HTML file')
+}
 
 const bytes = Buffer.byteLength(html)
 const { RIDGELINE_BASE_HTML, GITHUB_STEP_SUMMARY } = process.env
