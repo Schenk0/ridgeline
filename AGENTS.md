@@ -7,6 +7,13 @@ The uncompressed file must never exceed **500 KB (500,000 bytes)**. A build
 of exactly 500,000 bytes passes. Keep the game self-contained and reduce the
 output if it goes over budget. Gzip size is informational.
 
+## Flight performance
+
+Use [`pnpm fps`](README.md#measure-flight-performance) for browser performance comparisons.
+Run the same guided flight on the base and change with the same GPU and browser.
+Report FPS, p95 frame time and scenery resolution together. The game can reduce
+terrain detail to sustain FPS. Keep software runs separate from GPU results.
+
 ## Pull request workflow
 
 - Every change goes through a pull request, including documentation and CI.

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "fps": "node scripts/fps.ts",
     "build": "tsc --noEmit && node build.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.ts"
   },
@@ -14,6 +15,7 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
+    "playwright": "1.66.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   }

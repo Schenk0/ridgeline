@@ -53,6 +53,35 @@ Drag to pan, scroll to zoom and right-drag to orbit. Press **V** again to resume
 - The [flight model](docs/flight.md) uses moving control surfaces, airspeed and angle of attack to calculate how each aircraft turns, climbs and stalls. [Landing checks](src/landing.ts) sample the surface under the wheels.
 - [Web Audio](src/audio.ts) synthesizes the engine, wind, alerts and music in the browser.
 
+## Measure flight performance
+
+Install Chromium once after `pnpm install`, then run the benchmark from the repository root.
+
+```sh
+pnpm exec playwright install chromium --no-shell
+pnpm fps
+```
+
+On Linux, use `pnpm exec playwright install --with-deps chromium --no-shell` if Chromium needs system libraries. Headless Linux uses Vulkan. Use `--headed` to run in a visible window and keep it in front. The runner rejects known software renderers unless you request `--software` for a SwiftShader smoke test.
+
+`pnpm fps` rebuilds the standalone game and flies the bush plane through Alpine valley on seed 458 at 1280×720 and device scale 1. After terrain loads, it warms up for 5 seconds and measures 20 seconds of guided flight. Use `pnpm fps --help` for options.
+
+```sh
+# Save the base game before editing, then compare both builds with the same runner.
+pnpm build
+cp dist/Ridgeline.html dist/base.html
+# After editing
+pnpm fps --html dist/base.html > dist/before.json
+pnpm fps > dist/after.json
+pnpm fps --aircraft raptor --seed 109 --viewport 1920x1080 --warmup 5 --duration 30
+```
+
+Compare repeated runs on the same machine with matching Chromium version, renderer, window mode and flight settings. Read these JSON fields together.
+
+- `fps` counts completed frame intervals per elapsed second. The runner times browser animation frames with a WebGL scenery draw. It cannot verify physical display presentation.
+- `frameMs.p95` is the interval that 95% of frames met or beat. Check `p99` and `max` for hitches the average hides.
+- `sceneryFrames` counts frames at each terrain resolution. The game can keep FPS up by reducing scenery detail while leaving the aircraft and instruments sharp.
+
 ## Contributing
 
 Submit all changes through a [pull request](AGENTS.md#pull-request-workflow). CI runs the tests and builds without deployment credentials. The run summary compares the standalone HTML and gzip sizes with the PR base. The uncompressed file must fit within **500 KB (500,000 bytes)**.
