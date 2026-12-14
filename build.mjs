@@ -1,5 +1,19 @@
 import { build } from 'esbuild'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { gzipSync } from 'node:zlib'
+
+const limit = 500_000
+
+function kb(bytes) {
+  return `${(bytes / 1000).toFixed(3)} KB`
+}
+
+function sizeRow(label, base, current) {
+  const delta = current - base
+  const sign = delta > 0 ? '+' : ''
+  const percent = (100 * delta / base).toFixed(2)
+  return `| ${label} | ${kb(base)} | ${kb(current)} | ${sign}${kb(delta)} (${sign}${percent}%) |`
+}
 
 const license = await readFile('node_modules/gl-matrix/LICENSE.md', 'utf8')
 const { outputFiles } = await build({
@@ -22,6 +36,30 @@ const html = (await readFile('index.html', 'utf8'))
     () => '<script>' + outputFiles[0].text + '</script>',
   )
 if (/<link |<script [^>]*src=/.test(html)) throw Error('Expected a standalone HTML file')
+
+const bytes = Buffer.byteLength(html)
+const { RIDGELINE_BASE_HTML, GITHUB_STEP_SUMMARY } = process.env
+if (RIDGELINE_BASE_HTML && GITHUB_STEP_SUMMARY) {
+  const base = await readFile(RIDGELINE_BASE_HTML)
+  const budget = bytes <= limit ? `${kb(limit - bytes)} remaining` : `${kb(bytes - limit)} over limit`
+  const summary = [
+    '### Standalone HTML size',
+    '',
+    '| File | Base | This PR | Change |',
+    '| --- | ---: | ---: | ---: |',
+    sizeRow('HTML', base.length, bytes),
+    sizeRow('Gzip', gzipSync(base).length, gzipSync(html).length),
+    '',
+    `**${budget}** · ${limit / 1000} KB uncompressed limit. Gzip is informational.`,
+    '',
+  ]
+  await appendFile(GITHUB_STEP_SUMMARY, summary.join('\n'))
+  console.log(`::notice title=Standalone HTML::${kb(base.length)} → ${kb(bytes)} (${budget})`)
+}
+if (bytes > limit) {
+  throw Error(`Standalone HTML exceeds the ${limit}-byte limit (${bytes} bytes)`)
+}
+
 await mkdir('dist', { recursive: true })
 await writeFile('dist/Ridgeline.html', html)
-console.log('dist/Ridgeline.html', Buffer.byteLength(html), 'bytes')
+console.log('dist/Ridgeline.html', bytes, 'bytes')
