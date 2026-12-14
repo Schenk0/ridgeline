@@ -54,6 +54,8 @@ Drag to pan, scroll to zoom and right-drag to orbit. Press **V** again to resume
 
 ## Contributing
 
+Pull requests run the tests and build without deployment credentials. After the owner updates `main`, CI publishes the tested HTML to [Ridgeline](https://ridgeline.schenk.technology/) and verifies the live file.
+
 Run `pnpm test` for the simulation and terrain tests and `pnpm build` for the TypeScript checks and standalone build. For a rendering change, include a screenshot and the terrain seed so others can compare the same view.
 
 When [reporting a bug](https://github.com/Schenk0/ridgeline/issues/new), include your browser, aircraft, starting location and steps to reproduce it. For terrain issues, include the seed and coordinates shown in God view.

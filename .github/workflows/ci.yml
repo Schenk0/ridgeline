@@ -22,3 +22,73 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm build
+      - name: Save the standalone game
+        if: github.event_name == 'push' && github.repository == 'Schenk0/ridgeline'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ridgeline
+          path: dist/Ridgeline.html
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: check
+    if: >-
+      github.event_name == 'push' && !github.event.forced && !github.event.deleted &&
+      github.repository == 'Schenk0/ridgeline' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor_id == github.repository_owner_id &&
+      github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: production
+    environment:
+      name: production
+      url: https://ridgeline.schenk.technology/
+    steps:
+      # Use a fresh runner with only the locked deploy tool and this run's HTML.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/pages/
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --prefix .github/pages --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ridgeline
+          path: ${{ runner.temp }}/artifact
+      - name: Stage only the HTML and reject superseded builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          install -m 0644 "$RUNNER_TEMP/artifact/Ridgeline.html" "$RUNNER_TEMP/site/index.html"
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "::error::This commit is no longer the tip of main."
+            exit 1
+          fi
+      - name: Publish to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          .github/pages/node_modules/.bin/wrangler pages deploy "$RUNNER_TEMP/site" \
+            --project-name=ridgeline-schenk --branch=main --commit-hash="$GITHUB_SHA" \
+            --commit-message="Ridgeline $GITHUB_SHA"
+      - name: Verify the public domain serves this build
+        run: |
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 10 "https://ridgeline.schenk.technology/?build=$GITHUB_SHA" \
+                -o "$RUNNER_TEMP/live.html" && cmp -s "$RUNNER_TEMP/site/index.html" "$RUNNER_TEMP/live.html"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The public domain did not serve the expected game."
+          exit 1
