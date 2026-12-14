@@ -73,6 +73,29 @@ test('a local rain shadow stays steppe while a broad dry basin supports desert',
   assert.ok(terrace.dry > 0.22 && terrace.dry < 0.58 && bank.dry < 0.1)
 })
 
+test('the sandstone mesas around X 44273, Z 50139 retain relief without single-cell walls', () => {
+  const world = createWorld(458)
+  const span = tile * cell
+  const page = { x: Math.floor(44273 / span), z: Math.floor(50139 / span) }
+  generatePage(world, page)
+
+  let low = Infinity,
+    high = -Infinity,
+    steepest = 0
+  for (let j = 0; j < tile; j++)
+    for (let i = 0; i < tile; i++) {
+      const x = page.x * span + i * cell
+      const z = page.z * span + j * cell
+      const h = sample(world.h, x, z)
+      low = Math.min(low, h)
+      high = Math.max(high, h)
+      if (i) steepest = Math.max(steepest, Math.abs(h - sample(world.h, x - cell, z)))
+      if (j) steepest = Math.max(steepest, Math.abs(h - sample(world.h, x, z - cell)))
+    }
+  assert.ok(high - low > 500)
+  assert.ok(steepest < 2 * cell, `height changed by ${steepest} m over ${cell} m`)
+})
+
 test('a desert retains a narrow band of moist soil along fresh water', () => {
   const w = createWorld(458)
   const bank = survey(w, 11712, 3264)

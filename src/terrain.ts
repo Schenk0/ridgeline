@@ -206,10 +206,12 @@ function landform(w: Crust, x: number, z: number, air: Air) {
     terrain * (1090 * peak * peak + 767 * peak + 111 * peak * (0.33 - strike) + 17 * spur + 4 * scree)
   const basin = smooth(-0.5, 0.45, erosion + 0.12 * wx)
   const hills = (0.16 + 0.84 * (1 - basin)) * (142 + 115 * shelf + 59 * wx + 35 * spur + 9 * scree)
-  // Dry sedimentary provinces expose a sequence of resistant beds.
-  const beds = shelf + 0.17 * spur + 0.047 * scree
+  // Let the regional shelf expose each bed over a span proportional to
+  // its thickness. Fine detail here would raise entire cliffs in one cell.
   const mesa =
-    238 * smooth(-0.15, -0.04, beds) + 178 * smooth(0.13, 0.21, beds) + 130 * smooth(0.37, 0.45, beds)
+    238 * smooth(-0.22, 0.03, shelf) +
+    178 * smooth(0.075, 0.265, shelf) +
+    130 * smooth(0.34, 0.48, shelf)
   const dune = 1 - Math.abs(noise(0.9 * x - 0.4 * z + 52 * spur, 0.14 * x + 0.25 * z, 192, seed + 8))
   const desert = 38 + 42 * shelf + 28 * dune * dune + mesa + 19 * spur + 6 * scree
   const lowlands = 9 + 7 * noise(a, b, 780, seed + 713) + 3 * spur + 1.1 * scree
