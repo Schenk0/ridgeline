@@ -33,6 +33,7 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 | Open the map, practice a landing | M, L |
 | Cycle cameras, toggle cinematic flybys | C, K |
 | Look around, zoom in chase view | Move the mouse, scroll |
+| Toggle force vectors in external views | I |
 | Hide instruments, toggle sound | H, T |
 | Pause, restart | Space, R |
 

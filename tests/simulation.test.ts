@@ -190,6 +190,26 @@ function fly(f: Flight, seconds: number, controls: Partial<typeof input> = {}) {
   const stick = { ...input, ...controls }
   for (let i = 0; i < seconds * 120; i++) f.advance(world, 1 / 120, stick)
 }
+test('displayed forces account for the change in airborne momentum', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  fly(f, 0.8, { bank: 1, yaw: 1 })
+  const velocity = vec3.scale(vec3.create(), f.track, f.speed)
+  const dt = 1 / 120
+  f.advance(world, dt, { ...input, brake: true })
+  assert.ok(vec3.dot(velocity, f.loads.drag) < 0)
+  assert.ok(vec3.length(f.loads.side) > 0)
+  assert.equal(vec3.length(f.loads.support) + vec3.length(f.loads.friction), 0)
+  for (const load of Object.values(f.loads)) vec3.scaleAndAdd(velocity, velocity, load, dt)
+  assert.ok(vec3.distance(velocity, vec3.scale(vec3.create(), f.track, f.speed)) < 0.0001)
+})
+
+test('the runway supports the parked plane without phantom braking force', () => {
+  const f = new Flight(world, 'runway', 'raptor')
+  fly(f, 0.1, { brake: true })
+  assert.equal(vec3.length(f.loads.friction), 0)
+  assert.ok(vec3.length(vec3.add(vec3.create(), f.loads.support, f.loads.weight)) < 1e-5)
+})
+
 test('elevator and throttle change forces without instant attitude or velocity changes', () => {
   const f = new Flight(world, 'valley')
   fly(f, 0.4, { pitch: -1, throttle: 1 })

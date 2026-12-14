@@ -117,8 +117,17 @@ export class Flight {
   pitch = 0
   // Unit velocity, independent of the nose direction.
   readonly track = vec3.create()
-  private readonly normal = vec3.create()
-  private readonly side = vec3.create()
+  // World-space forces per unit mass for the last physics step. The HUD
+  // projects the same vectors we integrate, including signed lift and side force.
+  readonly loads = {
+    lift: vec3.create(),
+    drag: vec3.create(),
+    thrust: vec3.create(),
+    weight: vec3.fromValues(0, -gravity, 0),
+    side: vec3.create(),
+    support: vec3.create(),
+    friction: vec3.create(),
+  }
   path = 0
   readonly kind: Kind
   readonly profile: (typeof profiles)[Kind]
@@ -207,6 +216,7 @@ export class Flight {
     this.originZ = site.z - this.z
     if (start === 'runway') {
       this.status = 'landed'
+      this.loads.support[1] = gravity
       this.surfaces = deflections(kind, 0, 0)
       this.speed = this.power = this.throttle = 0
       this.alpha = kind === 'cub' ? tailDown : 0
@@ -301,7 +311,7 @@ export class Flight {
   }
 
   advance(world: World, dt: number, controls = input) {
-    if (this.status === 'crashed') return
+    if (this.status === 'crashed' || dt <= 0) return
     this.gearExtension = clamp(this.gearExtension + (this.gearDown ? dt : -dt) / 1.6)
     if (controls.bank || controls.pitch || controls.yaw || controls.brake) this.guided = false
     const stick = this.guided ? this.guidance(world) : controls
@@ -330,14 +340,23 @@ export class Flight {
     this.separation = approach(this.separation, detached, detached > this.separation ? 7 : 3, dt)
     const slip = vec3.dot(this.track, this.right)
     const aero = forces(this, q, slip, this.separation, gear, controls.brake && !onGround)
+    const loads = this.loads
+    vec3.cross(loads.lift, this.right, this.track)
+    vec3.normalize(loads.lift, loads.lift)
+    vec3.scale(loads.drag, this.track, -aero.drag)
+    vec3.scale(loads.thrust, this.forward, thrust)
     if (onGround) {
       const normal = gravity * Math.cos(this.path) - aero.lift - thrust * Math.sin(this.alpha)
-      const friction = Math.max(0, normal) * (controls.brake ? 0.72 : 0.025)
-      this.speed = Math.max(
-        0,
-        this.speed +
-          dt * (thrust * Math.cos(this.alpha) - aero.drag - friction - gravity * Math.sin(this.path)),
+      const drive = thrust * Math.cos(this.alpha) - aero.drag - gravity * Math.sin(this.path)
+      const friction = Math.min(
+        Math.max(0, normal) * (controls.brake ? 0.72 : 0.025),
+        Math.max(0, this.speed / dt + drive),
       )
+      vec3.scale(loads.support, loads.lift, Math.max(0, normal))
+      vec3.scale(loads.lift, loads.lift, aero.lift)
+      vec3.scale(loads.friction, this.track, -friction)
+      vec3.zero(loads.side)
+      this.speed = Math.max(0, this.speed + dt * (drive - friction))
       this.yawRate = approach(this.yawRate, (yaw + bank) * clamp(this.speed / 12) * 0.38, 4, dt)
       this.heading += this.yawRate * dt
       // As weight comes off the gear the aircraft can pivot on the mains.
@@ -364,14 +383,17 @@ export class Flight {
       this.yawRate += dt * aero.yaw
       // Integrate momentum in world axes. Lift and fin force are perpendicular
       // to travel, even when the nose and the velocity disagree.
-      vec3.cross(this.normal, this.right, this.track)
-      vec3.normalize(this.normal, this.normal)
-      vec3.cross(this.side, this.track, this.normal)
-      vec3.scale(this.track, this.track, this.speed - aero.drag * dt)
-      vec3.scaleAndAdd(this.track, this.track, this.normal, aero.lift * dt)
-      vec3.scaleAndAdd(this.track, this.track, this.side, aero.side * dt)
-      vec3.scaleAndAdd(this.track, this.track, this.forward, thrust * dt)
-      this.track[1] -= gravity * dt
+      vec3.cross(loads.side, this.track, loads.lift)
+      vec3.scale(loads.side, loads.side, aero.side)
+      vec3.scale(loads.lift, loads.lift, aero.lift)
+      vec3.zero(loads.support)
+      vec3.zero(loads.friction)
+      vec3.scale(this.track, this.track, this.speed)
+      vec3.scaleAndAdd(this.track, this.track, loads.drag, dt)
+      vec3.scaleAndAdd(this.track, this.track, loads.lift, dt)
+      vec3.scaleAndAdd(this.track, this.track, loads.side, dt)
+      vec3.scaleAndAdd(this.track, this.track, loads.thrust, dt)
+      vec3.scaleAndAdd(this.track, this.track, loads.weight, dt)
       this.rotate(dt)
       this.readVelocity()
     }

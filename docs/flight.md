@@ -2,6 +2,12 @@
 
 A pull on the stick raises the elevator or the corresponding trailing edges. The resulting pitching moment turns the nose. The velocity takes longer to change, so the angle between the wing and the airflow increases. Beyond the wing's critical angle, flow separates, lift falls and drag increases. You can stall in a fast pull or descend with the nose above the horizon.
 
+## Seeing the forces
+
+Press **I** or enable **Force vectors** in Flight settings in either external camera. Watch the white ground reaction shrink as lift builds during takeoff. In a turn, the cyan lift arrow tilts with the wings while yellow weight still points toward the ground. Orbit to the side to see thrust and drag along the flight path.
+
+The arrows show whole-aircraft forces from the latest physics step in kilonewtons. Their starting points are spread across the model for readability. Arrow length scales with the square root of the force relative to aircraft weight, with a minimum and maximum display length. Forces below 0.5% of weight are hidden to reduce clutter. Use the labels for exact comparisons.
+
 ## Reference aircraft
 
 The simulator uses a fixed mass for each aircraft and still air. The following numbers anchor the [profiles](../src/aerodynamics.ts). Speeds in the code are metres per second. Takeoff and approach cues account for the difference between indicated and true speed as air density falls.

@@ -703,6 +703,7 @@ export function renderer(gl: WebGL2RenderingContext) {
   gl.depthFunc(gl.LEQUAL)
   return {
     camera,
+    vp,
     map(view: MapCamera, world: World) {
       drawMap ??= prepareMap()
       drawMap(view, world)

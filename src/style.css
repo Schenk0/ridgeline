@@ -23,6 +23,7 @@ body {
   display: none !important;
 }
 #scene,
+#vectors,
 #hud,
 #loading {
   position: fixed;
