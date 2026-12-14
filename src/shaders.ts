@@ -780,11 +780,11 @@ void main(){
     float body=max(abs(shadow.x)-.56+.4*smoothstep(.72,4.,shadow.y),abs(shadow.y-.65)-3.22);
     float tail=max(abs(shadow.x)-1.61,abs(shadow.y-4.)-.5);
     if(jet>1.){
-      wing=max(x-8.6,max(2.62*x-13.6-z,z-11.9+.19*x));
-      body=max(x-1.42+.75*smoothstep(8.,15.,abs(z)),abs(z)-15.);
-      tail=max(abs(x-4.85)-1.21,abs(z-4.2)-7.2);
+      wing=max(x-8.46,max(1.78*x-5.31-z,z-12.86+.205*x));
+      body=max(x-1.84+1.71*smoothstep(9.,16.8,abs(z+1.)),abs(z+1.35)-15.99);
+      tail=max(abs(x-4.27)-.94,abs(z-5.6)-5.9);
     }else if(jet>0.){
-      wing=max(x-7.25,max(.925*x-5.06-z,z-5.8+.31*x));
+      wing=max(max(x-6.796,.9*x-3.55-z),max(z-6.32+.315*x,z-9.852+.9*x));
       body=max(x-2.04+1.91*smoothstep(1.9,10.,-z),abs(z+.85)-9.16);
       tail=max(x-4.54,max(3.43+.75*x-z,z-7.65-.28*x));
     }
@@ -934,15 +934,27 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec3 paint;
 uniform mat4 model;
 uniform float wheels;
+uniform float propAngle;
 out vec3 n;
 out vec3 c;
 out vec3 p;
+out vec3 local;
+flat out float glass;
 void main(){
   vec3 point=vertex;
+  vec3 direction=normal;
   if(paint.r<0.)point.y*=wheels;
+  if(paint.g<0.){
+    float angle=propAngle+.88;
+    mat2 spin=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+    point.xy=spin*(point.xy-vec2(0.,.04))+vec2(0.,.04);
+    direction.xy=spin*direction.xy;
+  }
   p=(model*vec4(point,1.)).xyz;
-  n=mat3(model)*normal;
+  n=mat3(model)*direction;
   c=abs(paint);
+  glass=float(paint.b<0.);
+  local=point;
   gl_Position=vp*vec4(p,1.);
 }`
 export const planeFrag =
@@ -951,18 +963,192 @@ export const planeFrag =
 in vec3 n;
 in vec3 c;
 in vec3 p;
+in vec3 local;
+flat in float glass;
+uniform mat4 model;
 out vec4 color;
+
+// Paint in airframe coordinates so insignia and panel lines follow the
+// curved skin without coplanar decal polygons or a texture download.
+float band(float distanceToLine,float width,float aa){
+  return 1.-smoothstep(width-aa,width+aa,abs(distanceToLine));
+}
+float box(vec2 p,vec2 size){
+  vec2 d=abs(p)-size;
+  return max(d.x,d.y);
+}
+float roundel(vec2 p,float aa){
+  float a=atan(p.x,p.y+.00001);
+  float sector=mod(a+.62832,1.25664)-.62832;
+  float star=length(p)*cos(abs(sector)-1.25664)-.268;
+  float bars=min(length(p)-1.,box(p,vec2(1.95,.32)));
+  float cutout=min(star,box(vec2(abs(p.x)-1.47,p.y),vec2(.385,.076)));
+  return 1.-smoothstep(-aa,aa,max(bars,-cutout));
+}
+// Grey-on-grey markings follow the swept edges in plan view.
+vec3 raptorPaint(vec3 base,vec3 q,float aa){
+  float x=abs(q.x),y=q.y,z=q.z;
+  vec3 trim=vec3(.62,.635,.649);
+  vec3 ink=vec3(.153,.17,.19);
+  vec3 paint=vec3(.464,.478,.492);
+  vec3 camoGrey=vec3(.332,.346,.37);
+  float grain=sin(5.*x+3.1*z)*cos(3.*x-4.1*z);
+  if(y>1.0 && x>1.6){
+    float border=min(z-2.0-.784*y,7.77-.528*y-z);
+    float field=min(border-.325,min(y-1.23,3.072-y));
+    vec3 fin=mix(paint,camoGrey,smoothstep(.04,.31,field+.092*sin(4.*z+5.*y)));
+    fin*=1.-.33*band(z+.526*y-7.415,.017,aa);
+    if(base.r>.59 || base.r<.32)fin=base;
+    if(dot(n,model[0].xyz)*q.x<0.)return fin;
+    vec2 t=vec2((4.907-z)*sign(q.x),y-1.947);
+    // Twin F stencil and small serial below it.
+    vec2 f=vec2(t.x-.303*sign(t.x),t.y);
+    float code=min(box(f+vec2(.165,0),vec2(.055,.308)),
+      min(box(f-vec2(.016,.253),vec2(.233,.055)),box(f-vec2(-.024,.033),vec2(.191,.048))));
+    vec2 d=t-vec2(.089,-.534);
+    float zero=abs(box(d+vec2(.278,0.),vec2(.077,.099)))-.022;
+    float four=min(box(d-vec2(.051,0.),vec2(.021,.12)),box(d+vec2(.009,.036),vec2(.092,.02)));
+    if(d.y>-.036)four=min(four,abs(d.x+.069-.65*d.y)-.025);
+    d.x-=.271;
+    float two=min(box(vec2(d.x,abs(d.y)-.098),vec2(.093,.02)),box(d,vec2(.093,.019)));
+    two=min(two,box(vec2(d.x-.073*sign(d.y),d.y),vec2(.02,.098)));
+    float mark=min(code,min(two,min(zero,four)));
+    return mix(fin,ink,1.-smoothstep(-aa,aa,mark));
+  }
+  if(y<-.256 || (x>2.27 && dot(n,model[1].xyz)<-.25)){
+    float joint=box(vec2(x-.783,z-.236),vec2(.656,1.93));
+    return base*(1.-.235*band(joint,.012,aa));
+  }
+  if(z< -7.94 || base.r<.35 || (z>5.85 && x<1.934))return base;
+  if(x>1.7 && z>5.42 && z>6.315-.301*x){
+    float rim=min(min(x-1.811,4.449-x),min(z-max(6.34-.294*x,1.074*x+2.123),
+      min(6.25+x,9.97-.334*x)-z));
+    vec3 tail=mix(trim,paint,smoothstep(.226-aa,.226+aa,rim));
+    return mix(tail,camoGrey,smoothstep(.373,.521,rim+.133*grain));
+  }
+  if(x>2.26 && z> -1.67){
+    float lead=z-.9*x+3.55;
+    float trail=min(6.32-.315*x-z,9.852-.9*x-z);
+    float rim=min(min(lead*.743,trail),6.796-x);
+    float field=rim-.532;
+    float lobe=length(vec2(x-3.94,.76*(z-2.31)))-1.289;
+    float camo=min(field+.104*grain,-lobe+.349*sin(2.4*z)+.27*grain);
+    camo=max(camo,min(field+.053*cos(7.*x),.524-length(vec2(x-5.34,z-2.91))));
+    vec3 wing=mix(paint,camoGrey,smoothstep(-.086,.1,camo));
+    wing=mix(wing,trim,1.-smoothstep(.247-aa,.247+aa,rim));
+    float flap=z+.306*x-5.55;
+    float line=min(abs(lead-.43),abs(trail-.126));
+    if(x<5.94)line=min(line,abs(flap));
+    if(flap>0.)line=min(line,min(abs(x-4.326),abs(x-5.94)));
+    wing*=1.-.53*band(line,.014,aa);
+    float tip=box(vec2(x-5.32,z+.306*x-5.337),vec2(.286,.031));
+    wing=mix(wing,ink,1.-smoothstep(-aa,aa,tip));
+    if(q.x<0. && dot(n,model[1].xyz)>0.){
+      vec2 uv=vec2(x-4.996,z-2.788)/.261;
+      if(abs(uv.x)<2.1&&abs(uv.y)<1.1)wing=mix(wing,trim,roundel(uv,aa/.261)*.77);
+    }
+    return wing;
+  }
+  if(base.r>.596)return base;
+  float shoulder=abs(x-1.416+.121*sin(2.7*z))-.311+.117*grain;
+  vec3 body=mix(paint,camoGrey,(1.-smoothstep(-.16,.225,shoulder))*smoothstep(-5.4,-2.36,z));
+  body+=.037*exp(-x*x*4.);
+  vec2 vent=vec2(x-1.27,z+4.016+.77*(x-1.27));
+  float stencil=box(vent,vec2(.172,.054));
+  float hatch=box(vec2(x-.624,z+3.45),vec2(.245,.298));
+  hatch=max(hatch,abs(x-.624)+abs(z+3.45)-.468);
+  float access=abs(x-1.797)+abs(z+.87)-.263;
+  float joint=min(abs(hatch),abs(access));
+  body=mix(body,trim,1.-smoothstep(-aa,aa,access));
+  stencil=min(stencil,access+.126);
+  if(abs(z+.75)<.824 && x<.471){
+    float stripe=abs(x-.199+.117*(z+.311))-.036;
+    if(z<-.42 && z> -1.372)stencil=min(stencil,stripe);
+    if(x<.131)stencil=min(stencil,box(vec2(x,mod(z+.03,.299)-.149),vec2(.091,.027)));
+  }
+  float centre=box(vec2(x,z-.113),vec2(.188,.393));
+  centre=max(centre,x+abs(z-.113)-.467);
+  if(z>.52 && z<1.761 && x>.33 && x<.985){
+    float zig=abs(fract(x*4.)-.5)*.242;
+    joint=min(joint,abs(mod(z+zig,.652)-.28));
+  }
+  joint=min(joint,abs(centre));
+  float slot=box(vec2(x-.698,z-2.395),vec2(.172,.305));
+  stencil=min(stencil,max(slot,x-.87+max(z-2.58,0.)));
+  if(x>1.77 && z> -3.4 && z<2.64)joint=min(joint,abs(x-1.966));
+  body*=1.-.34*band(joint,.014,aa);
+  body*=1.-.175*(1.-smoothstep(-aa,aa,min(hatch,centre)));
+  return mix(body,ink,1.-smoothstep(-aa,aa,stencil));
+}
+vec3 livery(vec3 base){
+  float x=abs(local.x),y=local.y,z=local.z;
+  float aa=clamp(.5*length(fwidth(local)),.002,.1);
+  if(jet==0.){
+    if(y>.75 && x>.46 && x<5.06 && z>-.83 && z<.73){
+      float ribs=band(mod(x,.39)-.195,.012,aa);
+      base*=1.-.065*ribs;
+      if(x<4.32){
+        base*=1.-.31*band(z-.16,.008,aa);
+        if(z>.16)base*=1.-.29*band(x-1.84,.009,aa);
+      }
+    }
+    return base;
+  }
+  if(jet==1.)return raptorPaint(base,local,aa);
+  if(y>1.48 && x>3.){
+    // Red dart on each tail.
+    vec2 t=vec2(z-9.69,y-2.46);
+    float dart=max(abs(t.y+.32*t.x)-.185+.115*t.x,abs(t.x)-.87);
+    float flash=max(abs(t.y-.39*t.x)-.102,abs(t.x+.19)-.534);
+    return mix(base,vec3(.86,.114,.057),1.-smoothstep(-aa,aa,min(dart,flash)));
+  }
+  if(x<1.6 && y>.68 && z> -8.){
+    float hatch=box(vec2(x,z+6.46),vec2(.249,.494));
+    base*=1.-.47*band(hatch,.021,aa);
+    base*=1.-.29*band(z-8.06,.022,aa);
+  }
+  if(x>1.86 && y>-.1 && y<.39 && (x<3.32||x>5.225)){
+    float lead=z-1.78*x+5.33;
+    if(lead<.66)base*=1.-.24*band(abs(fract(x*2.7)-.5)-lead*.73,.049,aa*2.7);
+    float line=z-(x>5.? .94*x+1.4 : 1.01*x-.86);
+    base=mix(base,vec3(.79,.135,.071),band(line,.036,aa));
+  }
+  if(local.x<0. && y>-.13 && y<.33 && dot(n,model[1].xyz)>0.){
+    vec2 p=(local.xz-(vec2(-6.37,9.221)))/.41;
+    if(abs(p.x)<2.1 && abs(p.y)<1.1)
+      base=mix(base,vec3(.49,.51,.525),roundel(p,aa/.41));
+  }
+  return base;
+}
 void main(){
   vec3 r=normalize(p-eye);
-  vec3 normal=faceforward(normalize(n),r,normalize(n));
-  float k=dot(normal,sun);
-  vec3 lit=c*(.60+.21*normal.y+vec3(.55,.48,.41)*max(0.,k));
-  lit+=vec3(1.,.89,.71)*.4*pow(max(0.,dot(reflect(r,normal),sun)),45.);
-  if(c.b>c.r*1.6) lit+=vec3(.3,.45,.58)*pow(1.+dot(r,normal),3.);
-  if(jet>0.){
-    vec3 skyLight=vec3(.315,.43,.58)*smoothstep(.42,.91,reflect(r,normal).y);
-    lit+=skyLight*(.12+.48*pow(1.+dot(r,normal),2.));
-    if(c.r>1.3)lit=mix(vec3(.91,.325,.075),c*1.35,smoothstep(.09,.87,power));
+  vec3 normal=normalize(n);
+  vec3 reflected=reflect(r,normal);
+  float k=max(0.,dot(normal,sun));
+  float rim=pow(clamp(1.+dot(r,normal),0.,1.),3.);
+  vec3 surface=livery(c);
+  vec3 lit=surface*(.60+.19*normal.y+vec3(.53,.48,.43)*k);
+  float highlight=max(0.,dot(reflected,sun));
+  vec3 sky=mix(vec3(.085,.105,.135),vec3(.49,.65,.82),smoothstep(-.24,.42,reflected.y));
+  if(glass>0.){
+    lit=c*(.55+.33*k)+sky*(.36+.5*rim);
+    lit+=vec3(.34,.32,.28)*exp(-abs(reflected.y)*16.);
+    if(jet==1.){
+      float crown=dot(normal,model[1].xyz);
+      lit=mix(vec3(.057,.053,.058),vec3(.303,.149,.054),pow(rim,.62));
+      lit+=vec3(.49,.314,.161)*exp(-abs(reflected.y-.38)*5.);
+      lit+=sky*(.094+.335*smoothstep(.64,.99,crown));
+    }
+    lit+=pow(highlight,150.);
+  }else{
+    lit+=vec3(1.,.89,.71)*.23*pow(highlight,51.);
+    if(jet>0.)lit+=sky*(.055+.26*rim);
+    if(jet==1. && c.r>.35){
+      float sheen=pow(max(0.,dot(normal,normalize(sun-r))),7.);
+      lit+=vec3(.182,.176,.17)*sheen;
+      lit*=.94+.08*reflected.y;
+    }
+    if(c.r>1.3)lit=mix(vec3(.64,.225,.07),c,smoothstep(.15,.88,power));
   }
   color=vec4(lit,1.);
 }`
@@ -1177,50 +1363,88 @@ void main(){
   color=vec4(splash?vec3(.83,.94,1.):vec3(.46,.395,.3),opacity*feather);
 }`
 
-// Camera-facing strips model the hot core and the condensation streaming
-// from loaded wingtips. The wake bends opposite the current turn.
+// The first two instances bound the exhaust volumes. The last two are
+// camera-facing strips of condensation bending opposite the turn.
 export const wakeVert =
   common +
   `
 uniform mat4 model;
 uniform vec3 rates;
-out vec2 uvw;
+out vec3 local;
+flat out vec3 camera;
+flat out float side;
 flat out float vapor;
-out float strength;
 void main(){
-  float side=gl_InstanceID%2==0?1.:-1.;
-  vapor=gl_InstanceID>=2?1.:0.;
+  side=gl_InstanceID%2==0?1.:-1.;
+  bool fast=jet>1.1;
+  if(gl_InstanceID<2){
+    // Outward-wound box. Repeat the last corner for the unused strip vertices.
+    const int strip[14]=int[14](1,0,3,2,6,0,4,1,5,3,7,6,5,4);
+    int id=strip[min(gl_VertexID,13)];
+    local=vec3(float(id&1)*2.-1.,float(id&2)-1.,float(id>>2));
+    vec3 start=fast?vec3(4.27*side,.17,11.32):vec3(.933*side,.061,7.36);
+    float len=.55+2.6*power+(fast?7.4:4.7)*smoothstep(.53,1.04,power);
+    vec3 size=vec3(fast?vec2(1.05):vec2(.88,.52),len);
+    camera=(transpose(mat3(model))*(eye-model[3].xyz)-start)/size;
+    gl_Position=vp*model*vec4(start+local*size,1.);
+    vapor=-1.;
+    return;
+  }
   float t=float(gl_VertexID/2)/32.;
   float edge=gl_VertexID%2==0?-1.:1.;
-  bool fast=jet>1.1;
-  float wing=fast?8.53:7.13;
-  vec3 start=vapor>.5?vec3(wing*side,.1,fast?10.:3.4):vec3(side*(fast?4.85:1.04),fast?.17:0.,fast?11.5:8.33);
-  float load=clamp(.65*abs(rates.x)+abs(rates.y)*1.3+.23*abs(rates.z),0.,1.);
-  float len=vapor>.5?52.:.66+7.5*power*power;
-  float width=vapor>.5?.045+t*.44:(fast?1.:.77)*(1.-.84*t);
-  vec3 local=start+vec3(0.,0.,len*t);
-  if(vapor>.5){
-    local.y+=rates.z*side*t*1.1;
-    local.xy-=vec2(rates.x,rates.y)*t*t*6.;
-  }
-  vec3 p=(model*vec4(local,1.)).xyz;
+  vec3 start=fast?vec3(8.35*side,-.05,10.56):vec3(6.74*side,-.12,3.78);
+  vec3 point=start+vec3(0.,rates.z*side*t*1.1,52.*t);
+  point.xy-=vec2(rates.x,rates.y)*t*t*6.;
+  vec3 p=(model*vec4(point,1.)).xyz;
   vec3 axis=normalize(cross(eye-p,model[2].xyz));
-  gl_Position=vp*vec4(p+axis*width*edge,1.);
-  uvw=vec2(edge,t);
-  strength=vapor>.5?load*.63:.39+.56*power;
+  gl_Position=vp*vec4(p+axis*(.045+t*.44)*edge,1.);
+  local=vec3(edge,0.,t);
+  vapor=.63*clamp(.65*abs(rates.x)+abs(rates.y)*1.3+.23*abs(rates.z),0.,1.);
 }`
 export const wakeFrag =
   common +
   `
-in vec2 uvw;
+in vec3 local;
+flat in vec3 camera;
+flat in float side;
 flat in float vapor;
-in float strength;
 out vec4 color;
 void main(){
-  float radial=1.-abs(uvw.x);
-  float alpha=radial*strength*(1.-uvw.y);
-  vec3 c=mix(vec3(.4,.55,1.),vec3(1.,.51,.19),radial*(1.-uvw.y));
-  color=vec4(vapor>.5?vec3(.87,.96,1.):c,alpha);
+  if(vapor>=0.){
+    color=vec4(.87,.96,1.,vapor*(1.-abs(local.x))*(1.-local.z));
+    return;
+  }
+  if(!gl_FrontFacing)discard;
+  // Integrate emission from the front face to the exit along the view ray.
+  // Local coordinates span [-1,1] across the nozzle and [0,1] downstream.
+  vec3 ray=normalize(local-camera);
+  vec3 wall=mix(vec3(-1.,-1.,0.),vec3(1.),step(vec3(0.),ray));
+  vec3 dist=abs(wall-local)/max(abs(ray),vec3(.00001));
+  float path=min(dist.x,min(dist.y,dist.z));
+  const int samples=20;
+  vec3 stepRay=ray*(path/float(samples));
+  vec3 pos=local+.5*stepRay;
+  float burn=smoothstep(.53,.98,power);
+  float phase=time*11.+2.7*side;
+  vec3 flame=jet>1.1?vec3(1.,.51,.151):vec3(1.,.65,.32);
+  vec3 light=vec3(0.);
+  for(int i=0;i<samples;i++,pos+=stepRay){
+    float t=pos.z;
+    vec2 p=pos.xy;
+    float ripple=sin(t*32.-phase+p.x*4.)*sin(t*17.-phase*.7+p.y*5.);
+    float cell=cos(t*mix(7.,jet>1.1?31.:25.,burn)+ripple*.29);
+    float radius=.72*(1.-.55*t)+(.038+.14*t)*ripple+.062*cell*burn;
+    vec2 d=p*p;
+    float r2=mix(sqrt(dot(d,d)),d.x+d.y,jet>1.1?1.:smoothstep(.0,.37,t));
+    float core=max(0.,1.-r2/(radius*radius));
+    float halo=max(0.,1.-r2);
+    float heat=core*(.4+.6*core+burn*.248*cell);
+    vec3 rim=vec3(.123,.33,.94)*halo*halo*(1.-core*.87);
+    light+=(flame*heat+rim*(.28+.17*burn))*(1.-t)*(1.-t*t);
+  }
+  float intensity=.065+.69*power+.856*burn;
+  // A rear view sees farther into the hot core than a broadside view.
+  color=vec4(light*(path/float(samples))*intensity*(1.+.82*abs(ray.z)),1.);
 }`
 // Low faceted outcrops collect in the same drainage paths as gravel.
 export const rockVert =

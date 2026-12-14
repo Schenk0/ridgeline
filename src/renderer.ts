@@ -6,7 +6,7 @@ import { makeStone, resolution } from './material.ts'
 import { FlightCamera, type CameraMode } from './camera.ts'
 import { layers, palette } from './overlays.ts'
 import { mat4, vec3 } from 'gl-matrix'
-import { aircraft } from './aircraft.ts'
+import { aircraft, spinPropeller } from './aircraft.ts'
 import type { Flight } from './flight.ts'
 import * as shader from './shaders.ts'
 import { blockSize, blockIndex, shadeSize, treesPerCell } from './forest.ts'
@@ -201,6 +201,9 @@ export function renderer(gl: WebGL2RenderingContext) {
   const impact = program(shader.impactVert, shader.impactFrag)
   const wake = program(shader.wakeVert, shader.wakeFrag)
   const plane = program(shader.planeVert, shader.planeFrag)
+  const propAngle = gl.getUniformLocation(plane.p, 'propAngle')
+  let bladeAngle = 0,
+    lastTime = 0
   const drawAirports = airportBuildings(gl, program)
   // Index directly by sector in the shaders, independent of how many
   // airports are in sight. Four sectors cover the detailed chart on each axis.
@@ -823,6 +826,8 @@ export function renderer(gl: WebGL2RenderingContext) {
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
       mat4.rotateX(model, model, f.alpha)
       const crash = !survey && f.status === 'crashed'
+      if (!jet && !crash) bladeAngle = spinPropeller(bladeAngle, f.power, Math.max(0, time - lastTime))
+      lastTime = time
       if (crash) {
         mode = 'chase'
         const settle = 1 - Math.exp(-impactTime * 8)
@@ -997,6 +1002,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       use(plane)
       gl.uniformMatrix4fv(plane.model, false, model)
       gl.uniform1f(plane.wheels, f.gearExtension)
+      if (!jet) gl.uniform1f(propAngle, bladeAngle)
       aircraft.draw()
 
       effects(height / h)
