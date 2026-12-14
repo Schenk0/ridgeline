@@ -54,7 +54,9 @@ Drag to pan, scroll to zoom and right-drag to orbit. Press **V** again to resume
 
 ## Contributing
 
-Pull requests run the tests and build without deployment credentials. After the owner updates `main`, CI publishes the tested HTML to [Ridgeline](https://ridgeline.schenk.technology/) and verifies the live file.
+Submit all changes through a [pull request](AGENTS.md#pull-request-workflow). CI runs the tests and builds without deployment credentials. The run summary compares the standalone HTML and gzip sizes with the PR base. The uncompressed file must fit within **500 KB (500,000 bytes)**.
+
+When the owner merges into `main`, CI publishes the tested HTML to [Ridgeline](https://ridgeline.schenk.technology/) and verifies the live file.
 
 Run `pnpm test` for the simulation and terrain tests and `pnpm build` for the TypeScript checks and standalone build. For a rendering change, include a screenshot and the terrain seed so others can compare the same view.
 

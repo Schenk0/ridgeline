@@ -14,14 +14,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Include the PR merge commit's parents for the size comparison.
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - run: pnpm install --frozen-lockfile
+      - name: Build the PR base for comparison
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir "$RUNNER_TEMP/base"
+          git archive "$BASE_SHA" | tar -x -C "$RUNNER_TEMP/base"
+          cd "$RUNNER_TEMP/base"
+          pnpm install --frozen-lockfile --prefer-offline
+          pnpm build
+          echo "RIDGELINE_BASE_HTML=$PWD/dist/Ridgeline.html" >> "$GITHUB_ENV"
+      - name: Build and check standalone HTML size
+        run: pnpm build
       - run: pnpm test
-      - run: pnpm build
       - name: Save the standalone game
         if: github.event_name == 'push' && github.repository == 'Schenk0/ridgeline'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
