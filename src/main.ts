@@ -50,7 +50,6 @@ let survey: SurveyCamera | undefined
 let mapView: MapCamera | undefined
 let waypoint: Waypoint | undefined
 let cameraMode: CameraMode = 'chase'
-let previousCamera: Exclude<CameraMode, 'cinematic'> = 'chase'
 let paused = false,
   busy = true,
   time = 0
@@ -520,13 +519,12 @@ function toggleGuide() {
   flight.guided = !flight.guided
   render()
 }
-const nextCamera = { chase: 'tail', tail: 'pilot', pilot: 'chase', cinematic: 'chase' } as const
-function camera(mode: CameraMode = nextCamera[cameraMode]) {
-  if (cameraMode !== 'cinematic') previousCamera = cameraMode
-  cameraMode = mode
-  el('camera').title = 'Switch to ' + nextCamera[mode] + ' camera (V)'
-  el('cinematic-hint').hidden = mode !== 'cinematic'
-  el('flight-hint').hidden = mode === 'cinematic'
+const nextCamera = { chase: 'tail', tail: 'pilot', pilot: 'cinematic', cinematic: 'chase' } as const
+function cycleCamera() {
+  cameraMode = nextCamera[cameraMode]
+  el('camera').title = 'Switch to ' + nextCamera[cameraMode] + ' camera (V)'
+  el('cinematic-hint').hidden = cameraMode !== 'cinematic'
+  el('flight-hint').hidden = cameraMode === 'cinematic'
   world.camera.center()
   render()
 }
@@ -536,7 +534,7 @@ async function fullscreen() {
 }
 el('pause').onclick = () => pause(!paused)
 el('resume').onclick = () => pause(false)
-el('camera').onclick = () => camera()
+el('camera').onclick = cycleCamera
 el('gear').onclick = () => {
   if (flightActive()) flight.toggleGear()
 }
@@ -1018,10 +1016,7 @@ window.addEventListener('keydown', (e) => {
       pause(!paused)
       break
     case 'KeyV':
-      camera()
-      break
-    case 'KeyK':
-      camera(cameraMode === 'cinematic' ? previousCamera : 'cinematic')
+      cycleCamera()
       break
     case 'KeyI':
       forces.click()

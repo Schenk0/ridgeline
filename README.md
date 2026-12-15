@@ -34,8 +34,7 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 | Toggle jet landing gear | G |
 | Restart in a bush plane, SR-71 Blackbird or F-22 Raptor | 1, 2 or 3 |
 | Open the map, practice a landing | M, L |
-| Cycle chase, tail and pilot views | V |
-| Toggle cinematic flybys | K |
+| Cycle through chase, tail, pilot and cinematic views | V |
 | Look around, zoom in chase and tail views | Move the mouse, scroll |
 | Toggle force vectors in external views | I |
 | Hide instruments, toggle sound | H, T |
