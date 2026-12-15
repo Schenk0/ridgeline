@@ -30,7 +30,7 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 | Rudder left / right | Q / E or Num 7 / 9 |
 | Increase / decrease throttle | Shift / Ctrl, = / − or Num + / − |
 | Full throttle / cut throttle | Z / X |
-| Air or wheel brake | Hold B or Num 0 |
+| Air and wheel brakes | Hold B or Num 0 |
 | Toggle jet landing gear | G |
 | Restart in a bush plane, SR-71 Blackbird or F-22 Raptor | 1, 2 or 3 |
 | Open the map, practice a landing | M, L |
