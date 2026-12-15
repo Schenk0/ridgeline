@@ -60,6 +60,8 @@ The simulator uses a fixed mass for each aircraft and still air. The following n
 
 The jet masses, stall references, critical angles, drag, damping and control effectiveness are estimates for gameplay. The jets start at low-altitude cruise speeds. The camera's speed scale does not impose a speed limit. The model omits fuel burn, wind, detailed supersonic engine behavior, thrust vectoring and aircraft-specific flight computers.
 
+The Raptor accelerates faster off the runway. For gameplay, the Blackbird gains extra inlet thrust between 115 and 240 m/s, giving it a higher top speed even in the valley. In full-power level flight with the gear up, it reaches about 2,060 km/h at 2 km above sea level and peaks near 3,480 km/h at 17 km. Above that, thinner air reduces the extra thrust. A dive can still take it faster.
+
 ## Tuning and checks
 
 - The renderer and force calculation share the same hinge angles. Tune `pitchSpeed` and `rollSpeed` in radians per second for manual flight. The guide supplies its own steering corrections.
