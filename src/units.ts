@@ -1,4 +1,4 @@
-const wholeMetres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
+export const wholeMetres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 export const aboveGround = (agl: number) => wholeMetres.format(Math.max(0, agl))
 
 export const signedTenths = new Intl.NumberFormat('en-US', {

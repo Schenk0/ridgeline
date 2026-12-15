@@ -180,5 +180,5 @@ export function drawAttitude(f: Flight) {
   horizon(f)
   gauges(f)
   tape(-1, f.speed * 3.6, 20)
-  tape(1, f.agl, f.agl < 100 ? 10 : 100)
+  tape(1, f.y, f.y < 100 ? 10 : 100)
 }
