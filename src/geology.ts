@@ -151,10 +151,18 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     // Outside the high belts, patches of the folded strata survive as
     // lower ridges. Broad sediment-filled basins bury the old beds entirely.
     const exposure = noise(7, 52) + 0.28 * noise(16, 53)
-    const exposed = smooth(-0.19, 0.07, exposure) * (1 - cap) * (1 - belt) * smooth(0.13, 0.39, continent)
+    const exposed = smooth(0.04, 0.27, exposure) * (1 - cap) * (1 - belt) * smooth(0.13, 0.39, continent)
     const spine = noise3(9 * fold, 10 * a + 8 * c, 10 * b - 5 * c, 1, seed + 54)
     const crest = 1 - smooth(0.04, 0.46, Math.abs(spine + 0.31 * folds))
     strata[i] = exposed * (120 + 470 * crest + 95 * ribs)
+    // Older mountain belts run across today's plate interiors. A broad
+    // shoulder flanks a broken crest above the low sedimentary platform.
+    // The drainage pass below cuts gaps through both along inherited valleys.
+    const axis = noise3(a, b, c, 16, seed + 60) + 0.17 * noise(28, 56)
+    const shoulder = 1 - smooth(0, 0.22, Math.abs(axis))
+    const summit = 1 - smooth(0, 0.11, Math.abs(axis + 0.053 * rough[i]))
+    const range = 0.5 * (shoulder + summit) * (1 - 0.8 * cap) * smooth(0.1, 0.33, continent)
+    strata[i] += range * (2800 + 860 * ribs + 1300 * rough[i] + 950 * noise(17, 57))
     bedrock[i] = cap > 0.5 ? (carbonate > 0.5 ? rock.limestone : rock.sandstone)
       : belt > 0.35 ? rock.folded : rock.sediment
     erodibility[i] = mix(mix(1.45, 1.2 - 0.82 * ribs, belt), 0.38 + 0.42 * carbonate, cap)

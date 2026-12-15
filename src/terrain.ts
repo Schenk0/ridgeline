@@ -462,7 +462,9 @@ export function* pageRows(w: World, page: Page, progress = 1) {
         k = ((ox + col) & mask) + N * ((oz + row) & mask)
       const x = (ox + col) * cell,
         z = (oz + row) * cell
-      const weight = smooth(2, 27, base[i] - datum[i]) * (climate[k * 4 + 3] / 255)
+      // Loose sand buries small gullies and rock outcrops on slip faces.
+      const sand = w.atlas ? smooth(0, 42, maps.dunes[k]) : 0
+      const weight = smooth(2, 27, base[i] - datum[i]) * (climate[k * 4 + 3] / 255) * (1 - sand)
       const slope = Math.hypot(base[i + 1] - base[i - 1], base[i + width] - base[i - width]) / (2 * cell)
       // Sand and silt smooth the bed of a low-gradient bay or point bar.
       // At a cut bank or a rocky headland the joints stay exposed.

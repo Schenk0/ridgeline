@@ -744,13 +744,13 @@ void main(){
   float tone=clamp(.81*ridge+.19*broad+.32*(t.a-.6)+.21*fleck,0.,1.);
   vec3 granite=mix(vec3(.195,.183,.182),vec3(.53,.487,.427),tone);
   vec3 basalt=mix(vec3(.13,.144,.158),vec3(.35,.245,.188),smoothstep(.43,.88,tone));
-  vec3 sand=mix(vec3(.753,.532,.293),vec3(.965,.786,.51),.45*broad+.55*mid);
+  vec3 sand=mix(vec3(.82,.531,.245),vec3(.969,.747,.438),.7*broad+.3*mid);
   vec3 mesa=mix(vec3(.42,.202,.125),vec3(.79,.489,.267),ridge);
   float talus=smoothstep(.26,.69,mid+.32*fleck+.22*(broad-.5));
   c=mix(c,vec3(.46,.416,.356),scree*(.72+.28*talus));
   float desert=smoothstep(.26,.96,dry);
   c=mix(c,sand,desert);
-  stone=max(stone,desert*smoothstep(.09,.212,stony));
+  stone=mix(stone,smoothstep(.19,.36,stony)*highland,desert);
   c=mix(c,basalt*(.96+.12*mid),volcanic);
   c=mix(c,mix(mix(granite,mesa,desert),basalt,volcanic),stone);
   c*=1.+stone*(.36+.64*dry)*((seam-.5)*.24+(band-.5)*.15);
@@ -836,7 +836,7 @@ void main(){
   float bed=texture(runoff,drainUV).r;
   float sideA=texture(runoff,drainUV+across*14./span).r;
   float sideB=texture(runoff,drainUV-across*14./span).r;
-  float incised=smoothstep(.03,.24,steepness)*(1.-.77*snow);
+  float incised=smoothstep(.03,.24,steepness)*(1.-.77*snow)*(1.-desert);
   normal=normalize(normal+vec3(across.x,0.,across.y)*(sideA-sideB)*incised*.51);
   float channel=smoothstep(.05,.4,bed-.5*(sideA+sideB)+.105*fleck);
   c*=1.+incised*(.14*(ridge-.5)-.28*channel);
@@ -863,7 +863,7 @@ void main(){
   diffuse*=1.-.93*ridgeShadow*(1.-smoothstep(7600.,9000.,range));
   c*=occlusion*ambient+vec3(1.153,1.061,.942)*diffuse*(1.-.19*snow);
   c*=1.-.14*stone*(1.-snow);
-  c*=1.+(fleck*.34+.13*(ridge-.5)+.14*(mid-.5))*(1.-.86*snow)*(1.-.4*highland);
+  c*=1.+(fleck*.34+.13*(ridge-.5)+.14*(mid-.5))*(1.-.86*snow)*(1.-.4*highland)*(1.-.7*desert);
   float aerial=smoothstep(1390.,2880.,distanceToEye);
   float leaves=textureLod(shadows,pos.xz/span,clamp(log2(distanceToEye/3000.),0.,2.)).r;
   vec3 woodland=forest*.9;

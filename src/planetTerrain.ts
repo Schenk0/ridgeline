@@ -1,7 +1,7 @@
 import { direction, radiusM, transport, type Atlas } from './chart.ts'
 import { waterDeficit } from './climate.ts'
 import { rock, type Planet } from './geology.ts'
-import { clamp, mix, random, smooth } from './noise.ts'
+import { clamp, mix, random, smooth, tau } from './noise.ts'
 import { mainTributaries, riverMap } from './riverSurface.ts'
 
 // Bilinear lookup in the same cubemap as globe.ts. Neighbors are already
@@ -131,6 +131,13 @@ function channels({ frame }: Atlas, raster: ReturnType<typeof riverMap>) {
   }
 }
 
+// A long windward ramp meets a shorter slip face at the crest.
+function duneRidge(phase: number) {
+  const t = phase - Math.floor(phase)
+  const slope = t < 0.24 ? 1 - t / 0.24 : (t - 0.24) / 0.76
+  return slope * slope * (2 - slope)
+}
+
 // These four octaves are scratch for one synchronous sample. No values
 // escape into the shared page generators.
 const hill = new Float64Array(4), spur = hill.slice(), ledge = hill.slice(), ridge = hill.slice()
@@ -219,11 +226,25 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
   const crater = smooth(0.70, 0.905, vent)
   h += volcanic * mountain * 85 * (0.32 - Math.abs(spur[0] + 0.22 * ledge[2]))
   h += smooth(0.54, 0.72, vent) * 123 - crater * 426
-  // Wind can only build dunes on exposed ground, even in a dry basin.
-  const sand = (1 - smooth(0.07, 0.27, moisture)) * (1 - rough) * smooth(-0.1, 0.55, hill[1])
-    * (1 - coast) * smooth(0, 6, -lakeDepth)
-  const dune = 0.011 * u + 0.005 * v - 0.026 * w + 0.74 * spur[0] + 0.28 * ledge[1]
-  h += sand * (2.5 * Math.sin(dune) + 0.7 * Math.sin(2 * dune + 0.74))
+  // Sand accumulates in warm dry basins, thinning toward shores and
+  // rough ground. Whole cycles of longitude join across the date line.
+  // The dry interior is encoded as -16000. Fade over half the transition
+  // from that value to the near-zero bank, even beside a very shallow lake.
+  const sand = (1 - smooth(0.09, 0.18, moisture)) * (1 - rough)
+    * (1 - smooth(1450, 2400, base + latitude)) * smooth(25, 135, base) * smooth(0, 8000, -lakeDepth)
+  let dune = 0
+  if (sand > 0) {
+    const east = Math.atan2(a, c) / tau
+    // Let crests split and rejoin. Where the noise vector loses its
+    // direction, fade the ridge to zero before the phase can jump.
+    const shift = Math.atan2(hill[0], hill[3]) / tau
+    const strength = smooth(0, 0.56, Math.hypot(hill[0], hill[3]))
+    const field = smooth(-0.88, 0.22, hill[1] + 0.17 * spur[3])
+    const large = duneRidge(2850 * east + 330 * b + shift + 0.38 * hill[2] + 0.085 * spur[0])
+    const small = duneRidge(6900 * east - 165 * b + 0.54 * hill[2] + 0.18 * spur[1])
+    dune = sand * field * (0.82 * large * strength + 0.18 * small)
+    h += 68 * dune
+  }
   h += coast * (4 * ledge[2] + 1.6 * spur[0])
   let water = lakeLevel, bank = 0, channel = 0, soil = moisture
   const shore = h - water
@@ -264,6 +285,6 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
     lakeBank: -lakeDepth, riverBank: 240 * (1 - bank) - 24 * channel, lake, pool, bend: 0,
     temp, wet, dry, terrain: rough, ridgeH: ridges, crags: clamp(0.6 + crest), valley: 1 - bank,
     alpine: mountain * Math.max(0, h), hills: relief * (1 - mountain), desert: dry * Math.max(0, h),
-    dune: sand * (0.5 + 0.5 * Math.sin(dune)), shelf: hill[1],
+    dune, shelf: hill[1],
   }
 }

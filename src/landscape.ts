@@ -80,6 +80,12 @@ vec4 landform(vec3 q){
   }
   return value*2.-1.;
 }
+// Same asymmetric crest and basin masks as planetSample.
+float duneRidge(float phase){
+  float t=fract(phase);
+  float s=t<.24?1.-t/.24:(t-.24)/.76;
+  return s*s*(2.-s);
+}
 vec4 regional(samplerCube data,vec3 p){
   if(minSpacing()>8.)return textureLod(data,p,0.);
   float edge=float(textureSize(data,0).x)*.5;
@@ -177,10 +183,10 @@ void main(){
 
   float mountain=alpine*(.4+.6*smoothstep(60.,1500.,h));
   float reliefGain=1.1+rough*47.+mountain*112.;
-  float cold=max(ice,smoothstep(2150.,3350.,base.x+4500.*pow(abs(p.y),3.)));
+  float thermalHeight=base.x+4500.*pow(abs(p.y),3.);
+  float cold=max(ice,smoothstep(2150.,3350.,thermalHeight));
   float exposure=(1.-.82*cold)*(1.-smoothstep(5.,45.,geo.y));
   float cliffs=rough*rock.x, karst=rock.y*(.23+.77*carved)*exposure;
-  float dry=(1.-smoothstep(.07,.27,wet))*(1.-rough);
   // Hard crests emerge where tilted beds intersect the surface. In
   // limestone the residuals stand above depressions along intersecting joints.
   float rib=landform(vec3(point.xz/1280.,dot(point,vec3(.32,.54,-.22))/245.+hill.z*.64)).x;
@@ -216,11 +222,18 @@ void main(){
     float vent=regional(beds,site).z+.046*ledge.x+.073*spur.y;
     h+=smoothstep(.54,.72,vent)*123.-smoothstep(.70,.905,vent)*426.;
   }
-  // Nearly level, arid basins support asymmetric wind ripples.
   float exposed=smoothstep(0.,6.,-geo.y);
-  float sand=dry*smoothstep(-.1,.55,hill.y)*(1.-coast)*exposed;
-  float dune=dot(point,vec3(.011,.005,-.026))+.74*spur.x+.28*ledge.y;
-  h+=sand*(2.5*sin(dune)+.7*sin(2.*dune+.74));
+  float sand=(1.-smoothstep(.09,.18,wet))*(1.-rough)*(1.-smoothstep(1450.,2400.,thermalHeight))
+    *smoothstep(25.,135.,base.x)*smoothstep(0.,8000.,-geo.y);
+  if(sand>0.){
+    float east=atan(p.x,p.z)/6.28318530718;
+    float shift=atan(hill.x,hill.w)/6.28318530718;
+    float strength=smoothstep(0.,.56,length(hill.xw));
+    float supply=smoothstep(-.88,.22,hill.y+.17*spur.w);
+    float large=duneRidge(2850.*east+330.*p.y+shift+.38*hill.z+.085*spur.x);
+    float small=duneRidge(6900.*east-165.*p.y+.54*hill.z+.18*spur.y);
+    h+=68.*sand*supply*(.82*large*strength+.18*small);
+  }
   vec3 q=point*.0049+hill.xyz*.90+spur.xyz*.50+ledge.xyz*.13;
   float scar=0., amp=1., lengthScale=205.;
   for(int j=0;j<8;j++){
@@ -455,13 +468,15 @@ void main(){
   float slope=1.-n.z;
   float cold=h+4500.*pow(abs(p.y),3.)+215.*detail.x+93.*coarse.x;
   float snow=smoothstep(2970.,3400.,min(5190.,cold)-6000.*slope+270.*n.y);
-  float bare=smoothstep(.052,.227,slope+detail.z*.063);
+  float sand=(1.-smoothstep(.09,.18,wet))*(1.-smoothstep(1450.,2400.,cold));
+  float bare=smoothstep(.052+.14*sand,.227+.12*sand,slope+detail.z*.063);
   float edge=smoothstep(0.,6.,h);
   float damp=wet+.093*detail.x+.043*coarse.x;
   vec3 grass=mix(vec3(.77,.573,.352),vec3(.69,.647,.404),smoothstep(.00,.27,damp));
   grass=mix(grass,vec3(.34,.50,.23),smoothstep(.18,.56,damp));
   grass=mix(grass,vec3(.17,.356,.185),smoothstep(.55,1.,damp));
   grass=mix(grass,vec3(.53,.473,.315),smoothstep(1570.,3040.,cold));
+  grass=mix(grass,vec3(.894,.64,.34)+detail.y*.05,sand);
   grass=mix(vec3(.855,.777,.53),grass,edge);
   float grove=woodland(wet,cold,coarse)*(1.-bare)*edge;
   vec3 canopy=mix(vec3(.165,.291,.12),vec3(.085,.21,.14),smoothstep(1050.,1930.,cold));

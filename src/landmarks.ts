@@ -1,14 +1,33 @@
+import { direction, frameAt, radiusM } from './chart.ts'
 import { contact, rock, type Planet } from './geology.ts'
+import { cellAt } from './sphere.ts'
 
 export const names = [
   'Plate interior', 'Continental collision', 'Coastal subduction', 'Island arc',
   'Continental rift', 'Spreading ridge', 'Transform fault', 'River mouth', 'Lake',
-  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit', 'Wooded hills',
+  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit', 'Wooded hills', 'Dune field',
 ]
-export const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17, hills = 18
+export const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17, hills = 18, dunes = 19
 
-// Pick the middle of a broad plain, away from isolated flat spots on a
-// mountain. The frontier starts at wet or rough cells on all six faces.
+// Score the breadth of the skyline ahead from low flight. Subtract the
+// globe's drop below the tangent plane and cap each ray so a single tall
+// peak can't outweigh a whole range. Only used when scouting destinations.
+export function skyline({ height, grid }: Planet, frame: number[], ground: number) {
+  let score = 0
+  for (let ray = -4; ray <= 4; ray++) {
+    let peak = 0
+    for (let ahead = 4500; ahead <= 24000; ahead += 1500) {
+      const x = ray * 0.2 * ahead, d = Math.hypot(x, ahead)
+      const i = cellAt(grid.size, ...direction(frame, x, -ahead))
+      peak = Math.max(peak, (height[i] - ground - 145) / d - d / (2 * radiusM))
+    }
+    score += Math.min(0.22, peak)
+  }
+  return score / (9 * 0.22)
+}
+
+// Find broad plains, away from isolated flat spots on a mountain.
+// The frontier starts at wet or rough cells on all six faces.
 function plains(world: Planet) {
   const { height, lakeDepth, relief, grid: { neighbors } } = world
   const queue = new Int32Array(height.length)
@@ -33,7 +52,7 @@ function plains(world: Planet) {
 
 export function landmarks(world: Planet, main: Int32Array) {
   const { height, base, kind, distance, flow, uplift, shear, lakeDepth, receiver } = world
-  const { grid: { y, neighbors }, bedrock, ocean, relief, glacial, weathering, moisture } = world
+  const { grid: { x, y, z, neighbors }, bedrock, ocean, relief, glacial, weathering, moisture } = world
   const width = plains(world)
   // Prefer sites in a cluster of outcrops over an isolated coastal cliff.
   function outcrop(i: number) {
@@ -73,10 +92,26 @@ export function landmarks(world: Planet, main: Int32Array) {
       if (ocean[receiver[i]]) consider(river, i, flow[i])
       consider(lake, i, lakeDepth[i] * Math.log1p(flow[i]))
     }
-    if (width[i] >= 3 && Math.abs(y[i]) < 0.78) {
-      if (moisture[i] > 0.34) consider(plain, i, width[i] * (1 - 4 * Math.abs(moisture[i] - 0.41)))
-      if (moisture[i] > 0.12 && moisture[i] < 0.34 && Math.abs(y[i]) > 0.36) {
-        consider(steppe, i, width[i] * (1 - Math.abs(moisture[i] - 0.23)))
+    // Fly here starts facing north. Prefer a view beyond the near plain.
+    if (width[i] >= 3 && Math.abs(y[i]) < 0.78 && moisture[i] > 0.19) {
+      const view = Math.min(4, width[i]) * (0.05 + skyline(world, frameAt([x[i], y[i], z[i]]), height[i]))
+      if (moisture[i] > 0.34) {
+        const water = Math.min(1, flow[i] / 100)
+        consider(plain, i, view * (1 - 4 * Math.abs(moisture[i] - 0.44)) * (1 + water))
+      } else if (Math.abs(y[i]) > 0.36) {
+        consider(steppe, i, view * (1 - Math.abs(moisture[i] - 0.26)))
+      }
+    }
+    if (height[i] > 140 && height[i] + 4500 * Math.abs(y[i]) ** 3 < 1450
+        && !lakeDepth[i] && flow[i] < 50 && relief[i] < 160 && moisture[i] < 0.09) {
+      let basin = 0
+      for (let d = 0; d < 8; d++) {
+        const j = neighbors[i * 8 + d]
+        if (height[j] > 130 && !lakeDepth[j] && moisture[j] < 0.11 && flow[j] < 50) basin++
+      }
+      if (basin >= 6) {
+        const view = skyline(world, frameAt([x[i], y[i], z[i]]), height[i])
+        consider(dunes, i, basin * (0.1 + view) * (1 - relief[i] / 250) * (1 - 4 * moisture[i]))
       }
     }
     if (ocean[i] && glacial[i] > 200 && height[i] < -75 && height[i] + glacial[i] > 0) {

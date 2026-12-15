@@ -26,18 +26,38 @@ test('a river waters its low floodplain while the surrounding steppe stays dry',
   assert.ok(plain.wet < 0.25 && plain.dry > 0.7)
 })
 
-test('desert dunes stop at the edge of a shallow lake', () => {
-  const atlas = { planet, frame: at(4695) }
+test('desert dunes rise above the basin floor and stop at a shallow lake', () => {
+  const n = grid.area.length, i = cellAt(grid.size, 0, 0, -1)
+  // A shallow lake and level, dry ground spanning the antimeridian.
+  const desert = {
+    ...planet, moisture: new Float32Array(n).fill(0.06), bedrock: new Uint8Array(n),
+    height: new Float32Array(n).fill(228).fill(204, i, i + 1),
+    lakeDepth: new Float32Array(n).fill(6, i, i + 1),
+    flow: new Float32Array(n), relief: new Float32Array(n),
+  }
+  const atlas = { planet: desert, frame: at(i) }
   for (let x = -120; x <= 480; x += 24) {
     const bed = planetSample(atlas, x, -240)
     assert.ok(bed.lakeBank < -1)
     assert.ok(bed.lake && bed.dune === 0)
   }
-  assert.ok(planetSample(atlas, 480, 480).dune > 0)
+  // Cross multiple dune crests and follow the ground into the lake.
+  const threshold = 228 + 25
+  let crests = 0, previous = planetSample(atlas, -24000, -240).h
+  for (let x = -24000 + 24; x <= 0; x += 24) {
+    const { h, dune } = planetSample(atlas, x, -240)
+    if (h > threshold && previous <= threshold) {
+      assert.ok(dune > 0)
+      crests++
+    }
+    assert.ok(Math.abs(h - previous) < 24, `abrupt step at ${x}`)
+    previous = h
+  }
+  assert.ok(crests >= 3, `only ${crests} dunes taller than 25 m`)
 })
 
 test('tributaries leave the receiving lake open and its bed submerged', () => {
-  // Three rivers meet inside this lake on the seed 458 test globe.
+  // Tributaries meet inside this lake on the seed 458 test globe.
   const lake = 34064, frame = at(lake)
   const atlas = { planet, frame }
   const basin = { planet: { ...planet, flow: new Float32Array(planet.flow.length) }, frame }

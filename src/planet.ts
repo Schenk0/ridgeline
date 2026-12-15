@@ -1,4 +1,4 @@
-import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills } from './landmarks.ts'
+import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills, dunes } from './landmarks.ts'
 import { channelProjection } from './riverSurface.ts'
 import { contact, generatePlanet, rock, rockTypes, velocity, type Planet, type Vector } from './geology.ts'
 import { globe, orientation, unproject } from './globe.ts'
@@ -63,6 +63,7 @@ const explanations = [
   'Glaciers cut through an uplifted range. Look up the valley to see the ridge crests and snowfields.',
   'The highest summit in the regional grid. Inspect a point to compare the detailed surface with its regional elevation.',
   'The river passes between low ridges. Trees grow close together on damp slopes and thin out on exposed crests.',
+  'Long windward slopes climb to sharp crests. Smaller dunes cross the larger ridges as the sand thins toward the edge of the basin.',
 ]
 const keys = [
   [],
@@ -146,7 +147,7 @@ function summarize() {
   features.replaceChildren(features.options[0])
   const landscapes = document.createElement('optgroup')
   landscapes.label = '3D terrain'
-  for (const index of [alpine, fjord, summit, hills, plateau, limestone, contact.arc, meander, steppe]) {
+  for (const index of [alpine, fjord, summit, hills, plateau, limestone, contact.arc, meander, steppe, dunes]) {
     if (sites[index] !== -1) landscapes.append(new Option(names[index], 't' + index))
   }
   const maps = document.createElement('optgroup')
@@ -592,6 +593,7 @@ features.onchange = () => {
       : index === alpine || index === fjord ? [10200, 76]
       : index === summit ? [9650, 68]
       : index === hills ? [4600, 73]
+      : index === dunes ? [3400, 66]
       : index === contact.arc ? [7400, 50] : [5400, 59]
     overhead = false
     pitchOffset = pitch - pitchFor(span)

@@ -2,6 +2,7 @@ import { airportName, sectorSize, type Airport } from './airports.ts'
 import { convergence, direction, frameAt, project, radiusM, type Atlas } from './chart.ts'
 import type { Start } from './flight.ts'
 import { rock, type Planet, type Vector } from './geology.ts'
+import { skyline } from './landmarks.ts'
 import { hash, random, tau } from './noise.ts'
 import { channelProjection, mainTributaries } from './riverSurface.ts'
 import { cellAt, reachLength } from './sphere.ts'
@@ -170,13 +171,19 @@ export function startingFrame(planet: Planet, start: Start) {
   }
   const { grid, height, lakeDepth, relief, moisture } = planet
   if (start === 'runway' || start === 'approach') {
-    // Include a skyline beyond the clear departure corridor.
+    // Favor wooded or waterside departures with high ground beyond a
+    // gentle climb. The approach clearance checks still apply to every site.
     let site = airfields(planet)[0], best = -Infinity
     for (const field of airfields(planet)) {
       if (field.halfLength < 1000) continue
       const frame = frameAt(field.unit, field.trueHeading)
-      const ridge = height[cell(planet, frame, 12000)] - field.y
-      const score = Math.min(2300, ridge) - height[cell(planet, frame, 4500)] * 0.6
+      let score = skyline(planet, frame, field.y)
+      for (let d = 3000; d <= 9000; d += 1500) {
+        const i = cell(planet, frame, d)
+        const water = height[i] <= 0 || lakeDepth[i] || planet.flow[i] >= 70
+        score += water ? 0.08 : 0.1 * moisture[i]
+        score -= Math.max(0, height[i] - field.y - d * 0.045) / 800
+      }
       if (score > best) {
         site = field
         best = score
@@ -193,6 +200,9 @@ export function startingFrame(planet: Planet, start: Start) {
       const j = grid.neighbors[i * 8 + k]
       score -= Math.abs(moisture[j] - target) + Number(!!lakeDepth[j] || height[j] <= 0)
     }
+    // Skip the skyline scan if even the best view cannot win.
+    if (score + 0.5 <= best) continue
+    score += 0.5 * skyline(planet, frameAt(center(planet, i)), height[i])
     if (score > best) {
       best = score
       site = i

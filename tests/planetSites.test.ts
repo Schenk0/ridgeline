@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { approachStart, localPoint, runwayPair } from '../src/airports.ts'
-import { convergence, direction, frameAt, project } from '../src/chart.ts'
+import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
 import { Flight, input } from '../src/flight.ts'
 import { plant } from '../src/forest.ts'
 import { generatePlanet } from '../src/geology.ts'
@@ -10,6 +10,32 @@ import { cellAt, sphere } from '../src/sphere.ts'
 import { createWorld, generatePage } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
+
+test('low flight across the open steppe and down the default runway faces distant high ground', () => {
+  const world = generatePlanet(458)
+  const rad = Math.PI / 180
+  // Fly west over the reported flat stretch on the production grid.
+  const lat = -34.011 * rad, lon = 152.1 * rad
+  const steppe = frameAt([Math.sin(lon), Math.tan(lat), Math.cos(lon)], -Math.PI / 2)
+  const frame = startingFrame(world, 'runway')
+  const home = planetAirports({ planet: world, frame }).nearest(0, 0)
+  for (const view of [steppe, frameAt(frame.slice(6), home.heading)]) {
+    const cell = (x: number, z: number) => cellAt(world.grid.size, ...direction(view, x, z))
+    const origin = cell(0, 0)
+    if (view === steppe) assert.ok(world.relief[origin] < 60 && world.height[origin] > 0 && !world.lakeDepth[origin])
+    const eye = radiusM + world.height[origin] + 145
+    let highest = -Infinity
+    for (let ray = -5; ray <= 5; ray++) {
+      for (let d = 6000; d <= 24000; d += 1000) {
+        const x = ray * d / 10
+        const r = radiusM + world.height[cell(x, -d)]
+        const angle = Math.hypot(x, d) / radiusM
+        highest = Math.max(highest, Math.atan2(r * Math.cos(angle) - eye, r * Math.sin(angle)))
+      }
+    }
+    assert.ok(highest > 3 * rad, `highest terrain ahead is ${highest / rad}° above horizontal`)
+  }
+})
 
 test('moving and rotating a chart preserves the runway and its practice approach', () => {
   const fields = airfields(planet)

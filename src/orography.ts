@@ -30,9 +30,9 @@ export function rainShadow(grid: ReturnType<typeof sphere>, height: Float32Array
         if (h <= 0) sea += influence * 2 / (reach.length + 1)
         else barrier = Math.max(barrier, smooth(150, 1700, h - here) * influence * (1 - sea))
       }
-      const supply = 0.88 * moisture[i] + 0.24 * sea
+      const supply = 0.96 * moisture[i] + 0.24 * sea
       const lift = 0.22 * smooth(60, 1100, rise)
-      rain += weight * (supply + lift) * (1 - 0.65 * barrier)
+      rain += weight * (supply + lift) * (1 - 0.51 * barrier)
     }
     moisture[i] = clamp(mix(rain, moisture[i], smooth(0.96, 1, lat)))
   }
