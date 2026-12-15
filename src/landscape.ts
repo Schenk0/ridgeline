@@ -171,7 +171,9 @@ void main(){
 
   float mountain=alpine*(.4+.6*smoothstep(60.,1500.,h));
   float reliefGain=1.1+rough*47.+mountain*112.;
-  float cliffs=rough*rock.x, karst=rock.y*(.23+.77*carved);
+  float cold=max(ice,smoothstep(2150.,3350.,base.x+4500.*pow(abs(p.y),3.)));
+  float exposure=(1.-.82*cold)*(1.-smoothstep(5.,45.,geo.y));
+  float cliffs=rough*rock.x, karst=rock.y*(.23+.77*carved)*exposure;
   float dry=(1.-smoothstep(.07,.27,wet))*(1.-rough);
   // Hard crests emerge where tilted beds intersect the surface. In
   // limestone the residuals stand above depressions along intersecting joints.
@@ -209,7 +211,8 @@ void main(){
     h+=smoothstep(.54,.72,vent)*123.-smoothstep(.70,.905,vent)*426.;
   }
   // Nearly level, arid basins support asymmetric wind ripples.
-  float sand=dry*smoothstep(-.1,.55,hill.y)*(1.-coast);
+  float exposed=smoothstep(0.,6.,-geo.y);
+  float sand=dry*smoothstep(-.1,.55,hill.y)*(1.-coast)*exposed;
   float dune=dot(point,vec3(.011,.005,-.026))+.74*spur.x+.28*ledge.y;
   h+=sand*(2.5*sin(dune)+.7*sin(2.*dune+.74));
   vec3 q=point*.0049+hill.xyz*.90+spur.xyz*.50+ledge.xyz*.13;
@@ -223,7 +226,7 @@ void main(){
     q=twist*q*2.08+n.zwx*.26;
     lengthScale*=.48;
   }
-  h+=scar*(.60+gain*.17+cliffs*13.+karst*16.+coast*4.5);
+  h+=scar*(.60*exposed+gain*.17+cliffs*13.+karst*16.+coast*4.5);
   h+=coast*(4.*ledge.z+1.6*spur.x);
   // Interpolation of signed depth recovers the level of a lake even
   // between the last flooded sample and the first dry bank.
@@ -249,7 +252,9 @@ void main(){
   float flooded=max(step(0.,depth),channel);
   // Keep the river surface continuous, including across antialiased banks.
   surface=vec4(packHeight(max(h,water)),flooded);
-  material=vec4(packHeight(h).xy,clamp(wet+.1*spur.x+.07*ledge.x+.15*bank,0.,1.),bank);
+  // Encode square-root depth in RG to resolve shallow water even on high lakes.
+  float rootDepth=255.*sqrt(max(0.,depth))/128.;
+  material=vec4(floor(rootDepth)/255.,fract(rootDepth),clamp(wet+.1*spur.x+.07*ledge.x+.15*bank,0.,1.),bank);
 }`
 
 const cameraShader = `
@@ -423,7 +428,7 @@ void main(){
   vec4 props=texture(materialMap,uv);
   float water=texture(groundMap,uv).a;
   float h=local.z;
-  float bed=unpackHeight(vec3(props.rg,0.))+.5;
+  float rootDepth=dot(props.rg,vec2(128.,128./255.));
   float wet=props.b;
   vec3 n=normalize(normal);
   vec3 sun=normalize(vec3(-.8,.60,.81));
@@ -489,7 +494,7 @@ void main(){
   // Roll off sunlit snow without losing the contours of a ridge.
   vec3 excess=max(vec3(0.),c-.78);
   c-=excess*excess/(excess+.22);
-  float depth=max(.0,h-bed);
+  float depth=rootDepth*rootDepth;
   vec3 blue=mix(vec3(.11,.54,.56),vec3(.046,.27,.374),smoothstep(0.,42.,depth));
   blue=mix(blue,vec3(.025,.123,.23),smoothstep(65.,840.,depth));
   blue=mix(blue,vec3(.19,.465,.485),.8*props.a);
@@ -498,7 +503,7 @@ void main(){
   blue+=detail.z*.035+glint*(1.-smoothstep(.32,3.,stepSize));
   blue+=.23*vec3(.76,.87,.94)*(1.-smoothstep(.0,1.4,depth))*edge;
   c=mix(c,blue*(.65+.35*shade),smoothstep(.1,.86,water));
-  if(elevation)c=elevationColor(mix(h,bed,water))*(.74+.37*diffuse);
+  if(elevation)c=elevationColor(h-depth*water)*(.74+.37*diffuse);
   if(grid||faults)c=lines(c,p,stepSize);
   if(tilt>0.){
     // Only the low part of a long orbital sight line lies in dense air.

@@ -164,6 +164,7 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
   const vent = get(f.vents) + 0.046 * ledge[0] + 0.073 * spur[1]
   const lakeDepth = get(f.depth)
   const lakeLevel = lakeDepth === 0 ? 0 : Math.max(0, base + lakeDepth)
+  const latitude = 4500 * Math.abs(b) ** 3
   // Round the joins of the regional mesh on steep slopes. Project all
   // three axes in planet space so the filter remains continuous at poles.
   let h = base
@@ -193,9 +194,13 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
     h += folded * rough * 91 * (0.45 - Math.abs(ridge[0]))
   }
   if (karst) {
+    // Preserve the work of the ice pass. Cold, scoured limestone keeps
+    // low outcrops instead of regrowing towers across the valley floor.
+    const cold = Math.max(ice, smooth(2150, 3350, base + latitude))
     const joint = Math.min(Math.abs(spur[0] + 0.18 * ledge[1]), Math.abs(spur[2] - 0.21 * ledge[0]))
     const block = smooth(0.08, 0.5, joint + hill[1] * 0.22 + 0.067 * ledge[2])
-    h += karst * (72 + 141 * moisture) * (block * (0.81 + 0.5 * hill[3] + 0.32 * spur[1]) - 0.23)
+    const exposure = (1 - 0.82 * cold) * (1 - smooth(5, 45, lakeDepth))
+    h += karst * exposure * (72 + 141 * moisture) * (block * (0.81 + 0.5 * hill[3] + 0.32 * spur[1]) - 0.23)
   }
   if (cliffs) {
     h += cliffs * 76 * (smooth(-0.25, 0.17, spur[1] + 0.25 * ledge[3]) - 0.5)
@@ -214,7 +219,9 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
   const crater = smooth(0.70, 0.905, vent)
   h += volcanic * mountain * 85 * (0.32 - Math.abs(spur[0] + 0.22 * ledge[2]))
   h += smooth(0.54, 0.72, vent) * 123 - crater * 426
-  const sand = (1 - smooth(0.07, 0.27, moisture)) * (1 - rough) * smooth(-0.1, 0.55, hill[1]) * (1 - coast)
+  // Wind can only build dunes on exposed ground, even in a dry basin.
+  const sand = (1 - smooth(0.07, 0.27, moisture)) * (1 - rough) * smooth(-0.1, 0.55, hill[1])
+    * (1 - coast) * smooth(0, 6, -lakeDepth)
   const dune = 0.011 * u + 0.005 * v - 0.026 * w + 0.74 * spur[0] + 0.28 * ledge[1]
   h += sand * (2.5 * Math.sin(dune) + 0.7 * Math.sin(2 * dune + 0.74))
   h += coast * (4 * ledge[2] + 1.6 * spur[0])
@@ -242,7 +249,7 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
       water = Math.max(water, table)
     }
   }
-  const temp = clamp(0.96 - (Math.max(0, h) + 4500 * Math.abs(b) ** 3) / 3700)
+  const temp = clamp(0.96 - (Math.max(0, h) + latitude) / 3700)
   const wet = clamp(moisture + 0.1 * spur[0] + 0.07 * ledge[0] + 0.15 * bank)
   const dry = waterDeficit(temp, wet)
   const lake = lakeLevel > 0 && h < lakeLevel

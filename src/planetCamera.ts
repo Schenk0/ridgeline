@@ -5,6 +5,11 @@ export const rad = Math.PI / 180
 export const closest = 80
 export const orbitalSpan = 70000
 
+// Both globes resolve the surface and elevation layers at regional scale.
+export function detailOpacity(span: number, layer: number) {
+  return layer <= 1 ? smooth(128000, orbitalSpan, span) : 0
+}
+
 // Descend along a logarithmic zoom path. Start with a north-up globe,
 // reveal the skyline at valley scale and approach eye level in the last stretch.
 export function pitchFor(span: number) {

@@ -2,7 +2,7 @@ import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, li
 import { channelProjection } from './riverSurface.ts'
 import { contact, generatePlanet, rock, rockTypes, velocity, type Planet, type Vector } from './geology.ts'
 import { globe, orientation, unproject } from './globe.ts'
-import { closest, orbitalSpan, pitchFor, pointerOffset, rad, viewingAngles } from './planetCamera.ts'
+import { closest, detailOpacity, orbitalSpan, pitchFor, pointerOffset, rad, viewingAngles } from './planetCamera.ts'
 import { clamp, smooth } from './noise.ts'
 import { cellAt, radius } from './sphere.ts'
 
@@ -386,7 +386,7 @@ function draw(moving = false) {
   frame = orientation(camera.lon, camera.lat)
   const span = Math.max(width, height) * radius * 1000 / scale
   pose(span)
-  const opacity = !before.checked && layer <= 1 ? smooth(128000, orbitalSpan, span) : 0
+  const opacity = before.checked ? 0 : detailOpacity(span, layer)
   displacement = in3D() ? (1 - opacity) / (radius * 1000) : 0
   local = opacity > 0
   const point: Vector | undefined = selected < 0 ? undefined : picked ?? [world.grid.x[selected], world.grid.y[selected], world.grid.z[selected]]

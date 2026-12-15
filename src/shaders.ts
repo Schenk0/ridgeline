@@ -96,19 +96,20 @@ const float cell = 24.;
 vec2 uv(vec2 xz){return (xz+12.)/span;}
 float datum(vec2 bytes){return dot(bytes,vec2(256.,1.))*(255./8.);}
 float bankRelief(vec2 p){return .14+.86*textureLod(hydrology,uv(p),0.).g;}
-float waterLevel(vec2 p){return datum(textureLod(geography,uv(p),0.).rg);}
 float level(vec4 t){return datum(t.rg)-256.;}
 vec2 distantUV(vec2 p){return (p+mod(origin,span*2.)+48.)/(span*2.);}
-// Decode the packed high and low bytes before interpolation. Filtering
-// them separately can quantize cliffs into visible steps on some GPUs.
-float bedrock(vec2 p){
-  vec2 q=p/cell;
+// Decode before filtering both sides of the shoreline. A step in the
+// high byte represents 32 m, enough to split a shallow stream into stripes.
+float sampleDatum(highp sampler2D map,vec2 q,int mask){
   ivec2 i=ivec2(floor(q));
   vec2 f=fract(q);
-  float a=level(texelFetch(field,i&1023,0)),b=level(texelFetch(field,(i+ivec2(1,0))&1023,0));
-  float c=level(texelFetch(field,(i+ivec2(0,1))&1023,0)),d=level(texelFetch(field,(i+1)&1023,0));
+  float a=datum(texelFetch(map,i&mask,0).rg),b=datum(texelFetch(map,(i+ivec2(1,0))&mask,0).rg);
+  float c=datum(texelFetch(map,(i+ivec2(0,1))&mask,0).rg),d=datum(texelFetch(map,(i+1)&mask,0).rg);
   return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
 }
+float waterLevel(vec2 p){return sampleDatum(geography,p/cell,1023);}
+float bedrock(vec2 p){return sampleDatum(field,p/cell,1023)-256.;}
+float distantLevel(highp sampler2D map,vec2 p){return sampleDatum(map,distantUV(p)*512.-.5,511);}
 // Interpolating the two packed elevation bytes separately can produce
 // whole-cell steps in the lighting. Differentiate a quadratic B-spline
 // of the decoded elevations, with continuous slopes across cell edges.
@@ -131,11 +132,12 @@ vec2 fallLine(highp sampler2D map,vec2 q,int mask,float spacing,float rounding,o
   vec3 dz=vec3(1.-f.y,2.*f.y-1.,-f.y);
   return vec2(dot(dx,h*vec3(a.y,b.y,c.y)),dot(vec3(a.x,b.x,c.x),h*dz))/spacing;
 }
-float height(vec2 p,out vec3 slope){
+float height(vec2 p,float water,out vec3 slope){
   slope=vec3(0.);
   float d=distance(p,eye.xz);
-  if(d>=9950.)return level(textureLod(distant,distantUV(p),0.));
-  if(d>=2450.)return mix(bedrock(p),level(textureLod(distant,distantUV(p),0.)),smoothstep(7800.,9950.,d));
+  if(d>=9950.)return distantLevel(distant,p)-256.;
+  if(d>=7800.)return mix(bedrock(p),distantLevel(distant,p)-256.,smoothstep(7800.,9950.,d));
+  if(d>=2450.)return bedrock(p);
   float amplitude=textureLod(climateMap,uv(p),0.).a;
   float rounding=smoothstep(.04,.44,amplitude)*(1.-smoothstep(1600.,2450.,d));
   float h;
@@ -147,7 +149,7 @@ float height(vec2 p,out vec3 slope){
     slope=r.yzw;
     h+=r.x;
   }
-  float margin=1.-smoothstep(1.,6.,abs(h-waterLevel(p)));
+  float margin=1.-smoothstep(1.,6.,abs(h-water));
   if(margin>0. && d<2450.){
     vec3 shore=shoreRelief(p+origin,d/124.)*bankRelief(p)*margin*(1.-smoothstep(1600.,2450.,d));
     slope.xy+=shore.yz;
@@ -155,7 +157,7 @@ float height(vec2 p,out vec3 slope){
   }
   return h;
 }
-float height(vec2 p){vec3 unused;return height(p,unused);}
+float height(vec2 p){vec3 unused;return height(p,waterLevel(p),unused);}
 float noise(vec2 p){return texture(grain,p/256.).r;}
 vec4 scatter(vec2 cellID){
   uvec2 c=uvec2(ivec2(cellID));
@@ -310,12 +312,12 @@ vec2 surface(vec2 p,out vec3 slope){
       return vec2(max(farBed.r,farBed.g),farBed.g-farBed.r);
     }
   }
-  float bed=height(p,slope);
-  float water=waterLevel(p);
+  float water=d<9950.?waterLevel(p):0.;
   if(d>7800.){
-    float farLevel=datum(textureLod(farWater,distantUV(p),0.).rg);
+    float farLevel=distantLevel(farWater,p);
     water=mix(water,farLevel,smoothstep(7800.,9950.,d));
   }
+  float bed=height(p,water,slope);
   vec2 profile=mix(vec2(bed,water),farBed,smoothstep(15000.,19500.,d));
   return vec2(max(profile.r,profile.g),profile.g-profile.r);
 }
@@ -618,8 +620,7 @@ void main(){
   // same bed and signed displacement used for the contact surface.
   float waterDepth=depth;
   if(range>7800.){
-    vec2 tex=distantUV(pos.xz);
-    float shore=datum(texture(farWater,tex).rg)-level(texture(distant,tex));
+    float shore=distantLevel(farWater,pos.xz)-(distantLevel(distant,pos.xz)-256.);
     waterDepth=mix(depth,shore,smoothstep(7800.,9900.,range));
   }
   if(range>=9900.){
@@ -633,9 +634,8 @@ void main(){
   vec3 beachSlope=vec3(0.);
   float footprint=max(length(dFdx(pos)),length(dFdy(pos)));
   if(range<9900.){
-    float shore=waterLevel(pos.xz)-level(t);
+    float shore=waterLevel(pos.xz)-bedrock(pos.xz);
     if(abs(shore)<6.){
-      shore=waterLevel(pos.xz)-bedrock(pos.xz);
       beachSlope=shoreRelief(pos.xz+origin,footprint)*bankRelief(pos.xz)*(1.-smoothstep(1.,6.,abs(shore)));
       shore-=beachSlope.x;
     }

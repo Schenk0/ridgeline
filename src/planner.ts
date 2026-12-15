@@ -1,8 +1,9 @@
 import { coordinates, course, frameAt, radiusM } from './chart.ts'
 import type { Planet } from './geology.ts'
-import { globe, orientation } from './globe.ts'
+import { globe, orientation, unproject } from './globe.ts'
 import { landmarks, names } from './landmarks.ts'
 import { clamp } from './noise.ts'
+import { detailOpacity } from './planetCamera.ts'
 import { airfields } from './planetSites.ts'
 import { mainTributaries } from './riverSurface.ts'
 import { cellAt } from './sphere.ts'
@@ -31,6 +32,7 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
   let renderer: ReturnType<typeof globe>
   let view: View
   let lon = 0, lat = 0, zoom = 1, scale = 1, ratio = 1
+  let displacement = 1 / radiusM
   let focus: number[]
   let runway: number[] | undefined
   let scheduled = false
@@ -53,15 +55,21 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
     const { planet, aircraft, heading, destination } = view
     focus = frame.slice(6)
     scale = Math.min(width, height) * 0.435 * zoom
-    renderer.draw({ frame, scale: scale * ratio, layer: layer.selectedIndex, displacement: 1 / radiusM,
-      moving: pointers.size > 0, grid: false, faults: false, stage: 0 })
+    // At regional scale use the explorer's overhead terrain, so planning
+    // a flight shows the shore and inlets between the global grid points.
+    const span = Math.max(width, height) * radiusM / scale
+    const opacity = detailOpacity(span, layer.selectedIndex)
+    displacement = (1 - opacity) / radiusM
+    renderer.draw({ frame, scale: scale * ratio, layer: layer.selectedIndex, displacement,
+      moving: pointers.size > 0, grid: false, faults: false, stage: 0 },
+      opacity ? { span, tilt: 0, bearing: 0, opacity } : undefined)
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
     ctx.clearRect(0, 0, width, height)
     ctx.translate(width / 2, height / 2)
     function pin(p: number[], heightM: number) {
       const component = (i: number) => frame[i] * p[0] + frame[i + 1] * p[1] + frame[i + 2] * p[2]
       if (component(6) < 0.03) return
-      const r = scale * (1 + heightM / radiusM)
+      const r = scale * (1 + heightM * displacement)
       return { x: component(0) * r, y: -component(3) * r }
     }
     const elevation = (p: number[]) => {
@@ -167,7 +175,9 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
   }
   canvas.onpointerup = (e) => {
     if (!tap) return
-    const hit = renderer.pickGlobe(e.offsetX * ratio, e.offsetY * ratio)
+    const hit = displacement ? renderer.pickGlobe(e.offsetX * ratio, e.offsetY * ratio)
+      : unproject(orientation(lon, lat), (e.offsetX - canvas.clientWidth / 2) / scale,
+        (canvas.clientHeight / 2 - e.offsetY) / scale)
     if (hit) center(hit)
   }
   canvas.onlostpointercapture = (e) => {

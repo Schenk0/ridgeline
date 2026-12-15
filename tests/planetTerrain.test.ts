@@ -11,6 +11,16 @@ const grid = sphere(80)
 const planet = generatePlanet(458, grid)
 const at = (i: number) => frameAt([grid.x[i], grid.y[i], grid.z[i]])
 
+test('desert dunes stop at the edge of a shallow lake', () => {
+  const atlas = { planet, frame: at(4695) }
+  for (let x = -120; x <= 480; x += 24) {
+    const bed = planetSample(atlas, x, -240)
+    assert.ok(bed.lakeBank < -1)
+    assert.ok(bed.lake && bed.dune === 0)
+  }
+  assert.ok(planetSample(atlas, 480, 480).dune > 0)
+})
+
 test('tributaries leave the receiving lake open and its bed submerged', () => {
   // Three rivers meet inside this lake on the seed 458 test globe.
   const lake = 34064, frame = at(lake)
