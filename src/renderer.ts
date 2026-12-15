@@ -162,7 +162,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       treeRange: gl.getUniformLocation(p, 'treeRange'),
       elapsed: gl.getUniformLocation(p, 'elapsed'),
       projectionScale: gl.getUniformLocation(p, 'projectionScale'),
-      pixelScale: gl.getUniformLocation(p, 'pixelScale'),
+      splash: gl.getUniformLocation(p, 'splash'),
       reflection: gl.getUniformLocation(p, 'reflection'),
     }
   }
@@ -200,7 +200,6 @@ export function renderer(gl: WebGL2RenderingContext) {
   const rocks = program(shader.rockVert, shader.rockFrag)
   const cover = program(shader.groundCoverVert, shader.groundCoverFrag)
   const blast = program(shader.blastVert, shader.blastFrag)
-  const impact = program(shader.impactVert, shader.impactFrag)
   const exhaust = program(shader.exhaustVert, shader.exhaustFrag)
   const trails = new WingtipTrails()
   const vapor = program(shader.trailVert, shader.trailFrag)
@@ -878,13 +877,12 @@ export function renderer(gl: WebGL2RenderingContext) {
       const jet = f.kind !== 'cub'
       const fov = Math.max(0.94 + speed * (jet ? 0.32 : 0.12), 2 * Math.atan(0.65 / aspect))
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
-      const crash = !survey && f.status === 'crashed'
+      const crash = survey ? undefined : f.impact
+      const splash = crash?.effect === 'splash'
       if (!jet && !crash) bladeAngle = spinPropeller(bladeAngle, f.power, Math.max(0, time - lastTime))
       lastTime = time
-      const explosion = crash && f.impact?.effect === 'explosion' ? f.impact : undefined
       if (crash) mode = 'chase'
       if (survey) survey.update(world, eye, view)
-      else if (explosion) camera.explosion(f, explosion, world, impactTime)
       else camera.update(f, mode, time, world, impactTime)
       mat4.perspective(
         projection,
@@ -919,7 +917,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         if (program.fields) gl.uniform4fv(program.fields, fields)
         gl.uniform1f(program.power, f.power)
         gl.uniform1f(program.jet, jet ? (f.kind === 'raptor' ? 1 : 1.55) : 0)
-        const center = (program === impact ? f.impact : explosion) ?? f
+        const center = crash ?? f
         gl.uniform4f(program.aircraftPos, center.x, survey ? -1e6 : center.y, center.z, f.heading)
       }
       const distance = clearance(world)
@@ -946,7 +944,8 @@ export function renderer(gl: WebGL2RenderingContext) {
         const surface = mirror ? mirrorLand : land
         use(surface)
         if (!mirror) {
-          gl.uniform1f(land.elapsed, explosion ? impactTime : -1)
+          gl.uniform1f(land.elapsed, crash ? impactTime : -1)
+          gl.uniform1i(land.splash, Number(splash))
           gl.uniform2f(land.viewport, w, h)
           gl.uniform1i(land.reflection, 2)
         }
@@ -1012,7 +1011,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       }
       const width = gl.drawingBufferWidth,
         height = gl.drawingBufferHeight
-      function effects(pixelScale: number) {
+      function effects() {
         if (jet && !crash) {
           use(exhaust)
           gl.uniformMatrix4fv(exhaust.model, false, model)
@@ -1030,17 +1029,6 @@ export function renderer(gl: WebGL2RenderingContext) {
           gl.depthMask(true)
           gl.disable(gl.BLEND)
         }
-        if (f.impact?.effect === 'splash' && impactTime < 1.35) {
-          use(impact)
-          gl.uniform1f(impact.elapsed, impactTime)
-          gl.uniform1f(impact.pixelScale, pixelScale)
-          gl.enable(gl.BLEND)
-          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-          gl.depthMask(false)
-          gl.drawArrays(gl.POINTS, 0, 128)
-          gl.depthMask(true)
-          gl.disable(gl.BLEND)
-        }
       }
       function background() {
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
@@ -1048,14 +1036,16 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.useProgram(screen.p)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
       }
-      if (explosion) {
+      if (crash) {
         use(blast)
         gl.uniform1f(blast.elapsed, impactTime)
+        gl.uniform1i(blast.splash, Number(splash))
         gl.uniform2f(blast.projectionScale, projection[0], projection[5])
         gl.enable(gl.BLEND)
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
         gl.depthMask(false)
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 256)
+        // Fire and sparks, then either spray and droplets or solid debris.
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 224 + (splash ? 128 + 512 : 32))
         gl.depthMask(true)
         gl.disable(gl.BLEND)
       }
@@ -1083,7 +1073,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniform1f(plane.jet, 0)
         aircraft.drawCockpit()
       }
-      if (explosion || mode === 'pilot' || survey) {
+      if (crash || mode === 'pilot' || survey) {
         background()
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
         return
@@ -1093,12 +1083,12 @@ export function renderer(gl: WebGL2RenderingContext) {
       use(plane)
       aircraft.draw(f)
 
-      effects(height / h)
+      effects()
       resolveAircraft(rect)
-      // Trails and crash particles can extend beyond the airframe.
+      // Trails can extend beyond the airframe.
       gl.bindFramebuffer(gl.FRAMEBUFFER, scenery)
       gl.viewport(0, 0, w, h)
-      effects(1)
+      effects()
       background()
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, resolved)
       gl.blitFramebuffer(

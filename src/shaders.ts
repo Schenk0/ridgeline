@@ -285,6 +285,7 @@ in vec3 reliefSlope;
 in float depth;
 uniform sampler2D reflection;
 uniform float elapsed;
+uniform bool splash;
 uniform vec2 viewport;
 uniform int overlayIndex;
 uniform float opacity;
@@ -492,6 +493,16 @@ vec3 waterColor(float waterDepth, float range){
   c=mix(fog(c,pos),refl,fresnel*(1.-smoothstep(3300.,7800.,range)));
   float glint=max(0.,dot(bounce,sun));
   c+=vec3(.99,.88,.69)*light*(.77*pow(glint,470.)+.09*pow(glint,49.));
+  if(splash){
+    float d=distance(pos.xz,aircraftPos.xz);
+    float radius=2.+14.*(1.-exp(-1.6*elapsed))+3.*elapsed;
+    float wake=d-radius+1.6*wave+.8*ripple;
+    float crest=1.-smoothstep(.15,1.7,abs(wake));
+    float churn=1.-smoothstep(-6.,1.,wake);
+    float foam=.5+wave+.6*ripple+.5*(noise(p*4.)-.5);
+    c=mix(c,vec3(.83,.96,1.),clamp((crest+churn*.64)*foam,0.,1.)*exp(-.38*elapsed));
+    c+=vec3(1.,.38,.055)*exp(-d*.12-elapsed*3.)*(1.9+wave);
+  }
   return mix(c,fog(vec3(.072,.157,.216),pos),smoothstep(6500.,9900.,range));
 }
 void main(){
@@ -775,7 +786,7 @@ void main(){
   if(elapsed>=0.){
     float d=distance(aircraftPos.xyz,pos);
     float scorch=1.-smoothstep(2.,7.,d+2.5*noise(pos.xz));
-    c*=1.-.77*scorch;
+    if(!splash)c*=1.-.77*scorch;
     c+=vec3(1.,.38,.055)*exp(-d*.14-elapsed*3.)*2.;
   }else if(gap>0. && gap<140.){
     vec2 shadow=pos.xz-aircraftPos.xz+sun.xz*gap/sun.y;
@@ -1431,6 +1442,7 @@ export const blastVert =
   common +
   `
 uniform float elapsed;
+uniform bool splash;
 uniform vec2 projectionScale;
 out vec2 uvBlast;
 flat out vec4 particle;
@@ -1449,6 +1461,26 @@ void main(){
     p.x+=t*t;
     q*=.9+expand*(1.9+u.z*1.6)+t*1.4;
     particle=vec4(u.xy,u.w,0.);
+  }else if(splash && i>=224){
+    // Each jet of spray breaks into a misty plume and smaller, faster droplets.
+    bool mist=i<352;
+    vec4 jetDir=scatter(vec2(i%32,23));
+    float angle=6.283*jetDir.x+.18*(u.x-.5);
+    // The tallest plumes fan out across the wingspan.
+    float side=abs(cos(angle-aircraftPos.w));
+    vec2 spread=vec2(cos(angle),sin(angle))*(7.+9.*jetDir.y);
+    vec3 reach=vec3(spread.x,(4.+10.*jetDir.z)*(.25+.85*side),spread.y);
+    reach*=(.48+.65*u.y)*(mist?1.:1.3);
+    float drag=exp(-2.8*t);
+    p=reach*(1.-drag);
+    p.y-=4.9*t*t;
+    vec3 direction=mist?reach:reach*2.8*drag-vec3(0.,9.8*t,0.);
+    vec2 axis=normalize((vp*vec4(direction,0.)).xy+vec2(0.,.001));
+    float size=mist?.65+u.w*1.1:.04+u.w*.09;
+    q*=size*vec2(2.4,1.)*min(1.,.16+4.*t);
+    q=mat2(axis,vec2(-axis.y,axis.x))*q;
+    float opacity=smoothstep(0.,.8,p.y)*(1.-smoothstep(1.35,2.4,t));
+    particle=vec4(u.xy,opacity*(mist?.12+.25*side:.9),mist?3.:4.);
   }else{
     bool spark=i<224;
     vec3 v=dir*(spark?40.:21.)*(.44+.56*u.w);
@@ -1492,37 +1524,17 @@ void main(){
     color=vec4(c,(1.-smoothstep(.38,1.,edge))*(1.-smoothstep(.85,2.4,t)));
   }else if(particle.w==1.){
     color=vec4(1.,.56+particle.x*.4,.15,(1.-smoothstep(.3,1.,r))*(1.-smoothstep(.25,1.1,t)));
+  }else if(particle.w>=3.){
+    float mist=particle.w==3.?1.:0.;
+    vec2 p=q*vec2(7.,3.)+particle.xy*180.;
+    float froth=.62*noise(p)+.38*noise(p*3.7);
+    float edge=r+mist*(froth-.5);
+    vec3 spray=mix(vec3(.48,.73,.85),vec3(1.),froth+.25);
+    color=vec4(spray,particle.z*(1.-smoothstep(.18,1.,edge)));
   }else{
     if(abs(q.y+.27*q.x)>.67-.33*q.x)discard;
     color=vec4(vec3(.08+.27*particle.y)+vec3(.94,.24,.02)*max(0.,1.-t*1.6),1.);
   }
-}`
-
-export const impactVert =
-  common +
-  `
-uniform float elapsed;
-uniform float pixelScale;
-out float opacity;
-void main(){
-  float i=float(gl_VertexID);
-  vec3 u=fract(sin((i+.5)*vec3(153.4,71.25,28.17))*432.2);
-  vec3 v=(u-.5)*vec3(15.,13.,15.);
-  v.y+=7.;
-  vec3 p=aircraftPos.xyz+elapsed*v;
-  p.y-=4.9*elapsed*elapsed;
-  gl_Position=vp*vec4(p,1.);
-  gl_PointSize=pixelScale*(12.+u.y*47.)*(1.+elapsed);
-  opacity=.63*(1.-smoothstep(.15,1.35,elapsed));
-}`
-export const impactFrag =
-  common +
-  `
-in float opacity;
-out vec4 color;
-void main(){
-  float feather=1.-smoothstep(.1,.5,length(gl_PointCoord-.5));
-  color=vec4(.83,.94,1.,opacity*feather);
 }`
 
 export const trailVert =

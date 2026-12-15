@@ -664,14 +664,27 @@ test('wheels roll through excess forward speed but sideways drift can collapse t
   }
 })
 
-test('water impacts splash even at jet speed', () => {
+test('a banked water crash frames the splash at the point of contact', () => {
   const f = new Flight(world, 'approach', 'raptor')
+  fly(f, 1, { bank: 1 })
   f.x = river(0, 458)
   f.z = 0
-  f.y = 1.34
-  fly(f, 0.2)
+  f.y = contact(world, f).height + 0.01
+  f.speed = 300
+  f.track[1] = -53 / f.speed
+  vec3.normalize(f.track, f.track)
+  f.advance(world, 1 / 120)
   assert.equal(f.reason, 'Water impact')
   assert.equal(f.impact?.effect, 'splash')
+  const { x, y, z } = f.impact
+  assert.ok(Math.hypot(x - f.x, z - f.z) > 5)
+  assert.equal(y, surface(world, x, z))
+
+  const camera = new FlightCamera()
+  camera.update(f, 'chase', 1, world, 0.4)
+  const hit = vec3.transformMat4(vec3.create(), [x, y, z], camera.matrix)
+  assert.ok(Math.abs(hit[0]) < 0.001 && hit[2] < 0)
+  assert.ok(Math.abs(camera.matrix[4]) < 0.001, 'horizon stays level')
 })
 
 test('a fast wingtip clips a tree between ticks even when the fuselage clears it', () => {
