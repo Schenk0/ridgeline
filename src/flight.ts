@@ -111,6 +111,7 @@ export class Flight {
   private warning = 0
   surfaces: ReturnType<typeof deflections>
   pitch = 0
+  normalG = 1
   // Unit velocity, independent of the nose direction.
   readonly track = vec3.create()
   // World-space forces per unit mass for the last physics step. The HUD
@@ -416,6 +417,16 @@ export class Flight {
     this.pitchRate += dt * aero.pitch
     this.rollRate += dt * aero.roll
     this.yawRate += dt * aero.yaw
+    // A normal accelerometer at the centre of mass senses specific force,
+    // excluding gravity. Use the same mid-step body axis as the applied forces.
+    this.normalG =
+      (vec3.dot(this.up, loads.lift) +
+        vec3.dot(this.up, loads.drag) +
+        vec3.dot(this.up, loads.side) +
+        vec3.dot(this.up, loads.thrust) +
+        vec3.dot(this.up, loads.support) +
+        vec3.dot(this.up, loads.friction)) /
+      gravity
     vec3.scale(this.track, this.track, this.speed)
     vec3.scaleAndAdd(this.track, this.track, loads.drag, dt)
     vec3.scaleAndAdd(this.track, this.track, loads.lift, dt)

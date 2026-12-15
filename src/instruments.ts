@@ -1,5 +1,6 @@
 import { N, cell, tau, full, type Region, type World } from './terrain.ts'
 import { drawAttitude } from './attitude.ts'
+import { aboveGround, speedKmh, signedTenths } from './units.ts'
 import type { Flight } from './flight.ts'
 
 export function readout(id: string, value: string) {
@@ -49,17 +50,37 @@ mask.addColorStop(1, 'transparent')
 const diamond = new Path2D('M0 -12L10 0L0 12L-10 0Z')
 const arrow = new Path2D('M-9 -13L10 0L-9 13L-4 0Z')
 
+const throttle = document.querySelector<HTMLInputElement>('#throttle')!
+const gear = document.getElementById('gear')!
 const signed = new Intl.NumberFormat('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 0 })
 
-export function orientation(
-  f: Pick<Flight, 'pitch' | 'bank' | 'yawRate' | 'heading' | 'throttle'>,
-  turn?: number,
-) {
+function gearState(f: Flight) {
+  if (f.kind === 'cub') return 'Fixed'
+  if (f.gearExtension === 1) return 'Down'
+  if (f.gearExtension === 0) return 'Up'
+  return f.gearDown ? 'Lowering' : 'Raising'
+}
+
+export function orientation(f: Flight, turn?: number) {
   const degrees = 360 / tau
   readout('pitch', signed.format(f.pitch * degrees) + '°')
   readout('roll', signed.format(f.bank * degrees) + '°')
-  readout('yaw-rate', signed.format(f.yawRate * degrees) + '°/s')
-  readout('dial-throttle', Math.round(f.throttle * 100) + '%')
+  readout('speed', String(speedKmh(f.speed)))
+  readout('alt', aboveGround(f.agl))
+  readout('vertical-speed', signedTenths.format(f.climb) + ' m/s')
+  readout('g-load', signedTenths.format(f.normalG) + ' G')
+  const power = Math.round(f.throttle * 100)
+  if (throttle.valueAsNumber !== power) throttle.valueAsNumber = power
+  readout('power', power + '%')
+  const state = gearState(f)
+  const locked = f.status !== 'flying' || f.kind === 'cub'
+  if (gear.dataset.state !== state || gear.hasAttribute('disabled') !== locked) {
+    gear.toggleAttribute('disabled', locked)
+    gear.dataset.state = state
+    gear.setAttribute('aria-pressed', String(f.gearDown))
+    gear.title = 'Landing gear ' + state.toLowerCase() + (locked ? '' : ' (G)')
+    gear.setAttribute('aria-label', gear.title)
+  }
   drawAttitude(f.pitch, f.bank, f.throttle)
   compass(f.heading, turn)
 }

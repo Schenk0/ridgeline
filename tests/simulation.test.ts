@@ -29,7 +29,7 @@ import {
   biome,
 } from '../src/terrain.ts'
 import { Flight, input, departure, type Kind } from '../src/flight.ts'
-import { densityRatio } from '../src/aerodynamics.ts'
+import { densityRatio, gravity } from '../src/aerodynamics.ts'
 import { blockIndex, blockSize, plant, hitsTree } from '../src/forest.ts'
 const world = mountains(458)
 const strip = world.airports.nearest(0, 0)
@@ -207,9 +207,36 @@ test('displayed forces account for the change in airborne momentum', () => {
   assert.ok(vec3.distance(velocity, vec3.scale(vec3.create(), f.track, f.speed)) < 0.0001)
 })
 
+test('the G meter reads zero when only gravity accelerates the plane', () => {
+  const f = new Flight(world, 'valley')
+  f.speed = f.power = f.throttle = 0
+  f.advance(world, 1 / 120)
+  assert.ok(f.climb < 0)
+  assert.equal(f.normalG, 0)
+})
+
+test('the G meter follows signed acceleration along the aircraft up axis in a bank', () => {
+  for (const pitch of [-1, 1]) {
+    const f = new Flight(world, 'valley', 'raptor')
+    fly(f, 0.8, { bank: 1 })
+    fly(f, 0.5, { pitch })
+    const velocity = vec3.scale(vec3.create(), f.track, f.speed)
+    const up = vec3.clone(f.up)
+    const dt = 1 / 120
+    f.advance(world, dt, { ...input, pitch })
+    const delta = vec3.scale(vec3.create(), f.track, f.speed)
+    vec3.subtract(delta, delta, velocity)
+    delta[1] += gravity * dt
+    vec3.normalize(up, vec3.add(up, up, f.up))
+    assert.ok(Math.abs(f.normalG - vec3.dot(delta, up) / (gravity * dt)) < 0.01)
+    assert.ok(pitch * f.normalG > 1)
+  }
+})
+
 test('the runway supports the parked plane without phantom braking force', () => {
   const f = new Flight(world, 'runway', 'raptor')
   fly(f, 0.1, { brake: true })
+  assert.ok(Math.abs(f.normalG - 1) < 1e-4)
   assert.ok(vec3.length(f.loads.friction) < 1e-5)
   assert.ok(vec3.length(vec3.add(vec3.create(), f.loads.support, f.loads.weight)) < 1e-5)
 })
@@ -542,7 +569,8 @@ test('touchdown preserves drift and descent while the struts compress and reboun
   assert.equal(f.status, 'landed')
   assert.ok(sideways() > 2 && sideways() < drift)
   assert.ok(f.climb > descent && f.climb < -2)
-  assert.ok(f.loads.support[1] > 9.81)
+  assert.ok(f.loads.support[1] > gravity)
+  assert.ok(f.normalG > 1)
   assert.ok(f.pitchRate < 0 && f.rollRate > 0)
   const height = f.y
   fly(f, 0.2)

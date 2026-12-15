@@ -46,7 +46,13 @@ On a touchscreen, drag to steer. With a gamepad, use the left stick to fly, the 
 
 ## Read the flight instruments
 
-The yellow wings stay fixed as the horizon moves. Blue is sky and brown is ground. Each ladder mark represents 5° of pitch. Positive pitch means nose up, positive roll means right wing down, and positive yaw rate means the nose is swinging right relative to the aircraft. The compass shows heading. The yellow arc shows the throttle setting.
+The yellow wings stay fixed as the horizon moves. Blue is sky and brown is ground. Each ladder mark represents 5° of pitch. Positive pitch means nose up and positive roll means right wing down. The compass shows heading.
+
+Airspeed is on the left. On the right, **Above ground** shows ground clearance and **V/S** shows vertical speed in metres per second. Drag the yellow arc up or down to adjust throttle.
+
+Click the landing gear icon or press **G** to raise or lower the gear on a jet. The wheels retract when the gear is up. Amber means the gear is moving and green means it is down or fixed.
+
+**Load** shows signed G along the aircraft’s up axis. Expect about +1 G in level flight, 0 G in free fall and negative G when a push-over lifts you out of the seat.
 
 ## Navigate to a waypoint
 
