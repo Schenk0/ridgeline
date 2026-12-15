@@ -300,7 +300,7 @@ opacity.oninput = () => {
 const throttle = document.querySelector<HTMLInputElement>('#throttle')!
 const locationSelect = document.querySelector<HTMLSelectElement>('#start')!
 const aircraftSelect = document.querySelector<HTMLSelectElement>('#aircraft')!
-const levels = { music: 1, engine: 1, wind: 1, effects: 1 }
+const levels = { engine: 1, wind: 1, effects: 1 }
 let mixing = false
 let kind: Kind = 'raptor'
 let startPoint: Start = 'runway'
@@ -311,6 +311,7 @@ function updateAudio() {
   audio.update(
     flight,
     !survey && !mapView && !busy && !muted && !document.hidden && (panel.open ? mixing : !paused),
+    cameraMode === 'pilot',
   )
 }
 function enableAudio() {
@@ -322,7 +323,7 @@ function enableAudio() {
   el('waves').setAttribute('d', 'M16 9q3 3 0 6m3-9q6 6 0 12')
   updateAudio()
 }
-for (const name of ['music', 'engine', 'wind', 'effects'] as const) {
+for (const name of ['engine', 'wind', 'effects'] as const) {
   const slider = document.querySelector<HTMLInputElement>('#' + name)!
   slider.oninput = () => {
     levels[name] = slider.valueAsNumber / 100
