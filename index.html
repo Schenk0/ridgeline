@@ -47,7 +47,7 @@
               <path id="pauseIcon" fill="currentColor" stroke="none" d="M6 4h4v16H6zm8 0h4v16h-4z" />
             </svg>
           </button>
-          <button id="camera" title="Switch to tail camera (V)" aria-label="Change camera" aria-keyshortcuts="V K">
+          <button id="camera" title="Switch to tail camera (V)" aria-label="Change camera" aria-keyshortcuts="V">
             <svg viewBox="0 0 24 24">
               <path d="M3 7h3l2-3h8l2 3h3v13H3z" />
               <circle cx="12" cy="13" r="4" />
@@ -122,7 +122,7 @@
           <div id="hint">
             <span class="desktop"
               ><span id="flight-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to fly · <span id="mouse-hint"></span></span
-              ><span id="cinematic-hint" hidden>Cinematic · <kbd>H</kbd> hide instruments · <kbd>K</kbd> return</span></span
+              ><span id="cinematic-hint" hidden>Cinematic · <kbd>V</kbd>&nbsp;chase · <kbd>H</kbd>&nbsp;hide HUD</span></span
             ><span class="touch">Drag to fly</span>
           </div>
         </div>
@@ -328,10 +328,8 @@
         <dd>L</dd>
         <dt>Mute / unmute</dt>
         <dd>T</dd>
-        <dt>Chase / tail / pilot</dt>
+        <dt>Cycle cameras</dt>
         <dd>V</dd>
-        <dt>Cinematic flybys</dt>
-        <dd>K</dd>
         <dt>Full screen</dt>
         <dd>F</dd>
         <dt>Guided flight</dt>
@@ -352,7 +350,7 @@
         controls.
       </p>
       <p id="mouse-help"></p>
-      <p>Stop moving the mouse to recenter. Press K for fixed camera flybys and K again to return.</p>
+      <p>Stop moving the mouse to recenter. Press V to cycle through chase, tail, pilot and cinematic views.</p>
       <p>Gamepad · Left stick to fly, bumpers for rudder, triggers for throttle.</p>
       <p id="landing-help"></p>
       <button id="restart">Restart flight</button>
