@@ -797,7 +797,7 @@ test('chase settles above the tail after liftoff and tail view stays in line', (
     assert.ok(lifting > 0 && lifting < rise)
     const airborne = offset(1)
     const angle = Math.atan2(vec3.dot(airborne, f.up), -vec3.dot(airborne, f.forward))
-    assert.ok(angle > 0 && angle < Math.atan(rise / -vec3.dot(runway, f.forward)))
+    assert.ok(Math.abs((angle * 180) / Math.PI - 9) < 0.01)
     assert.ok(vec3.dot(vec3.normalize(airborne, airborne), camera.forward) < -0.99999)
     camera.update(f, 'tail', 1, world, 0)
     const tail = vec3.subtract(vec3.create(), camera.eye, [f.x, f.y, f.z])

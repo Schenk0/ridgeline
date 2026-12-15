@@ -6,8 +6,9 @@ const ahead = [0, 0, -1] as const
 const above = [0, 1, 0] as const
 const rest = 1.1
 const closest = 0.65
-const chaseAngle = (6 * Math.PI) / 180
-const pilotSeat = {
+const chaseAngle = (9 * Math.PI) / 180
+
+export const pilotSeat = {
   cub: [0, 0.65, -0.5],
   raptor: [0, 1.15, -5.7],
   blackbird: [0, 1.1, -12.7],

@@ -279,11 +279,51 @@ function cub(mesh: Airframe) {
   )
 }
 
-// Pilot-relative geometry keeps the windshield and glare shield in place during free look.
+// The cockpit is built around the pilot's eye, with the nose along -Z.
 export function cockpit(kind: Kind) {
   const mesh = new Airframe()
   const trim: V = [0.19, 0.21, 0.23]
   const frame = kind === 'cub' ? gold : kind === 'raptor' ? trim : navy
+  const padding: V = kind === 'cub' ? [0.35, 0.19, 0.11] : [0.19, 0.21, 0.16]
+  const webbing: V = [0.42, 0.39, 0.31]
+  const liner: V = [0.12, 0.14, 0.16]
+
+  // Chamfered panels, dimensioned from the pilot's eye in metres.
+  function panel(x: number, y: number, z: number, w: number, h: number, d: number, color: V) {
+    const a = w / 2,
+      b = h / 2,
+      r = Math.min(a * 0.3, b * 0.3, 0.035)
+    const edge = [[a - r, b], [a, b - r], [a, -b + r], [a - r, -b]]
+    const end = (depth: number) => section(depth, edge).map(([u, v, t]): V => [x + u, y + v, t])
+    mesh.loft([end(z - d / 2), end(z + d / 2)], color, color, color, false)
+  }
+
+  // Overlap the footwell, firewall and aft bulkhead so the corners stay opaque.
+  panel(0, -1.09, -0.07, 0.96, 0.1, 1.5, navy)
+  panel(0, -0.82, -0.72, 0.96, 0.55, 0.16, liner)
+  panel(0, -0.48, 0.59, 0.98, 1.26, 0.12, liner)
+  panel(0, 0.12, 0.57, 0.94, 0.08, 0.16, navy)
+  // Only the Raptor has a clear bubble overhead.
+  if (kind !== 'raptor') {
+    const cub = kind === 'cub'
+    const roof = cub ? 0.2 : 0.32
+    const width = cub ? 0.86 : 0.56
+    panel(0, roof + 0.03, 0.08, width, 0.06, 1.08, liner)
+    panel(0, roof / 2, 0.575, 0.9, roof + 0.03, 0.08, navy)
+    for (const z of [-0.4, -0.07, 0.26, 0.52]) panel(0, roof, z, width, 0.035, 0.04, frame)
+    for (const s of sides) panel(s * 0.14, roof, 0.08, 0.022, 0.018, 1.04, trim)
+  }
+
+  // Seat pan, back cushion and headrest.
+  panel(0, -0.74, 0.01, 0.48, 0.18, 0.56, black)
+  panel(0, -0.65, 0, 0.44, 0.1, 0.52, padding)
+  panel(0, -0.33, 0.41, 0.48, 0.68, 0.16, navy)
+  panel(0, -0.36, 0.32, 0.41, 0.5, 0.1, padding)
+  panel(0, 0, 0.41, 0.29, 0.26, 0.13, black)
+  panel(0, 0, 0.343, 0.25, 0.22, 0.04, webbing)
+  panel(0, 0, 0.32, 0.244, 0.214, 0.036, padding)
+  for (const x of [-0.08, 0, 0.08]) panel(x, 0, 0.302, 0.077, 0.19, 0.018, padding)
+
   const brow = [
     [0.14, -0.3],
     [0.24, -0.32],
@@ -299,6 +339,38 @@ export function cockpit(kind: Kind) {
     false,
   )
   for (const s of sides) {
+    // Window sill, side console and rear canopy bow.
+    panel(s * 0.46, -0.73, -0.06, 0.08, 0.69, 1.46, liner)
+    panel(s * 0.36, -0.83, -0.04, 0.2, 0.49, 1.22, navy)
+    panel(s * 0.35, -0.59, -0.1, 0.19, 0.04, 0.98, trim)
+    panel(s * 0.35, -0.572, -0.31, 0.15, 0.012, 0.47, black)
+    for (let i = 0; i < 6; i++) {
+      const z = -0.49 + 0.072 * i
+      mesh.tube([s * 0.38, -0.57, z], [s * 0.38, -0.545, z], 0.013, i === 0 ? amber : steel)
+      panel(s * 0.32, -0.56, z, 0.037, 0.031, 0.04, trim)
+    }
+    mesh.tube([s * 0.45, -0.4, 0.53], [s * 0.4, 0.17, 0.47], 0.034, frame)
+    mesh.tube([s * 0.4, 0.17, 0.47], [s * 0.24, 0.33, 0.39], 0.035, frame)
+    mesh.tube([s * 0.24, 0.33, 0.39], [0, 0.36, 0.38], 0.035, frame)
+    mesh.tube([s * 0.28, 0.315, -0.46], [s * 0.27, 0.31, 0.42], 0.018, navy)
+
+    // Shoulder straps and adjustment buckles.
+    panel(s * 0.17, -0.075, 0.31, 0.054, 0.024, 0.1, webbing)
+    panel(s * 0.17, -0.34, 0.263, 0.054, 0.55, 0.018, webbing)
+    panel(s * 0.17, -0.14, 0.25, 0.069, 0.055, 0.02, steel)
+    panel(s * 0.17, -0.14, 0.239, 0.047, 0.029, 0.01, black)
+    // Ribbed rudder pedals.
+    panel(s * 0.145, -0.96, -0.55, 0.16, 0.16, 0.1, trim)
+    for (let j = 0; j < 3; j++)
+      panel(s * 0.145, -0.91 - j * 0.04, -0.5, 0.13, 0.018, 0.012, black)
+
+    mesh.tube([s * 0.46, -0.42, -0.74], [s * 0.46, -0.35, 0.55], 0.047, navy)
+    for (const [x, y] of [[0.11, -0.325], [0.23, -0.348], [0.33, -0.41]]) {
+      mesh.tube([s * x, y, -0.602], [s * x, y, -0.596], 0.006, steel)
+    }
+
+    // The Cub already has structural windshield posts on its exterior mesh.
+    if (kind === 'cub') continue
     // Sweep the inner seal and outer post together around the windshield.
     const arch = [
       [0.46, -0.45, -0.74, 0],
@@ -318,10 +390,11 @@ export function cockpit(kind: Kind) {
       ),
       (_, j) => (j >= 4 && j <= 7 ? black : frame),
     )
-    mesh.tube([s * 0.46, -0.42, -0.74], [s * 0.46, -0.35, 0.8], 0.047, navy)
-    for (const [x, y] of [[0.11, -0.325], [0.23, -0.348], [0.33, -0.41]]) {
-      mesh.tube([s * x, y, -0.602], [s * x, y, -0.596], 0.006, steel)
-    }
   }
+  // Control column and grip.
+  mesh.tube([0, -1.06, -0.38], [0, -0.68, -0.34], 0.026, trim)
+  mesh.tube([0, -0.7, -0.34], [0, -0.51, -0.31], 0.038, black)
+  panel(0, -0.51, -0.31, 0.098, 0.086, 0.088, navy)
+  mesh.tube([0, -0.5, -0.27], [0, -0.5, -0.26], 0.018, amber, 12)
   return mesh.vertices
 }
