@@ -24,7 +24,11 @@
             /></svg
           >Ridgeline
         </h1>
-        <canvas id="tape" width="680" height="120" aria-label="Heading"></canvas>
+        <div id="compass">
+          <canvas id="tape" width="680" height="120" aria-label="Heading"></canvas>
+          <div id="destination"></div>
+          <div id="runways"></div>
+        </div>
         <nav>
           <button id="inspect" title="God view (V)" aria-label="God view">
             <svg viewBox="0 0 24 24">
@@ -350,11 +354,15 @@
           </svg>
         </div>
         <div id="map-target"></div>
+        <div id="map-waypoint" hidden></div>
       </div>
       <div id="map-heading">
         <h2 id="map-title">Terrain map</h2>
         <span id="map-flight"></span>
-        <button id="map-nearest" title="Center on the airport nearest the map cursor">Nearest airport</button>
+        <div class="map-actions">
+          <button id="map-nearest" title="Center on the airport nearest the map cursor">Nearest airport</button>
+          <button id="clear-waypoint" hidden>Clear waypoint</button>
+        </div>
         <div id="map-status" role="status"></div>
       </div>
       <button id="close-map" title="Close map (M or Esc)" aria-keyshortcuts="M Escape" autofocus>
@@ -372,7 +380,10 @@
         </button>
       </div>
       <div id="map-info">
-        <button id="map-approach" hidden>Practice landing <kbd class="desktop">L</kbd></button>
+        <div class="map-actions">
+          <button id="set-waypoint" title="Drag the map to center a point or select an airport">Set waypoint</button>
+          <button id="map-approach" hidden>Practice landing <kbd class="desktop">L</kbd></button>
+        </div>
         <strong id="map-place"></strong>
         <div id="map-position"></div>
       </div>

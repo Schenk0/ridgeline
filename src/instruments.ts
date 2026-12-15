@@ -40,7 +40,9 @@ mask.addColorStop(0, 'transparent')
 mask.addColorStop(0.21, 'white')
 mask.addColorStop(0.79, 'white')
 mask.addColorStop(1, 'transparent')
-export function instruments(f: Flight, world: World) {
+const diamond = new Path2D('M0 -12L10 0L0 12L-10 0Z')
+const arrow = new Path2D('M-9 -13L10 0L-9 13L-4 0Z')
+export function instruments(f: Flight, world: World, turn?: number) {
   const deg = ((((f.heading / tau) * 360) % 360) + 360) % 360
   tape.clearRect(0, 0, 680, 120)
   tape.fillStyle = mask
@@ -54,6 +56,20 @@ export function instruments(f: Flight, world: World) {
       const angle = (i + 360) % 360
       tape.fillText(['N', 'E', 'S', 'W'][angle / 90] ?? String(angle), x, 29)
     }
+  }
+  if (turn !== undefined) {
+    const offset = turn * 9
+    const offScale = Math.abs(offset) > 320
+    const symbol = offScale ? arrow : diamond
+    tape.save()
+    tape.translate(340 + (offScale ? Math.sign(turn) * 320 : offset), 46)
+    if (turn < 0) tape.scale(-1, 1)
+    tape.strokeStyle = '#102732'
+    tape.lineWidth = 4
+    tape.stroke(symbol)
+    tape.fillStyle = '#5ff5ff'
+    tape.fill(symbol)
+    tape.restore()
   }
   tape.fillStyle = '#ffca44'
   tape.beginPath()
