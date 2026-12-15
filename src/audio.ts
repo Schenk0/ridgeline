@@ -58,7 +58,15 @@ export function soundscape(
   let nextSkid = 0
   const hydraulics = loop(sounds.hydraulic, effects)
 
+  // Loop one beep and its pause on the audio clock, starting on the first warning frame.
   const warning = volume(effects)
+  const pulse = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.38), ctx.sampleRate)
+  const samples = pulse.getChannelData(0)
+  for (let i = 0; i < samples.length; i++) {
+    const time = i / ctx.sampleRate
+    const envelope = clamp(Math.min(time, 0.16 - time) / 0.008)
+    samples[i] = envelope * Math.sin(2 * Math.PI * 820 * time)
+  }
   let horn: AudioBufferSourceNode | undefined
 
   let hits: GainNode
@@ -84,6 +92,18 @@ export function soundscape(
     source.stop(at + length)
   }
 
+  function thump(at: number, length: number, pitch: number, level: number) {
+    const source = ctx.createOscillator()
+    const gain = volume(hits)
+    source.frequency.setValueAtTime(pitch, at)
+    source.frequency.exponentialRampToValueAtTime(35, at + length * 0.45)
+    gain.gain.setValueAtTime(level, at)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + length)
+    source.connect(gain)
+    source.start(at)
+    source.stop(at + length)
+  }
+
   function gear(t: number, down: boolean, locked: boolean) {
     if (!locked) {
       hit(sounds.latch, t, down ? 1.12 : 0.92, 0.31, 0, 0.18)
@@ -96,13 +116,13 @@ export function soundscape(
 
   function crash(t: number, effect: NonNullable<Flight['impact']>['effect']) {
     if (effect === 'splash') {
-      hit(sounds.waterImpact, t, 1, 0.32)
+      thump(t, 0.46, 96, 0.32)
       hit(sounds.splash, t, 0.89, 0.86)
       hit(sounds.splash, t + 0.15, 1.2, 0.31, 0.45)
       return
     }
     hit(sounds.metal, t, 0.89, 0.67)
-    hit(sounds.landImpact, t, 1, 0.37)
+    thump(t, 0.9, 110, 0.37)
     hit(sounds.blast, t + 0.055, 0.65, 0.57)
     hit(sounds.metal, t + 0.49, 1.17, 0.35, 0.73)
   }
@@ -170,7 +190,7 @@ export function soundscape(
       warning.gain.setTargetAtTime(alert ? 0.075 : 0, t, 0.01)
       if (alert && !horn) {
         horn = ctx.createBufferSource()
-        horn.buffer = sounds.pulse
+        horn.buffer = pulse
         horn.loop = true
         horn.connect(warning)
         horn.start()
