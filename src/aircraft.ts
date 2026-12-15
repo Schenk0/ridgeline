@@ -23,7 +23,9 @@ export function aircraft(kind: Kind) {
   else if (kind === 'raptor') raptor(mesh)
   else blackbird(mesh)
   landingGear(mesh, kind)
-  return mesh
+  const firstBlade = mesh.vertices.length / 9
+  if (kind === 'cub') propeller(mesh)
+  return { vertices: mesh.vertices, hinges: mesh.hinges, firstBlade }
 }
 
 function landingGear(mesh: Airframe, kind: Kind) {
@@ -246,6 +248,21 @@ function cub(mesh: Airframe) {
     true,
     { surface: 'rudder', spans: [[0, 9]] },
   )
+  mesh.hull(
+    0,
+    [
+      [-2.77, 0.04, 0.019, 0.019],
+      [-2.732, 0.04, 0.08, 0.08],
+      [-2.652, 0.04, 0.133, 0.133],
+      [-2.564, 0.04, 0.151, 0.151],
+      [-2.52, 0.04, 0.151, 0.151],
+      [-2.441, 0.04, 0.127, 0.127],
+    ],
+    (i) => (i === 3 ? ivory : navy),
+  )
+}
+
+function propeller(mesh: Airframe) {
   // Two balanced blades rotate around the spinner. Negative green marks
   // moving parts, including the ivory tip stripes.
   for (const s of sides) {
@@ -265,18 +282,6 @@ function cub(mesh: Airframe) {
       (i) => (i === 3 ? [0.945, -0.92, 0.84] : i === 4 ? [1, -0.65, 0.04] : [0.061, -0.068, 0.078]),
     )
   }
-  mesh.hull(
-    0,
-    [
-      [-2.77, 0.04, 0.019, 0.019],
-      [-2.732, 0.04, 0.08, 0.08],
-      [-2.652, 0.04, 0.133, 0.133],
-      [-2.564, 0.04, 0.151, 0.151],
-      [-2.52, 0.04, 0.151, 0.151],
-      [-2.441, 0.04, 0.127, 0.127],
-    ],
-    (i) => (i === 3 ? ivory : navy),
-  )
 }
 
 // The cockpit is built around the pilot's eye, with the nose along -Z.
