@@ -1,6 +1,7 @@
 import { build } from 'esbuild'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
+import { pack } from './scripts/pack.mjs'
 
 const limit = 500_000
 
@@ -30,17 +31,21 @@ const { outputFiles } = await build({
   legalComments: 'inline',
 })
 const favicon = await readFile('src/favicon.svg', 'utf8')
-const html = (await readFile('index.html', 'utf8'))
+const css = await readFile('src/style.css', 'utf8')
+const template = (await readFile('index.html', 'utf8'))
   .replace('href="/src/favicon.svg"', `href="data:image/svg+xml,${encodeURIComponent(favicon)}"`)
   .replace(
     '<link rel="stylesheet" href="/src/style.css" />',
-    '<style>' + (await readFile('src/style.css', 'utf8')) + '</style>',
+    '<style id="game-style">:root{color-scheme:dark;background:#101517}#scene{position:fixed}</style>',
   )
-  .replace(
-    '<script type="module" src="/src/main.ts"></script>',
-    () => '<script>' + outputFiles[0].text + '</script>',
-  )
-if (/<link (?!rel="icon" href="data:image\/svg\+xml,)|<script [^>]*src=/.test(html)) {
+
+// Leave the canvas and loading status available while the browser unpacks the game.
+const parts = template.split(/<!-- (?:Begin|End) packed UI -->/)
+if (parts.length !== 3) throw Error('Expected one packed UI section')
+const [before, ui, after] = parts
+const game = await pack(css, ui, outputFiles[0].text)
+const html = (before + after).replace('<script type="module" src="/src/main.ts"></script>', () => game)
+if (!html.includes(game) || /<link (?!rel="icon" href="data:image\/svg\+xml,)|<script [^>]*src=/.test(html + ui)) {
   throw Error('Expected a standalone HTML file')
 }
 

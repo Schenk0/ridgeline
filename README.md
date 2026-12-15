@@ -17,6 +17,8 @@ pnpm dev
 
 Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **`dist/Ridgeline.html`** directly in your browser. The file includes the simulator, shaders and sound. It needs no server, map downloads or API keys.
 
+The [standalone build](scripts/pack.mjs) compresses the game with Zopfli and checks that it unpacks byte for byte. Opening the file requires a browser with `DecompressionStream` support. The browser unpacks it once at startup and decodes the original MP3s on the first input.
+
 ## First flight
 
 You start on the runway in an F-22 Raptor. Hold **Shift** to add power. When the prompt changes to **Pull back to take off**, hold **S** to lift the nose. Press **G** to retract the gear once airborne.
