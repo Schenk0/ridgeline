@@ -850,7 +850,7 @@ test('chase settles above the tail after liftoff and tail view stays in line', (
 
 test('external zoom eases along a fixed line and remembers distance across view changes', () => {
   const f = new Flight(world, 'valley', 'raptor')
-  for (const mode of ['chase', 'tail'] as const) {
+  for (const mode of ['chase', 'horizon', 'tail'] as const) {
     const camera = new FlightCamera()
     const offset = () => vec3.subtract(vec3.create(), camera.eye, [f.x, f.y, f.z])
     camera.update(f, mode, 0, world, 0)
@@ -872,6 +872,40 @@ test('external zoom eases along a fixed line and remembers distance across view 
   }
 })
 
+test('horizon follows a rolling turn without banking or losing the aircraft', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  const camera = new FlightCamera()
+  const stick = { ...input, bank: 1, pitch: 0.6 }
+  fly(f, 0.6, stick)
+  camera.update(f, 'horizon', 0, world, 0)
+  const initial = vec3.clone(camera.forward)
+  let inverted = false
+  for (let i = 1; i <= 180; i++) {
+    f.advance(world, 1 / 60, stick)
+    camera.update(f, 'horizon', i / 60, world, 0)
+    const target = vec3.transformMat4(vec3.create(), [f.x, f.y, f.z], camera.matrix)
+    assert.ok(Math.hypot(target[0], target[1]) < 0.001 && target[2] < 0)
+    // World up projects straight up even when the aircraft is upside down.
+    assert.ok(Math.abs(camera.matrix[4]) < 0.001 && camera.up[1] > 0)
+    assert.ok(vec3.dot(camera.forward, f.track) > 0.9)
+    if (f.up[1] < -0.8) inverted = true
+  }
+  assert.ok(inverted && vec3.angle(camera.forward, initial) > 0.05)
+})
+
+test('horizon eases across south along the shortest turn, then follows the new course', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  const camera = new FlightCamera()
+  vec3.set(f.track, Math.sin(0.2), 0, Math.cos(0.2))
+  camera.update(f, 'horizon', 0, world, 0)
+  const start = camera.forward[0]
+  f.track[0] *= -1
+  camera.update(f, 'horizon', 1 / 60, world, 0)
+  assert.ok(camera.forward[0] > 0 && camera.forward[0] < start)
+  camera.update(f, 'horizon', 2, world, 0)
+  assert.ok(Math.abs(camera.forward[0] + start) < 0.001)
+})
+
 test('zoom stops above the runway without tilting the tail view during a climb', () => {
   const f = new Flight(world, 'runway', 'raptor')
   f.status = 'flying'
@@ -889,7 +923,7 @@ test('zoom stops above the runway without tilting the tail view during a climb',
   assert.ok(vec3.distance(camera.forward, forward) < 0.0001)
 })
 
-test('all flight cameras stay aligned with the airframe throughout a pitching barrel roll', () => {
+test('chase, tail and pilot stay aligned with the airframe throughout a pitching barrel roll', () => {
   for (const mode of ['chase', 'tail', 'pilot'] as const) {
     const f = new Flight(world, 'valley', 'raptor')
     const camera = new FlightCamera()
@@ -940,9 +974,9 @@ test('the chase camera stays continuous through a full loop', () => {
   }
 })
 
-test('mouse look leaves the flight alone and eases back in all three views', () => {
+test('mouse look leaves the flight alone and eases back in each follow view', () => {
   const f = new Flight(world, 'valley', 'raptor')
-  for (const mode of ['chase', 'tail', 'pilot'] as const) {
+  for (const mode of ['chase', 'horizon', 'tail', 'pilot'] as const) {
     const camera = new FlightCamera()
     camera.update(f, mode, 0, world, 0)
     const initial = vec3.clone(camera.forward)

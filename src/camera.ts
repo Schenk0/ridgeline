@@ -14,7 +14,7 @@ export const pilotSeat = {
   blackbird: [0, 1.1, -12.7],
 } as const
 
-export type CameraMode = 'chase' | 'tail' | 'pilot' | 'cinematic'
+export type CameraMode = 'chase' | 'horizon' | 'tail' | 'pilot' | 'cinematic'
 
 export class FlightCamera {
   readonly eye = vec3.create()
@@ -25,9 +25,12 @@ export class FlightCamera {
   private readonly delta = quat.create()
   private readonly axis = vec3.create()
   private lastFlight?: Flight
+  private mode?: CameraMode
+  private course = 0
+  private slope = 0
   private lastTime = 0
   private yaw = 0
-  private pitch = 0
+  private lookPitch = 0
   private targetYaw = 0
   private targetPitch = 0
   private idle = 0
@@ -46,15 +49,16 @@ export class FlightCamera {
     // Restart at the current view if the player interrupts the return.
     if (this.idle > rest) {
       this.targetYaw = this.yaw
-      this.targetPitch = this.pitch
+      this.targetPitch = this.lookPitch
     }
     this.idle = 0
     this.targetYaw = clamp(this.targetYaw + dx, -Math.PI, Math.PI)
     this.targetPitch = clamp(this.targetPitch - dy, -1.16, 1.52)
   }
 
-  center() {
-    this.yaw = this.pitch = this.targetYaw = this.targetPitch = this.idle = 0
+  private center() {
+    this.mode = undefined
+    this.yaw = this.lookPitch = this.targetYaw = this.targetPitch = this.idle = 0
     this.shot = undefined
   }
 
@@ -64,7 +68,29 @@ export class FlightCamera {
     const remaining = 1 - t * t * (3 - 2 * t)
     const smoothing = 1 - Math.exp(-18 * dt)
     this.yaw += (this.targetYaw * remaining - this.yaw) * smoothing
-    this.pitch += (this.targetPitch * remaining - this.pitch) * smoothing
+    this.lookPitch += (this.targetPitch * remaining - this.lookPitch) * smoothing
+  }
+
+  private get pitch() {
+    // Limit the combined pitch so looking around in a dive can't flip the horizon.
+    return this.mode === 'horizon' ? clamp(this.slope - chaseAngle + this.lookPitch, -1.52, 1.52) : this.lookPitch
+  }
+
+  // Follow the flight path in world space so the aircraft can roll independently.
+  private follow(f: Flight, dt: number) {
+    const [x, , z] = f.track
+    const horizontal = Math.hypot(x, z)
+    const course = Math.atan2(x, -z)
+    if (this.mode !== 'horizon') {
+      this.course = horizontal > 0.01 ? course : f.heading
+      this.slope = f.path
+      return
+    }
+    // At the top of a loop the horizontal track reverses. Ease around the
+    // short way, with less influence from the track near vertical.
+    const turn = course - this.course
+    this.course += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-4 * horizontal * dt))
+    this.slope += (f.path - this.slope) * (1 - Math.exp(-4 * dt))
   }
 
   // Minimum camera elevation for the entire sight line to clear the terrain.
@@ -136,19 +162,22 @@ export class FlightCamera {
       this.center()
       this.distance = this.targetDistance = 1
     } else {
+      if (mode !== this.mode) this.center()
       const dt = time - this.lastTime
       this.updateLook(dt)
       this.groundView += (ground - this.groundView) * (1 - Math.exp(-10 * dt))
       this.distance += (this.targetDistance - this.distance) * (1 - Math.exp(-10 * dt))
     }
+    if (mode === 'horizon') this.follow(f, time - this.lastTime)
+    this.mode = mode
     this.lastTime = time
     this.lastFlight = f
     if (mode === 'cinematic') return this.flyby(f, time, world)
     const pilot = mode === 'pilot'
     const { view, eye, axis, delta, up, forward } = this
     const jet = f.kind !== 'cub'
-    // Mouse look stays relative to the airframe even when inverted or going vertical.
-    quat.copy(view, f.orientation)
+    if (mode === 'horizon') quat.setAxisAngle(view, above, -this.course)
+    else quat.copy(view, f.orientation)
     if (pilot) {
       vec3.transformQuat(eye, pilotSeat[f.kind], view)
       quat.rotateY(view, view, -this.yaw)

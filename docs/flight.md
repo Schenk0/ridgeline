@@ -44,7 +44,7 @@ The display rounds the latest sample to tenths of a G. A pull into a turn can re
 
 ## Seeing the forces
 
-Press **I** or enable **Force vectors** in Flight settings in either external camera. Watch the white ground reaction shrink as lift builds during takeoff. In a turn, the cyan lift arrow tilts with the wings while yellow weight still points toward the ground. Orbit to the side to see thrust and drag along the flight path.
+Press **I** or enable **Force vectors** in Flight settings in an external view. Watch the white ground reaction shrink as lift builds during takeoff. In a turn, the cyan lift arrow tilts with the wings while yellow weight still points toward the ground. Switch to Horizon to watch the plane bank against a level horizon. Orbit to the side to see thrust and drag along the flight path.
 
 The arrows show whole-aircraft forces from the latest physics step in kilonewtons. Their starting points are spread across the model for readability. Arrow length scales with the square root of the force relative to aircraft weight, with a minimum and maximum display length. Forces below 0.5% of weight are hidden to reduce clutter. Use the labels for exact comparisons.
 
