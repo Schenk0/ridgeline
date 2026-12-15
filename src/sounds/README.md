@@ -12,6 +12,8 @@ The standalone game embeds short mono MP3 excerpts from the [CC0 1.0](https://cr
 | gust | [Howling wind](https://freesound.org/people/craigsmith/sounds/438861/) | craigsmith |
 | rolling | [Tires rolling with the engine off](https://freesound.org/people/petruchio_ru/sounds/188507/) | petruchio_ru |
 | skid | [Car peeling out](https://freesound.org/people/therisingorder/sounds/271337/) | therisingorder |
+| touchdown | [737 landing](https://freesound.org/people/courter/sounds/447826/) | courter |
+| strut | [Wheel hitting a pothole](https://freesound.org/people/bsumusictech/sounds/62532/) | bsumusictech |
 | hydraulic | [Hydraulic machinery](https://freesound.org/people/qubodup/sounds/871227/) | qubodup, from a recording by kyles |
 | latch | [Mechanical lever](https://freesound.org/people/BMacZero/sounds/94127/) | BMacZero |
 | metal | [Metal and glass crash](https://freesound.org/people/magnuswaker/sounds/592388/) | magnuswaker |

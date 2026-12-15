@@ -11,6 +11,8 @@ import ridgeUrl from './sounds/ridge.mp3?inline'
 import gustUrl from './sounds/gust.mp3?inline'
 import rollingUrl from './sounds/rolling.mp3?inline'
 import skidUrl from './sounds/skid.mp3?inline'
+import touchdownUrl from './sounds/touchdown.mp3?inline'
+import strutUrl from './sounds/strut.mp3?inline'
 import hydraulicUrl from './sounds/hydraulic.mp3?inline'
 import latchUrl from './sounds/latch.mp3?inline'
 import metalUrl from './sounds/metal.mp3?inline'
@@ -43,8 +45,8 @@ export async function soundscape(
     return buffer
   }
 
-  const [turbine, whine, roar, burner, propeller, ridge, gust, rolling, skid, hydraulic,
-    latch, metal, blast, splash] = await Promise.all([
+  const [turbine, whine, roar, burner, propeller, ridge, gust, rolling, skid,
+    touchdown, strut, hydraulic, latch, metal, blast, splash] = await Promise.all([
     seamless(turbineUrl),
     seamless(whineUrl),
     seamless(roarUrl),
@@ -53,7 +55,9 @@ export async function soundscape(
     seamless(ridgeUrl),
     seamless(gustUrl),
     seamless(rollingUrl),
-    seamless(skidUrl),
+    decode(skidUrl),
+    decode(touchdownUrl),
+    decode(strutUrl),
     seamless(hydraulicUrl),
     decode(latchUrl),
     decode(metalUrl),
@@ -106,13 +110,20 @@ export async function soundscape(
   const buffet = loop(ridge, direction)
   const vortex = loop(gust, direction)
   const tires = loop(rolling, effects)
-  const scrub = loop(skid, effects)
+  const scrub = volume(effects)
+  let nextSkid = 0
   const hydraulics = loop(hydraulic, effects)
+
+  // Loop one beep and its pause on the audio clock, starting on the first warning frame.
   const warning = volume(effects)
-  const horn = ctx.createOscillator()
-  horn.frequency.value = 720
-  horn.connect(warning)
-  horn.start()
+  const pulse = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.38), ctx.sampleRate)
+  const samples = pulse.getChannelData(0)
+  for (let i = 0; i < samples.length; i++) {
+    const time = i / ctx.sampleRate
+    const envelope = clamp(Math.min(time, 0.16 - time) / 0.008)
+    samples[i] = envelope * Math.sin(2 * Math.PI * 820 * time)
+  }
+  let horn: AudioBufferSourceNode | undefined
 
   let hits: GainNode
   function hit(
@@ -122,11 +133,12 @@ export async function soundscape(
     level: number,
     offset = 0,
     length = (clip.duration - offset) / rate,
+    output = hits,
   ) {
     const source = ctx.createBufferSource()
     source.buffer = clip
     source.playbackRate.value = rate
-    const gain = volume(hits)
+    const gain = volume(output)
     gain.gain.setValueAtTime(0, at)
     gain.gain.linearRampToValueAtTime(level, at + 0.004)
     gain.gain.setValueAtTime(level, at + length * 0.58)
@@ -191,8 +203,8 @@ export async function soundscape(
       const pitch = (deep ? 0.42 : 0.58) + spool * (deep ? 0.53 : 0.72)
       fan(pitch, jets * (deep ? 0.28 : 0.36) * (0.65 + spool), 0.17)
       compressor(pitch * 0.91, jets * (deep ? 0.13 : 0.19) * (1 - 0.35 * burn), 0.24)
-      exhaust(0.59 + pitch * 0.37, jets * (deep ? 0.34 : 0.64) * (0.12 + power + burn * 0.36))
-      rumble(0.38 + pitch * 0.52, jets * (deep ? 0.94 : 0.55) * (0.24 + 0.5 * spool + burn * 0.49))
+      exhaust(0.29 + pitch * 0.25, jets * (deep ? 0.61 : 0.78) * (0.12 + power + burn * 0.36))
+      rumble(0.32 + pitch * 0.45, jets * (deep ? 0.94 : 0.55) * (0.24 + 0.5 * spool + burn * 0.49))
       prop(0.72 + 1.23 * spool + 0.12 * clamp(speed / 55), !jet && running ? 0.41 + 0.84 * power : 0)
 
       const flow = clamp(speed * Math.sqrt(densityRatio(f.y)) / f.profile.cruise, 0, 1.65)
@@ -200,7 +212,8 @@ export async function soundscape(
       const slip = vec3.dot(f.track, f.right)
       const load = smooth(1.15, 4, Math.abs(f.normalG))
       const drag = smooth(2, 10, vec3.length(f.loads.drag))
-      const strain = Math.abs(roll) + 0.35 * Math.abs(f.right[1]) + load + 3 * Math.abs(slip)
+      const bank = smooth(0.45, 0.96, Math.abs(f.right[1]))
+      const strain = Math.abs(roll) + 0.8 * bank + load + 3 * Math.abs(slip)
       const turbulence = ground ? 0 : clamp(flow * 1.6) * clamp(strain + drag * 0.6 + f.stallWarning)
       const pan = clamp(roll * 0.42 - f.right[1] * 0.3 + slip, -0.75, 0.75)
       direction.pan.setTargetAtTime(pan, t, 0.09)
@@ -208,32 +221,57 @@ export async function soundscape(
       const breeze = flow * (0.19 + 0.07 * f.gearExtension)
       rush(0.64 + flow * 0.32, breeze)
       slipstream(0.77 + flow * 0.35, breeze)
-      buffet(0.35 + flow * 0.14, 0.58 * turbulence)
-      vortex(0.7 + 0.49 * turbulence, 0.32 * turbulence, 0.15)
+      buffet(0.34 + flow * 0.12, 0.67 * turbulence)
+      vortex(0.94 - 0.44 * turbulence, (0.22 + 0.4 * turbulence) * turbulence, 0.15)
 
       const rollLevel = ground ? Math.sqrt(clamp(speed / 65)) : 0
       const friction = vec3.length(f.loads.friction) / gravity
-      tires(0.45 + rollLevel * 0.82, 0.58 * rollLevel)
-      scrub(0.48 + 0.32 * rollLevel, 0.52 * rollLevel * smooth(0.06, 0.65, friction))
+      tires(0.78 + rollLevel * 0.78, 0.5 * rollLevel)
       hydraulics(0.71 + 0.17 * f.gearExtension, moving && !off ? 0.32 : 0)
-      warning.gain.setTargetAtTime(0.055 * f.stallWarning ** 2, t, 0.06)
+      const alert = enabled && f.stallWarning > 0.5
+      warning.gain.setTargetAtTime(alert ? 0.075 : 0, t, 0.01)
+      if (alert && !horn) {
+        horn = ctx.createBufferSource()
+        horn.buffer = pulse
+        horn.loop = true
+        horn.connect(warning)
+        horn.start()
+      } else if (!alert && horn) {
+        horn.stop(t + 0.05)
+        horn = undefined
+      }
 
       if (flight !== f) {
         hits?.gain.setTargetAtTime(0, t, 0.015)
         hits = volume(effects, 1)
+        nextSkid = 0
         flight = f
       } else if (enabled) {
         if (off && previous !== 'crashed' && f.impact) crash(t, f.impact.effect)
         if (ground && previous === 'flying' && descent > 0 && speed > 1) {
           const weight = clamp(descent / 5)
-          thump(t, 0.34, 105, 0.09 + 0.34 * weight)
-          hit(latch, t, 0.52, 0.17 + 0.28 * weight)
-          hit(skid, t + 0.02, 0.87, rollLevel * 0.65, 0, 0.24 + 0.21 * rollLevel)
+          const length = 0.31 + 0.39 * rollLevel
+          hit(touchdown, t, 1, 0.24 + 0.38 * weight)
+          hit(strut, t + 0.06, 0.94, 0.13 + 0.24 * weight)
+          hit(skid, t + 0.012, 1.15 + 0.14 * rollLevel, 0.96 * rollLevel,
+            Math.random() * 0.15, length)
+          nextSkid = t + length * 0.8
         }
         if (gearMoving && !moving && !off) {
           thump(t, 0.23, 140, 0.19)
           hit(latch, t, 0.85, 0.46)
         }
+      }
+
+      // Rubber catches and releases at uneven intervals as the wheels slip.
+      const braking = rollLevel * smooth(0.06, 0.65, friction)
+      scrub.gain.setTargetAtTime(braking, t, 0.02)
+      if (enabled && braking > 0 && t >= nextSkid) {
+        const length = 0.22 + Math.random() * 0.32
+        const rate = 0.9 + 0.26 * rollLevel + Math.random() * 0.24
+        const offset = Math.random() * (skid.duration - rate * length)
+        hit(skid, t, rate, 0.49 + Math.random() * 0.22, offset, length, scrub)
+        nextSkid = t + length * (0.7 + Math.random() * 0.42)
       }
       previous = f.status
       gearMoving = moving
