@@ -15,6 +15,7 @@ export function soundscape(
     node.connect(output)
     return node
   }
+  const masterLevel = 0.59
   const master = volume(ctx.destination)
   const canopy = ctx.createBiquadFilter()
   canopy.frequency.value = 14000
@@ -26,6 +27,7 @@ export function soundscape(
   }
   const { engine, wind, effects } = channels
 
+  let fade = 0.045
   function loop(clip: AudioBuffer, output: AudioNode, pan = 0) {
     const source = ctx.createBufferSource()
     source.buffer = clip
@@ -38,7 +40,7 @@ export function soundscape(
     source.start(0, Math.random() * clip.duration)
     return (rate: number, level: number, lag = 0.08) => {
       source.playbackRate.setTargetAtTime(rate, ctx.currentTime, lag)
-      gain.gain.setTargetAtTime(level, ctx.currentTime, 0.045)
+      gain.gain.setTargetAtTime(level, ctx.currentTime, fade)
     }
   }
 
@@ -121,10 +123,12 @@ export function soundscape(
       hit(sounds.splash, t + 0.15, 1.2, 0.31, 0.45)
       return
     }
-    hit(sounds.metal, t, 0.89, 0.67)
-    thump(t, 0.9, 110, 0.37)
-    hit(sounds.blast, t + 0.055, 0.65, 0.57)
-    hit(sounds.metal, t + 0.49, 1.17, 0.35, 0.73)
+    // Breakup already has its final stereo mix, level and decay. Preserve
+    // them at full effects volume while keeping mute and restart fades.
+    const source = ctx.createBufferSource()
+    source.buffer = sounds.breakup
+    source.connect(volume(hits, 1 / masterLevel))
+    source.start(t)
   }
 
   let flight: Flight | undefined
@@ -139,13 +143,15 @@ export function soundscape(
     update(f: Flight, enabled: boolean, pilot: boolean) {
       const t = ctx.currentTime
       const off = f.status === 'crashed'
+      // Clear space for the initial blast even at full throttle in a bank.
+      fade = off && f.impact?.effect === 'explosion' ? 0.003 : 0.045
       const ground = f.status === 'landed'
       const jet = f.kind !== 'cub'
       const deep = f.kind === 'blackbird'
       const power = f.power
       const speed = off ? 0 : f.speed
       const moving = f.gearExtension > 0 && f.gearExtension < 1
-      master.gain.setTargetAtTime(enabled ? 0.59 : 0, t, 0.025)
+      master.gain.setTargetAtTime(enabled ? masterLevel : 0, t, 0.025)
       canopy.frequency.setTargetAtTime(pilot ? 1150 : 14000, t, 0.07)
 
       // Zero throttle cuts the engine even while the aircraft is still moving.
