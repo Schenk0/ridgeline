@@ -9,7 +9,7 @@ import {
   forces,
   type Kind,
 } from './aerodynamics.ts'
-import { smooth } from './noise.ts'
+import { mix, smooth } from './noise.ts'
 import { quat, vec3 } from 'gl-matrix'
 import { wheels, contact, finalApproach, landingHint, touchdown } from './landing.ts'
 import { approachStart, finalDistance } from './airports.ts'
@@ -329,11 +329,17 @@ export class Flight {
     this.throttle = clamp(this.throttle + controls.throttle * 0.46 * dt)
     this.power = approach(this.power, this.throttle, 2.8, dt)
     const thrust = propulsion(p, this.speed, density) * this.power
-    const travel = p.travel * dt
-    this.aileron = deflect(this.aileron, controls.bank, travel)
-    this.elevator = deflect(this.elevator, controls.pitch, travel * 1.45)
-    this.rudder = deflect(this.rudder, controls.yaw, travel)
-    const bank = this.guided ? stick.bank : command(this.aileron)
+    // Scale by indicated airspeed squared. The guide and wheels use direct controls.
+    const pressure = this.guided || onGround ? 0 : q / loading(p, p.stall, 1)
+    const assist = smooth(1, 1.2 ** 2, pressure)
+    const cruise = smooth(1.4 ** 2, 2 ** 2, pressure)
+    const rollTravel = dt * mix(p.travel, p.rollTravel, cruise)
+    const pitchTravel = dt * mix(p.travel * 1.45, p.tailTravel, cruise)
+    const yawTravel = dt * mix(p.travel, p.tailTravel, cruise)
+    this.aileron = deflect(this.aileron, controls.bank, rollTravel)
+    this.elevator = deflect(this.elevator, controls.pitch, pitchTravel)
+    this.rudder = deflect(this.rudder, controls.yaw, yawTravel)
+    const bank = this.guided ? stick.bank : mix(command(this.aileron), this.aileron, cruise)
     const pitch = this.guided ? stick.pitch : command(this.elevator)
     const yaw = command(this.rudder)
     const incidence = this.alpha + p.incidence
@@ -344,6 +350,8 @@ export class Flight {
     this.separation = approach(this.separation, detached, detached > this.separation ? 7 : 3, dt)
     const slip = vec3.dot(this.track, this.right)
     const aero = forces(this, q, slip, this.separation, gear, {
+      assist,
+      cruise,
       pitch,
       roll: bank,
       yaw,

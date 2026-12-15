@@ -4,7 +4,8 @@ import { clamp, mix, smooth } from './noise.ts'
 export const gravity = 9.81
 // SI units, radians. Stall is the clean, sea-level 1 g reference used to
 // size the lift curve. Rotation and approach are cues, never force switches.
-// Pitch and roll speeds are full-stick rate requests at cruise.
+// Pitch and roll speeds are full-stick rates in rad/s. Response and travel
+// are inverse seconds. Yaw power and sideslip feedback give angular acceleration.
 // See docs/flight.md for the reference aircraft and estimated coefficients.
 export const profiles = {
   cub: {
@@ -25,12 +26,24 @@ export const profiles = {
     parasite: 0.037,
     induced: 0.063,
     brake: 0.15,
-    pitchSpeed: 0.5,
-    rollSpeed: 1.52,
+    approachPitchSpeed: 0.3,
+    pitchSpeed: 0.47,
+    pitchResponse: 15,
+    pitchRelease: 7,
+    cruiseLift: 1,
+    pathResponse: 4.74,
+    tailTravel: 11,
+    rollSpeed: 2.12,
+    rollTravel: 1.12,
+    rollResponse: 12,
+    yawPower: 2.7,
+    yawResponse: 7,
+    yawStability: 26,
+    sideResponse: 2,
     pitchPressure: 72,
     pitchMoment: 3.5,
     pitchDamping: 10,
-    rollDamping: 1.15,
+    rollDamping: 0.9,
     rollMoment: 0.85,
     yawMoment: 1.4,
     travel: 2.4,
@@ -55,12 +68,24 @@ export const profiles = {
     parasite: 0.017,
     induced: 0.21,
     brake: 0.09,
-    pitchSpeed: 0.23,
-    rollSpeed: 0.86,
+    approachPitchSpeed: 0.138,
+    pitchSpeed: 0.49,
+    pitchResponse: 3.8,
+    pitchRelease: 3.2,
+    cruiseLift: 1,
+    pathResponse: 4.56,
+    tailTravel: 9,
+    rollSpeed: 1.34,
+    rollTravel: 1.9,
+    rollResponse: 6.8,
+    yawPower: 0.86,
+    yawResponse: 2.82,
+    yawStability: 9,
+    sideResponse: 1,
     pitchPressure: 24,
     pitchMoment: 0.58,
     pitchDamping: 40,
-    rollDamping: 6.9,
+    rollDamping: 4.5,
     rollMoment: 0.13,
     yawMoment: 0.24,
     travel: 1.9,
@@ -85,8 +110,20 @@ export const profiles = {
     parasite: 0.022,
     induced: 0.13,
     brake: 0.18,
-    pitchSpeed: 0.56,
-    rollSpeed: 2.1,
+    approachPitchSpeed: 0.336,
+    pitchSpeed: 0.76,
+    pitchResponse: 15,
+    pitchRelease: 6.1,
+    cruiseLift: 1.4,
+    pathResponse: 8.5,
+    tailTravel: 11,
+    rollSpeed: 2.55,
+    rollTravel: 2.55,
+    rollResponse: 5.9,
+    yawPower: 2.36,
+    yawResponse: 4.6,
+    yawStability: 31,
+    sideResponse: 2.3,
     pitchPressure: 65,
     pitchMoment: 1.25,
     pitchDamping: 36,
@@ -161,10 +198,20 @@ export function deflections(kind: Kind, elevator: number, aileron = 0, rudder = 
   }
 }
 
-function wing(p: Profile, alpha: number, separation: number) {
-  // At large incidence the wing behaves increasingly like a flat plate.
-  // Keep the forces finite and continuous even in a tailslide.
-  const attached = liftSlope(p) * clamp(alpha + p.incidence, -p.critical, p.critical + p.incidence)
+function wing(f: Flight, q: number, separation: number, cruise: number) {
+  const { profile: p, alpha, speed } = f
+  const slope = liftSlope(p)
+  let incidence = alpha + p.incidence
+  if (cruise > 0) {
+    // Path rate is normal acceleration divided by speed. Match its measured
+    // response to pitch by steepening the lift curve about 1 g, up to peak lift.
+    const liftGradient = slope * q
+    const gain = Math.max(0, (p.pathResponse * speed) / liftGradient - 1)
+    incidence += cruise * gain * (incidence - gravity / liftGradient)
+  }
+  const peak = mix(1, p.cruiseLift, cruise)
+  const attached = slope * clamp(incidence, -peak * p.critical, peak * (p.critical + p.incidence))
+  // Separated flow approaches a flat plate, including in a tailslide.
   return mix(attached, 0.78 * Math.sin(2 * alpha), separation)
 }
 
@@ -176,7 +223,14 @@ export function forces(
   slip: number,
   separation: number,
   gear: number,
-  stick: { pitch: number; roll: number; yaw: number; brake: boolean },
+  stick: {
+    pitch: number
+    roll: number
+    yaw: number
+    brake: boolean
+    assist: number
+    cruise: number
+  },
 ) {
   const { kind, speed, alpha, profile: p } = f
   const onGround = f.status === 'landed'
@@ -185,10 +239,7 @@ export function forces(
   const rollLoad = p.rollDamping * p.span * f.rollRate * inverseSpeed
   const yawLoad = 1.7 * p.span * f.yawRate * inverseSpeed - slip
 
-  // Pressure scales with speed squared. Blend from direct control at the
-  // clean stall speed to full rate control at 1.2 times that speed.
-  const pressure = q / loading(p, p.stall, 1)
-  const assist = onGround || f.guided ? 0 : smooth(1, 1.2 ** 2, pressure)
+  const { assist, cruise } = stick
   const neutral = onGround || assist === 1 ? 0 : trim(p, q, f.path, gear, speed).alpha
   const travel = (1.22 * p.critical) / (1 + q / p.pitchPressure)
   let elevator = Math.sin(neutral) * (1 - 0.8 * Math.abs(stick.pitch)) + stick.pitch * travel
@@ -197,16 +248,25 @@ export function forces(
   if (assist > 0) {
     // At stick centre balance the current airflow and arrest rotation.
     // Seeking the cruise trim angle here would pull the nose back on release.
-    const pitchPower = mix(0.6, 1, smooth(1.2 ** 2, 2 ** 2, pressure))
+    const pitchSpeed = mix(p.approachPitchSpeed, p.pitchSpeed, cruise)
     // Ease into a stall without reducing authority when pushing out of one.
     const easing = smooth(0.7, 1, (alpha * Math.sign(stick.pitch)) / p.critical)
-    const pitch = p.pitchSpeed * pitchPower * stick.pitch * (1 - 0.55 * easing)
+    const pitch = pitchSpeed * stick.pitch * (1 - 0.55 * easing)
     const roll = p.rollSpeed * stick.roll
-    // Follow the turn due to gravity in a bank, even with no rudder input.
-    const yaw = 0.12 * stick.yaw - gravity * f.right[1] * inverseSpeed
-    const pitchDemand = pitchLoad + (24 * (pitch - f.pitchRate)) / (q * p.pitchMoment)
-    const rollDemand = rollLoad + (18 * (roll - f.rollRate)) / (q * p.rollMoment)
-    const yawDemand = yawLoad + (14 * (yaw - f.yawRate)) / (q * p.yawMoment)
+    const pitchResponse = mix(p.pitchRelease, p.pitchResponse, Math.abs(stick.pitch))
+    const pitchAccel = mix(24, pitchResponse, cruise) * (pitch - f.pitchRate)
+    const rollAccel = mix(18, p.rollResponse, cruise) * (roll - f.rollRate)
+    // Damp yaw relative to the coordinated turn. At cruise the fin also
+    // turns the nose into the airflow as the remaining sideslip clears.
+    const yawError = f.yawRate + gravity * f.right[1] * inverseSpeed
+    const yawAccel = mix(
+      14 * (0.12 * stick.yaw - yawError),
+      p.yawPower * stick.yaw - p.yawResponse * yawError + p.yawStability * slip,
+      cruise,
+    )
+    const pitchDemand = pitchLoad + pitchAccel / (q * p.pitchMoment)
+    const rollDemand = rollLoad + rollAccel / (q * p.rollMoment)
+    const yawDemand = yawLoad + yawAccel / (q * p.yawMoment)
     elevator = mix(elevator, clamp(pitchDemand, -0.55, 0.55), assist)
     aileron = mix(aileron, clamp(rollDemand, -0.4, 0.4), assist)
     rudder = mix(rudder, clamp(yawDemand / 0.29, -0.48, 0.48), assist)
@@ -215,7 +275,7 @@ export function forces(
   const surfaces = deflections(kind, elevator, aileron, rudder)
   const { left, right } = surfaces
   const tail = kind === 'blackbird' ? (left + right) / 2 : elevator
-  const coefficient = wing(p, alpha, separation)
+  const coefficient = wing(f, q, separation, cruise)
   const flow = 1 - 0.68 * separation
   const drag =
     dragCoefficient(p, coefficient, gear, stick.brake && !onGround, speed) +
@@ -223,12 +283,13 @@ export function forces(
     0.65 * slip * slip +
     0.04 * (left * left + right * right + rudder * rudder)
   // Arrest small sideslips promptly without multiplying broadside loads.
-  const side = mix(0.65 * slip, (4 * slip) / (1 + 5 * slip * slip), assist)
+  const sideGain = mix(4 * q, speed * p.sideResponse, cruise)
+  const side = mix(q * 0.65 * slip, (sideGain * slip) / (1 + 5 * slip * slip), assist)
   return {
     surfaces,
     lift: q * coefficient * (1 - slip * slip),
     drag: q * drag,
-    side: -q * (side + 0.12 * rudder),
+    side: -side - q * 0.12 * rudder,
     pitch: q * p.pitchMoment * (tail * flow - pitchLoad),
     roll: q * p.rollMoment * ((right - left) * 0.5 * flow - rollLoad),
     yaw: q * p.yawMoment * (0.29 * rudder * flow - yawLoad),

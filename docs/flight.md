@@ -4,11 +4,21 @@ A pull on the stick raises the elevator or the corresponding trailing edges. The
 
 ## Manual handling
 
-Tap **W** or **S** to make a small correction. Hold the key to keep rotating. On release the controls counter the remaining rotation and balance the airflow at the current angle of attack. The flight path catches up as lift changes. A bank still turns the plane, and a climb can still cost enough speed to stall.
+Tap **W** or **S** to make a small correction. Hold to keep rotating. Releasing the key damps rotation while the flight path catches up. The nose can keep moving briefly, especially on the Blackbird. Releasing the roll control lets the plane settle into its bank. The rudder points the nose into a turn, then the fin lines it up with the new direction of travel.
 
-The handling reference was GTA V. The [Mammatus](https://gtacars.net/gta5/mammatus) and [Lazer](https://gtacars.net/gta5/lazer) have separate settings for rotation, stabilization and lift. They share a pitch multiplier while the Lazer has a stronger roll setting. Those public settings leave the control equations unspecified. Ridgeline uses its own tuning and the [target angular velocity approach described by Vazgriz](https://vazgriz.com/346/flight-simulator-in-unity3d-part-1/), using the available control surfaces to reach each rate.
+### Calibration
 
-At cruise the Cub requests about 29°/s of pitch and 87°/s of roll at full stick. The Raptor requests 32°/s and 120°/s, and the Blackbird requests 13°/s and 49°/s. These are gameplay targets. Near takeoff and landing, the target pitch rate falls from full strength at twice the density-adjusted clean stall speed to 60% at 1.2 times that speed. Pulling toward a stall softens the response further. Below 1.2 times stall speed the assist fades out entirely by stall speed. On the runway and in guided flight the controls drive surface deflection directly.
+We recorded short inputs in GTA V Legacy 1.0.3889.0 in offline Story Mode. Each plane flew pitch, roll and yaw maneuvers in both directions for nominal holds of 100, 250, 500 and 1,000 ms, plus a short pitch check. We measured rotation, direction of travel and speed before, during and after each input. Ridgeline uses its own surface and force model with per-plane response rates fitted to those observations.
+
+The Cub follows the Mammatus and the Raptor follows the P-996 Lazer. The Blackbird uses the Shamal as a reference for slower control response. The Shamal is a business jet, so this is a handling approximation. Ridgeline keeps each aircraft's mass, thrust, cruise speed and stall speed. Turning at the reference angular rates at Ridgeline's higher jet speeds can produce high g loads. The simulator has no structural g limit.
+
+The [flight tests](../tests/simulation.test.ts) compare angle changes at 500 and 800 ms against the mean of the two input directions. The original holds varied slightly with frame timing. Speed was already changing by more than 2% before the input in nine Mammatus runs and every Lazer and Shamal run. Treat these numbers as gameplay targets at cruise.
+
+### Airspeed and control authority
+
+- On the runway and in guided flight the controls drive the surfaces directly. The guide already has rate feedback.
+- In manual flight, rate assistance fades in between 1 and 1.2 times the density-adjusted stall speed. A pull toward a stall softens as the wing approaches its critical angle. Pushing out of the stall keeps its authority.
+- Between 1.4 and 2 times stall speed the approach response blends into cruise handling. At cruise the wing develops lift more quickly around the level-flight trim point so the path follows the nose. The Raptor flies faster than the Lazer, so it gets up to 40% more peak lift at cruise to follow the same turns. This is a gameplay estimate. The stall angle and flow separation curve stay the same.
 
 ## Landings and crashes
 
