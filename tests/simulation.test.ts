@@ -210,7 +210,7 @@ test('displayed forces account for the change in airborne momentum', () => {
 test('the runway supports the parked plane without phantom braking force', () => {
   const f = new Flight(world, 'runway', 'raptor')
   fly(f, 0.1, { brake: true })
-  assert.equal(vec3.length(f.loads.friction), 0)
+  assert.ok(vec3.length(f.loads.friction) < 1e-5)
   assert.ok(vec3.length(vec3.add(vec3.create(), f.loads.support, f.loads.weight)) < 1e-5)
 })
 
@@ -221,10 +221,11 @@ test('steering and braking share tire grip and report the sideways acceleration'
   const dt = 1 / 120
   for (const brake of [false, true]) {
     const right = vec3.clone(f.right)
+    const velocity = vec3.scale(vec3.create(), f.track, f.speed)
     f.advance(world, dt, { ...input, yaw: 1, brake })
-    const lateral = (vec3.dot(right, f.track) * f.speed) / dt
-    assert.ok(lateral > 1)
-    assert.ok(Math.abs(lateral - vec3.dot(right, f.loads.friction)) < 0.001)
+    assert.ok(vec3.dot(right, f.loads.friction) > 1)
+    for (const load of Object.values(f.loads)) vec3.scaleAndAdd(velocity, velocity, load, dt)
+    assert.ok(vec3.distance(velocity, vec3.scale(vec3.create(), f.track, f.speed)) < 0.0001)
     assert.ok(vec3.length(f.loads.friction) <= 0.72 * vec3.length(f.loads.support) + 1e-5)
   }
 })
@@ -440,7 +441,7 @@ test('runway starts stay parked with the wheels locked until a manual takeoff', 
   }
 })
 
-test('holding S through liftoff keeps the tail clear without a second touchdown or power cut', () => {
+test('holding S through liftoff keeps the tail clear and preserves power', () => {
   // Early, on cue with immediate gear retraction, and late pulls that used to skim the wheels.
   for (const [kind, offset, retract] of [
     ['blackbird', -10, false],
@@ -459,10 +460,12 @@ test('holding S through liftoff keeps the tail clear without a second touchdown 
     for (let i = 0; i < 2 * 120; i++) {
       f.advance(world, 1 / 120, stick)
       assert.equal(f.throttle, 1)
-      assert.equal(f.status, 'flying')
+      // The Cub can briefly load its tailwheel after the mains leave the ground.
+      if (kind !== 'cub') assert.equal(f.status, 'flying')
       const hit = contact(world, f)
       if (hit.part === 'Tail') assert.ok(f.y > hit.height, 'tail scraped the runway')
     }
+    assert.equal(f.status, 'flying')
     assert.equal(f.gearExtension, retract ? 0 : 1)
     assert.ok(f.agl > 1)
   }
@@ -486,7 +489,8 @@ test('touchdown, rollout, braking and a second takeoff', () => {
   fly(f, 18)
   assert.equal(f.status, 'landed')
   assert.equal(f.throttle, throttle)
-  fly(f, 6, { throttle: -1, brake: true })
+  // Let the Cub settle back onto its tailwheel after braking.
+  fly(f, 10, { throttle: -1, brake: true })
   assert.equal(f.speed, 0)
   fly(f, 11, { throttle: 1, pitch: 1 })
   assert.equal(f.status, 'flying')
@@ -511,7 +515,43 @@ test('a fast flare can lift back off the runway even with the throttle closed', 
   }
 })
 
-test('the same approach settles onto a cross slope but strikes rising ground hard', () => {
+test('the Blackbird can rebound and settle without a change in pilot input', () => {
+  const f = new Flight(world, 'approach', 'blackbird')
+  const throttle = f.throttle
+  for (let i = 0; i < 8 * 120 && f.status === 'flying'; i++) f.advance(world, 1 / 120)
+  assert.equal(f.status, 'landed')
+  for (let i = 0; i < 120 && f.status === 'landed'; i++) f.advance(world, 1 / 120)
+  assert.equal(f.status, 'flying')
+  assert.ok(f.climb > 0 && f.y > contact(world, f).height)
+  fly(f, 2)
+  assert.equal(f.status, 'landed')
+  assert.equal(f.throttle, throttle)
+})
+
+test('touchdown preserves drift and descent while the struts compress and rebound', () => {
+  const f = new Flight(world, 'approach', 'raptor')
+  f.x = strip.x
+  f.z = strip.z
+  f.y = contact(world, f).height + 0.01
+  vec3.scaleAndAdd(f.track, f.track, f.right, 3 / f.speed)
+  vec3.normalize(f.track, f.track)
+  const sideways = () => vec3.dot(f.track, f.right) * f.speed
+  const drift = sideways()
+  const descent = f.climb
+  fly(f, 1 / 120)
+  assert.equal(f.status, 'landed')
+  assert.ok(sideways() > 2 && sideways() < drift)
+  assert.ok(f.climb > descent && f.climb < -2)
+  assert.ok(f.loads.support[1] > 9.81)
+  assert.ok(f.pitchRate < 0 && f.rollRate > 0)
+  const height = f.y
+  fly(f, 0.2)
+  assert.ok(f.y < height && f.climb > 0)
+  fly(f, 0.8)
+  assert.ok(Math.abs(sideways()) < 1)
+})
+
+test('one wheel rolls the plane toward a cross slope while rising ground can overload the gear', () => {
   const field = createWorld(458)
   // Use a northbound synthetic plane of known grade for the wheel-contact test.
   const strip = { x: 1176, z: -3072, y: 144, heading: 0 }
@@ -526,8 +566,11 @@ test('the same approach settles onto a cross slope but strikes rising ground har
   }
   const gentle = arrive(0.01, 0.16)
   assert.equal(gentle.status, 'landed')
-  assert.ok(Math.abs(gentle.bank + Math.atan(0.16)) < 0.01)
-  assert.ok(Math.abs(gentle.path - Math.atan(0.01)) < 0.001)
+  const { tires } = contact(field, gentle)
+  assert.equal(tires.length, 1)
+  assert.ok(tires[0].right > 0 && gentle.rollRate < 0)
+  assert.ok(gentle.bank < 0 && gentle.bank > -Math.atan(0.16))
+  assert.ok(Math.abs(gentle.path - Math.atan(0.01)) < 0.003)
   const hard = arrive(0.065, 0)
   assert.equal(hard.status, 'crashed')
   assert.equal(hard.reason, 'Hard impact')
@@ -538,6 +581,7 @@ test('the same approach settles onto a cross slope but strikes rising ground har
 
 test('a dive explodes at the nose while a slower wing strike kicks up dust', () => {
   const dive = new Flight(world, 'approach', 'raptor')
+  dive.y += 10 // Allow the nose to rotate below the extended wheels.
   fly(dive, 3, { pitch: -1 })
   assert.equal(dive.reason, 'Nose strike')
   assert.equal(dive.impact?.effect, 'explosion')

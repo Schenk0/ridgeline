@@ -16,15 +16,23 @@ The [flight tests](../tests/simulation.test.ts) compare angle changes at 500 and
 
 ### Airspeed and control authority
 
-- On the runway and in guided flight the controls drive the surfaces directly. The guide already has rate feedback.
-- On the Blackbird, hold **S** at the cue to start raising the nose. The elevons target up to 0.075 rad/s (about 4.3°/s), tuned for liftoff around 210 kt at full power. The target tapers to zero as the angle of attack approaches 0.16 radians (about 9°), leaving about 30 cm under the tail on the main wheels. Once clear, normal airborne handling resumes.
+- The same control model runs during taxi, takeoff, flight and landing. Low-speed trim fades as the wheels take the aircraft's weight. The guide supplies its own rate feedback.
+- Both jets blend into approach handling as the gear extends. At full extension the target pitch rate is 55% of the normal low-speed value. This tuning gives the Blackbird time to accelerate to about 210 kt when you pull at the cue. Pulling early can still bring the tail into the ground.
 - Blackbird runway starts use the nearest strip at least 1,600 m long. This simulation estimate allows for the 115 m starting offset and a delayed pull at higher elevations. Shorter fields remain available for landings. Airport length never changes the forces on the plane.
 - In manual flight, rate assistance fades in between 1 and 1.2 times the density-adjusted stall speed. A pull toward a stall softens as the wing approaches its critical angle. Pushing out of the stall keeps its authority.
 - Between 1.4 and 2 times stall speed the approach response blends into cruise handling. At cruise the wing develops lift more quickly around the level-flight trim point so the path follows the nose. The Raptor flies faster than the Lazer, so it gets up to 40% more peak lift at cruise to follow the same turns. This is a gameplay estimate. The stall angle and flow separation curve stay the same.
 
-## Landings and crashes
+## Wheels and touchdown
 
-Aim for the indicated approach speed, line up with your direction of travel and ease the descent. Touchdown leaves the throttle where you set it. For a full stop, hold **Ctrl** to idle the engine and **B** to brake. A fast, gentle touchdown can roll out or lift off again. A sideways skid or a rising hillside can overload the gear even with little vertical speed. The game checks points on the wheels, body, wings and tail against terrain, water, trees and airport buildings. A light tail scrape while rotating for takeoff can stop the pitch without ending the flight.
+The aircraft keeps moving and rotating through wheel contact. At each physics step the simulator samples the terrain under the left main, right main and nosewheel or tailwheel. Tires sharing a strut act as one contact. Each strut supplies its own spring force and damping. These act at the wheel, so a landing on one side rolls the airplane while a landing on both mains can pitch the nose down. A strut unloading on rebound can lose contact again. The aircraft is airborne when every wheel is clear.
+
+The springs compress by 4.5 cm at rest. Each tire can use up to 72% of its normal load for steering, resisting sideways slip and slowing down. These are simulation estimates. Rudder or horizontal stick input steers the nosewheel or tailwheel, with less deflection at speed. **B** applies aerodynamic drag and brakes the wheels that are touching the ground.
+
+Aim for the indicated approach speed, line up with your direction of travel and ease the descent. Touchdown leaves the throttle where you set it. For a full stop, press **X** to idle the engine and hold **B** to brake. A fast, gentle touchdown can roll out or lift off again.
+
+## Impacts
+
+The game checks the wheels, body, wings and tail against terrain, water, trees and airport buildings. Each wheel's impact depends on its velocity relative to the local slope. A sideways skid or a rising hillside can overload the gear even with little vertical speed. Airframe contact, including a tail strike during takeoff, ends the flight.
 
 The following thresholds are gameplay estimates. The wheels can absorb up to 5.5 m/s of combined impact speed, calculated from speed into the surface and half the sideways speed using the Pythagorean theorem. Airframe strikes also count a quarter of aircraft speed, and tree and building strikes use full speed. A crash at 12 m/s or more on this scale produces an explosion. Lighter crashes kick up dust. Water always produces a splash. Press **R** to restart immediately.
 
@@ -51,6 +59,6 @@ The jet masses, stall references, critical angles, drag, damping and control eff
 - The renderer and force calculation share the same hinge angles. Tune `pitchSpeed` and `rollSpeed` in radians per second for manual flight. The guide supplies its own steering corrections.
 - Dynamic pressure times wing area divided by mass scales the accelerations. Calibrate the lift slope with the clean 1 g stall speed. Change the critical angle to move the stall break. Separation builds and decays over time.
 - Lift acts across the velocity vector, drag opposes it and thrust follows the nose. Gravity always points down. A steep bank therefore costs altitude unless the pilot pulls to generate more lift.
-- On the runway, wheel loading supplies a restoring moment and tire friction. Steering and braking share a grip limit estimated at 72% of the ground reaction. Liftoff occurs when lift and upward thrust unload the wheels. **B** applies wheel braking on the ground and adds aerodynamic drag in the air on all three planes, including the Cub, to preserve the existing controls.
+- The simulator samples forces halfway through each step. Near the ground it takes steps of at most 1/120 s and shortens them further at high speed so the aircraft travels at most two metres between collision checks.
 
 Run `pnpm test` for the flight and geometry checks. To inspect the hinges, use runway seed `458`, leave the throttle closed, zoom in behind the plane and try **S**, **D** and **E** separately. For a stall, start above the valley, reduce power, brake and pull back as speed decays. Ease the stick forward to reduce the angle of attack, then add power and pull out gradually.

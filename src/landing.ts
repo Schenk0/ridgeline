@@ -1,3 +1,6 @@
+import { vec3 } from 'gl-matrix'
+import { gravity, profiles } from './aerodynamics.ts'
+import { clamp } from './noise.ts'
 import { hitsBuilding } from './airportBuildings.ts'
 import { hitsTree } from './forest.ts'
 import { localPoint, runwayNumber, type Airport } from './airports.ts'
@@ -11,6 +14,20 @@ export const wheels = {
   cub: { main: 0.84, halfTrack: 1.11, third: -4.39 },
   raptor: { main: -2.45, halfTrack: 1.04, third: 5.5 },
   blackbird: { main: -2.45, halfTrack: 1.46, third: 8 },
+}
+
+// The mesh gives the loaded gear height. Unloaded struts extend by the static sag.
+export const sag = 0.045
+const tailwheelHeight = 0.435
+export const tailDown = Math.atan((profiles.cub.gear - tailwheelHeight) / (wheels.cub.main - wheels.cub.third))
+
+type Tire = {
+  ahead: number
+  right: number
+  up: number
+  compression: number
+  x: number
+  z: number
 }
 
 // Extremities of the mesh in metres (forward, right, up). Mirror lateral points.
@@ -43,7 +60,8 @@ type Part = (typeof hull)[keyof typeof hull][number][0] | 'Wheel'
 
 export function contact(world: World, f: Flight, site?: Airport) {
   const { main, halfTrack, third } = wheels[f.kind]
-  const leg = f.profile.gear * f.gearExtension
+  const leg = (f.profile.gear + sag) * f.gearExtension
+  const tires: Tire[] = []
   let height = -Infinity
   const point: { part: Part; x: number; y: number; z: number } = {
     part: 'Wheel',
@@ -52,6 +70,7 @@ export function contact(world: World, f: Flight, site?: Airport) {
     z: f.z,
   }
   let water = false
+  let priority = -1
   let rotation = 0
   let obstacle: 'Tree strike' | 'Building strike' | undefined
   function probe(name: Part, ahead: number, right: number, up: number) {
@@ -66,13 +85,20 @@ export function contact(world: World, f: Flight, site?: Airport) {
       const { across, aft } = localPoint(site, x + f.originX, z + f.originZ)
       if (hitsBuilding(site, across, aft, y - site.y)) obstacle = 'Building strike'
     }
-    if (!obstacle && floor - dy <= height) return
+    if (name === 'Wheel' && y <= floor) {
+      tires.push({ ahead, right, up, x, z, compression: floor - y })
+    }
+    // A compressed strut must never mask a simultaneous hull or water strike.
+    const wet = floor <= sample(world.water, x, z)
+    const rank = y > floor ? 0 : wet ? 3 : name === 'Wheel' ? 1 : 2
+    if (!obstacle && (rank < priority || (rank === priority && floor - dy <= height))) return
+    priority = rank
     height = floor - dy
     point.part = name
     point.x = x
     point.y = obstacle ? y : floor
     point.z = z
-    water = !obstacle && floor <= sample(world.water, x, z)
+    water = !obstacle && wet
     // Downward component of the point's velocity as the airframe rotates.
     rotation =
       (right * f.rollRate - ahead * f.pitchRate) * f.up[1] -
@@ -82,7 +108,7 @@ export function contact(world: World, f: Flight, site?: Airport) {
   if (leg > 0) {
     probe('Wheel', main, -halfTrack, -leg)
     probe('Wheel', main, halfTrack, -leg)
-    probe('Wheel', third, 0, f.kind === 'cub' ? -0.435 : -leg)
+    probe('Wheel', third, 0, f.kind === 'cub' ? -tailwheelHeight - sag : -leg)
   }
   for (const [name, ahead, right, up] of hull[f.kind]) {
     probe(name, ahead, right, up)
@@ -103,7 +129,7 @@ export function contact(world: World, f: Flight, site?: Airport) {
   const alongSpeed = f.speed * (f.track[0] * sin - f.track[2] * cos)
   const acrossSpeed = f.speed * (f.track[0] * cos + f.track[2] * sin)
   const sink = Math.max(0, (alongSpeed * grade + acrossSpeed * cross - f.climb + rotation) / normal)
-  return { height, ...point, water, obstacle, pitch, bank, sink, acrossSpeed }
+  return { height, ...point, water, obstacle, pitch, bank, sink, acrossSpeed, tires }
 }
 
 const rate = (speed: number) => speed.toFixed(1) + ' m/s'
@@ -133,19 +159,97 @@ export function landingHint(f: Flight, surface: ReturnType<typeof contact>) {
   return 'Gentle approach'
 }
 
-// Wheels can roll out forward speed, but have to absorb both sink and side load.
-export function touchdown(f: Flight, hit: ReturnType<typeof contact>) {
-  const side = Math.abs(hit.acrossSpeed)
-  const load = Math.hypot(hit.sink, side * 0.5)
+const normal = vec3.create()
+const along = vec3.create()
+const across = vec3.create()
+const velocity = vec3.create()
+const force = vec3.create()
+
+// Sum each tire's spring, damper and friction at its own contact point.
+// Forces are per unit mass, so the moments use squared radii of gyration.
+export function groundReaction(
+  world: World,
+  f: Flight,
+  hit: ReturnType<typeof contact>,
+  steering: number,
+  brake: boolean,
+  dt: number,
+) {
   if (hit.part !== 'Wheel' || f.gearExtension < 1) {
-    // A sliding airframe also sheds a fraction of its forward speed on contact.
-    const severity = Math.hypot(load, f.speed * 0.25)
+    const severity = Math.hypot(hit.sink, hit.acrossSpeed * 0.5, f.speed * 0.25)
     if (f.gearExtension < 1 && (hit.part === 'Wheel' || hit.part === 'Belly' || hit.part === 'Tail'))
       return { reason: 'Gear not down', detail: 'Press G earlier on approach', severity }
     return { reason: hit.part + ' strike', detail: '', severity }
   }
-  if (load <= 5.5) return
-  return side * 0.5 > hit.sink
-    ? { reason: 'Sideways impact', detail: rate(side) + ' sideways', severity: load }
-    : { reason: 'Hard impact', detail: rate(hit.sink) + ' into the ground', severity: load }
+
+  // Size the springs for equal static compression with no net pitching moment.
+  const { main, third } = wheels[f.kind]
+  const { loads, profile } = f
+  const rest = f.kind === 'cub' ? tailDown : 0
+  const mainArm = main + profile.gear * Math.tan(rest)
+  const thirdArm = third + tailwheelHeight * Math.tan(rest)
+  const thirdShare = mainArm / (mainArm - thirdArm)
+  const stiffness = gravity / (sag * Math.cos(rest))
+  let pitch = 0,
+    roll = 0,
+    turn = 0
+  for (const { ahead, right, up, x, z, compression } of hit.tires) {
+    // Surface normal and velocity at the tire, including airframe rotation.
+    vec3.set(
+      normal,
+      surface(world, x - 0.5, z) - surface(world, x + 0.5, z),
+      1,
+      surface(world, x, z - 0.5) - surface(world, x, z + 0.5),
+    )
+    vec3.normalize(normal, normal)
+    const leg = up + compression / Math.max(0.5, f.up[1])
+    vec3.scale(velocity, f.track, f.speed)
+    vec3.scaleAndAdd(velocity, velocity, f.up, ahead * f.pitchRate - right * f.rollRate)
+    vec3.scaleAndAdd(velocity, velocity, f.right, ahead * f.yawRate + leg * f.rollRate)
+    vec3.scaleAndAdd(velocity, velocity, f.forward, -leg * f.pitchRate - right * f.yawRate)
+    // Steer only the third wheel. A tailwheel turns opposite to a nosewheel.
+    const steer = ahead === third ? steering * Math.sign(third) * 0.48 / (1 + (f.speed / 7) ** 2) : 0
+    vec3.scaleAndAdd(along, f.forward, f.right, steer)
+    vec3.cross(across, along, normal)
+    vec3.normalize(across, across)
+    vec3.cross(along, normal, across)
+    const sink = -vec3.dot(velocity, normal)
+    const slip = vec3.dot(velocity, across)
+    const side = Math.abs(slip) * 0.5
+    const severity = Math.hypot(Math.max(0, sink), side)
+    if (severity > 5.5) {
+      return side > sink
+        ? { reason: 'Sideways impact', detail: rate(Math.abs(slip)) + ' sideways', severity }
+        : { reason: 'Hard impact', detail: rate(sink) + ' into the ground', severity }
+    }
+
+    // A rebounding strut can push but never pull the aircraft toward the ground.
+    const share = ahead === third ? thirdShare : (1 - thirdShare) / 2
+    const load = share * Math.max(0, stiffness * compression + 16 * sink)
+    if (!load) continue
+    vec3.scaleAndAdd(loads.support, loads.support, normal, load)
+    const speed = vec3.dot(velocity, along)
+    const grip = 0.72 * load
+    const resistance = brake ? grip : 0.025 * load
+    // Limit low-speed resistance to the impulse needed to stop this wheel.
+    const drive = vec3.dot(loads.thrust, along) + vec3.dot(loads.weight, along)
+    const rolling = -clamp(share * (speed / dt + drive), -resistance, resistance)
+    const lateral = -slip * Math.min(share / dt, 12 * load / Math.max(8, Math.abs(speed)))
+    const fraction = Math.min(1, grip / Math.max(1e-8, Math.hypot(rolling, lateral)))
+    vec3.scale(force, along, rolling * fraction)
+    vec3.scaleAndAdd(force, force, across, lateral * fraction)
+    vec3.add(loads.friction, loads.friction, force)
+    vec3.scaleAndAdd(force, force, normal, load)
+    const vertical = vec3.dot(force, f.up)
+    const forward = vec3.dot(force, f.forward)
+    const lateralForce = vec3.dot(force, f.right)
+    pitch += ahead * vertical - leg * forward
+    roll += leg * lateralForce - right * vertical
+    turn += ahead * lateralForce - right * forward
+  }
+  return {
+    pitch: pitch / (profile.span * 0.28) ** 2,
+    roll: roll / (profile.span * 0.2) ** 2,
+    yaw: turn / (profile.span * 0.32) ** 2,
+  }
 }

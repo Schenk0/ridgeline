@@ -11,14 +11,13 @@ import {
 } from './aerodynamics.ts'
 import { mix, smooth } from './noise.ts'
 import { quat, vec3 } from 'gl-matrix'
-import { wheels, contact, finalApproach, landingHint, touchdown } from './landing.ts'
+import { sag, tailDown, contact, finalApproach, groundReaction, landingHint } from './landing.ts'
 import { approachStart, finalDistance } from './airports.ts'
 import { cell, survey, clamp, surface, river, tau, wrap, type World } from './terrain.ts'
 
 export { profiles, type Kind }
 
 export const input = { bank: 0, pitch: 0, yaw: 0, throttle: 0, brake: false }
-const tailDown = Math.atan((profiles.cub.gear - 0.435) / (wheels.cub.main - wheels.cub.third))
 const approach = (a: number, b: number, rate: number, dt: number) =>
   a + (b - a) * (1 - Math.exp(-rate * dt))
 const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -135,7 +134,6 @@ export class Flight {
   gearExtension: number
   alpha = 0
   guided = true
-  rotating = false
   agl = 0
   status: 'flying' | 'landed' | 'crashed' = 'flying'
   reason = ''
@@ -150,7 +148,7 @@ export class Flight {
   readonly up = vec3.create()
   private readonly delta = quat.create()
 
-  // Only wheel contact and spawn require a shared heading for body and track.
+  // Start with the nose and velocity aligned in heading.
   private alignTrack() {
     const a = this.path,
       h = this.heading
@@ -220,7 +218,8 @@ export class Flight {
       this.speed = this.power = this.throttle = 0
       this.alpha = kind === 'cub' ? tailDown : 0
       this.alignTrack()
-      this.y = contact(world, this).height
+      this.y += p.gear + sag
+      this.y = contact(world, this).height - sag * this.up[1]
       return
     } else if (start === 'approach') {
       this.speed = p.approach / Math.sqrt(densityRatio(site.y))
@@ -292,7 +291,16 @@ export class Flight {
     }
   }
 
-  private rotate(dt: number) {
+  private move(dt: number) {
+    const step = this.speed * dt
+    const nextX = this.x + step * this.track[0],
+      nextZ = this.z + step * this.track[2]
+    this.x = wrap(nextX)
+    this.z = wrap(nextZ)
+    this.originX += nextX - this.x
+    this.originZ += nextZ - this.z
+    this.y += this.climb * dt
+
     const x = this.pitchRate,
       y = -this.yawRate,
       z = -this.rollRate
@@ -302,19 +310,22 @@ export class Flight {
     quat.set(this.delta, x * scale, y * scale, z * scale, Math.cos(half))
     quat.multiply(this.orientation, this.orientation, this.delta)
     this.readAxes()
+    this.alpha = Math.atan2(-vec3.dot(this.track, this.up), vec3.dot(this.track, this.forward))
   }
 
   private readVelocity() {
     this.speed = vec3.length(this.track)
-    vec3.normalize(this.track, this.track)
+    if (this.speed < 1e-6) {
+      this.speed = 0
+      vec3.set(this.track, Math.sin(this.heading), 0, -Math.cos(this.heading))
+    } else vec3.normalize(this.track, this.track)
     this.path = Math.atan2(this.track[1], Math.hypot(this.track[0], this.track[2]))
-    this.alpha = Math.atan2(-vec3.dot(this.track, this.up), vec3.dot(this.track, this.forward))
   }
 
   advance(world: World, dt: number, controls = input) {
     if (dt <= 0) return
-    // A fast jet can cross a tree between physics ticks. Subdivide only near the ground.
-    const steps = this.agl < 67 ? Math.max(1, Math.ceil(this.speed * dt / 2)) : 1
+    // Resolve strut motion at 120 Hz or faster and probe at least every two metres.
+    const steps = this.agl < 67 ? Math.max(1, Math.ceil(Math.max(120, this.speed / 2) * dt)) : 1
     for (let i = 0; i < steps && this.status !== 'crashed'; i++) this.step(world, dt / steps, controls)
   }
 
@@ -323,17 +334,21 @@ export class Flight {
     if (controls.bank || controls.pitch || controls.yaw || controls.brake) this.guided = false
     const stick = this.guided ? this.guidance(world) : controls
     const p = this.profile
-    const onGround = this.status === 'landed'
+    // Evaluate tire and aerodynamic forces together at the middle of the step.
+    this.move(dt / 2)
+    const floor = surface(world, this.x, this.z)
+    this.agl = Math.max(0, this.y - floor - p.gear)
     const density = densityRatio(this.y)
     const q = loading(p, this.speed, density)
     const gear = this.kind === 'cub' ? 0 : this.gearExtension
     this.throttle = clamp(this.throttle + controls.throttle * 0.46 * dt)
     this.power = approach(this.power, this.throttle, 2.8, dt)
     const thrust = propulsion(p, this.speed, density) * this.power
-    // Scale by indicated airspeed squared. The guide and wheels use direct controls.
-    const pressure = this.guided || onGround ? 0 : q / loading(p, p.stall, 1)
+    // Scale by indicated airspeed squared. The guide supplies its own rate feedback.
+    const pressure = this.guided ? 0 : q / loading(p, p.stall, 1)
     const assist = smooth(1, 1.2 ** 2, pressure)
-    const cruise = smooth(1.4 ** 2, 2 ** 2, pressure)
+    // Blend to cruise handling as the wheels retract, independently of touchdown.
+    const cruise = (1 - gear) * smooth(1.4 ** 2, 2 ** 2, pressure)
     const rollTravel = dt * mix(p.travel, p.rollTravel, cruise)
     const pitchTravel = dt * mix(p.travel * 1.45, p.tailTravel, cruise)
     const yawTravel = dt * mix(p.travel, p.tailTravel, cruise)
@@ -345,7 +360,7 @@ export class Flight {
     const yaw = command(this.rudder)
     const incidence = this.alpha + p.incidence
     const ratio = Math.abs(incidence) / (p.critical + (incidence > 0 ? p.incidence : 0))
-    this.stalled = !onGround && ratio > (this.stalled ? 0.89 : 1)
+    this.stalled = ratio > (this.stalled ? 0.89 : 1)
     this.warning = clamp((ratio - 0.77) / 0.23)
     const detached = smooth(0.94, 1.24, ratio)
     this.separation = approach(this.separation, detached, detached > this.separation ? 7 : 3, dt)
@@ -364,132 +379,52 @@ export class Flight {
     vec3.normalize(loads.lift, loads.lift)
     vec3.scale(loads.drag, this.track, -aero.drag)
     vec3.scale(loads.thrust, this.forward, thrust)
-    if (onGround) {
-      const normal = gravity * Math.cos(this.path) - aero.lift - thrust * Math.sin(this.alpha)
-      const drive = thrust * Math.cos(this.alpha) - aero.drag - gravity * Math.sin(this.path)
-      // Braking and cornering share the grip of the loaded wheels.
-      const support = Math.max(0, normal)
-      const grip = 0.72 * support
-      const braking = Math.min(controls.brake ? grip : 0.025 * support, Math.max(0, this.speed / dt + drive))
-      const rolling = Math.max(0, this.speed + dt * (drive - braking))
-      const steer = clamp(yaw + bank, -1, 1) * clamp(rolling / 12) * 0.38
-      const lateral = rolling * approach(this.yawRate, steer, 4, dt)
-      const fraction = Math.min(1, grip / Math.max(1e-6, Math.hypot(braking, lateral)))
-      vec3.scale(loads.support, loads.lift, support)
-      vec3.scale(loads.lift, loads.lift, aero.lift)
-      vec3.scale(loads.friction, this.track, -braking * fraction)
-      vec3.scaleAndAdd(loads.friction, loads.friction, this.right, lateral * fraction)
-      vec3.zero(loads.side)
-      this.speed = Math.max(0, this.speed + dt * (drive - braking * fraction))
-      this.yawRate = this.speed > 0 ? (lateral * fraction) / this.speed : 0
-      this.heading += this.yawRate * dt
-      // As weight comes off the gear the aircraft can pivot on the mains.
-      // The third wheel prevents the nose (or the Cub's tail) passing through the strip.
-      const { main } = wheels[this.kind]
-      const inertia = (p.span * 0.28) ** 2
-      this.pitchRate += dt * (aero.pitch + (main * support) / inertia - 3 * this.pitchRate)
-      const attitude = this.alpha + this.pitchRate * dt
-      // The Blackbird's longer tail runs out of clearance first.
-      this.alpha =
-        this.kind === 'cub'
-          ? clamp(attitude, -0.07, tailDown)
-          : clamp(attitude, 0, this.kind === 'blackbird' ? 0.18 : 0.22)
-      if (attitude !== this.alpha) this.pitchRate = 0
-      if (normal < 0) {
-        // The centre of mass is already rising as the nosewheel lifts.
-        const rise = Math.max(0, -main * this.pitchRate) - normal * dt
-        const departure = Math.atan2(rise, this.speed)
-        this.path += departure
-        this.alpha -= departure
-        this.rotating = true
-        this.status = 'flying'
-      }
-      this.alignTrack()
-    } else {
-      this.pitchRate += dt * aero.pitch
-      this.rollRate += dt * aero.roll
-      this.yawRate += dt * aero.yaw
-      // Integrate momentum in world axes. Lift and fin force are perpendicular
-      // to travel, even when the nose and the velocity disagree.
-      vec3.cross(loads.side, this.track, loads.lift)
-      vec3.scale(loads.side, loads.side, aero.side)
-      vec3.scale(loads.lift, loads.lift, aero.lift)
-      vec3.zero(loads.support)
-      vec3.zero(loads.friction)
-      vec3.scale(this.track, this.track, this.speed)
-      vec3.scaleAndAdd(this.track, this.track, loads.drag, dt)
-      vec3.scaleAndAdd(this.track, this.track, loads.lift, dt)
-      vec3.scaleAndAdd(this.track, this.track, loads.side, dt)
-      vec3.scaleAndAdd(this.track, this.track, loads.thrust, dt)
-      vec3.scaleAndAdd(this.track, this.track, loads.weight, dt)
-      this.rotate(dt)
-      this.readVelocity()
-    }
-    const step = this.speed * dt
-    const x = this.x + step * this.track[0],
-      z = this.z + step * this.track[2]
-    this.x = wrap(x)
-    this.z = wrap(z)
-    this.originX += x - this.x
-    this.originZ += z - this.z
-    this.y += this.climb * dt
-    const floor = surface(world, this.x, this.z)
-    this.agl = Math.max(0, this.y - floor - p.gear)
+    vec3.cross(loads.side, this.track, loads.lift)
+    vec3.scale(loads.side, loads.side, aero.side)
+    vec3.scale(loads.lift, loads.lift, aero.lift)
+    vec3.zero(loads.support)
+    vec3.zero(loads.friction)
     this.approachHint = ''
-    if (this.status === 'flying' && this.agl > 160) return
-    const px = this.x + this.originX,
-      pz = this.z + this.originZ
-    const site = world.airports.at(px, pz)
-    if (this.status === 'flying' && this.agl > 3 && this.climb <= 0.5 && site)
-      this.approachHint = finalApproach(this, site) ?? ''
-    if (this.status === 'flying' && this.agl > 67) return
-    const support = contact(world, this, site)
-    if (support.obstacle) return this.crash(support, support.obstacle, this.speed)
-    if (this.status === 'flying' && this.y > support.height) {
-      // Retracting the wheels increases their clearance without lifting the tail.
-      const retracted = p.gear * (1 - this.gearExtension)
-      if (this.y - support.height > 0.3 + retracted) this.rotating = false
-      if (this.climb > 0.5) return
-      this.approachHint ||= landingHint(this, support)
-      if (this.gearExtension < 1 && this.climb < 0 && this.speed < 1.4 * this.landingSpeed)
-        this.approachHint = this.gearDown ? 'Gear extending' : 'Lower gear · G'
-      return
-    }
-    if (support.water) return this.crash(support, 'Water impact', this.speed)
-    // Rotation can put a wheel back on the strip for a step even when
-    // it's already moving away. Resolve the overlap without landing again.
-    if (this.rotating && this.pitchRate > 0 && this.path > support.pitch) {
-      if (support.part === 'Tail' && support.sink <= 5.5) {
-        if (support.sink > 0) this.pitchRate = 0
-        this.y = support.height
-        return
-      }
-      if (support.part === 'Wheel') {
-        this.y = support.height
-        vec3.scale(this.track, this.track, this.speed)
-        this.track[1] += support.sink
-        this.readVelocity()
-        return
+    let touching = false
+    if (this.agl <= 160) {
+      const site = world.airports.at(this.x + this.originX, this.z + this.originZ)
+      if (this.agl > 3 && this.climb <= 0.5 && site)
+        this.approachHint = finalApproach(this, site) ?? ''
+      if (this.agl <= 67) {
+        const hit = contact(world, this, site)
+        if (hit.obstacle) return this.crash(hit, hit.obstacle, this.speed)
+        if (this.y <= hit.height) {
+          if (hit.water) return this.crash(hit, 'Water impact', this.speed)
+          // Keep the horizontal stick usable for taxiing on touchscreens.
+          const steering = clamp(yaw + bank, -1, 1)
+          const moment = groundReaction(world, this, hit, steering, controls.brake, dt)
+          if (moment.reason !== undefined)
+            return this.crash(hit, moment.reason, moment.severity, moment.detail)
+          touching = hit.tires.length > 0
+          aero.pitch += moment.pitch
+          aero.roll += moment.roll
+          aero.yaw += moment.yaw
+        } else if (this.climb <= 0.5) {
+          this.approachHint ||= landingHint(this, hit)
+          if (this.gearExtension < 1 && this.climb < 0 && this.speed < 1.4 * this.landingSpeed)
+            this.approachHint = this.gearDown ? 'Gear extending' : 'Lower gear · G'
+        }
       }
     }
-    const failure = touchdown(this, support)
-    if (failure) return this.crash(support, failure.reason, failure.severity, failure.detail)
-    if (this.status === 'flying') {
-      this.status = 'landed'
-      this.rotating = false
-      this.separation = 0
-      this.stalled = false
-      this.warning = 0
-      this.guided = false
-      this.pitchRate = this.rollRate = 0
-      this.alpha = this.pitch - support.pitch
-    }
-    // Settle onto the local slope through rollout, preserving the nose
-    // attitude on the first frame of contact.
-    this.path = support.pitch
-    this.bank = approach(this.bank, support.bank, 6, dt)
-    this.alignTrack()
-    this.y = support.height
-    this.agl = 0
+    this.status = touching ? 'landed' : 'flying'
+    if (this.status === 'landed') this.guided = false
+    this.pitchRate += dt * aero.pitch
+    this.rollRate += dt * aero.roll
+    this.yawRate += dt * aero.yaw
+    vec3.scale(this.track, this.track, this.speed)
+    vec3.scaleAndAdd(this.track, this.track, loads.drag, dt)
+    vec3.scaleAndAdd(this.track, this.track, loads.lift, dt)
+    vec3.scaleAndAdd(this.track, this.track, loads.side, dt)
+    vec3.scaleAndAdd(this.track, this.track, loads.thrust, dt)
+    vec3.scaleAndAdd(this.track, this.track, loads.weight, dt)
+    vec3.scaleAndAdd(this.track, this.track, loads.support, dt)
+    vec3.scaleAndAdd(this.track, this.track, loads.friction, dt)
+    this.readVelocity()
+    this.move(dt / 2)
   }
 }

@@ -233,14 +233,15 @@ export function forces(
   },
 ) {
   const { kind, speed, alpha, profile: p } = f
-  const onGround = f.status === 'landed'
   const inverseSpeed = 1 / Math.max(1, speed)
   const pitchLoad = Math.sin(alpha) + p.pitchDamping * f.pitchRate * inverseSpeed
   const rollLoad = p.rollDamping * p.span * f.rollRate * inverseSpeed
   const yawLoad = 1.7 * p.span * f.yawRate * inverseSpeed - slip
 
   const { assist, cruise } = stick
-  const neutral = onGround || assist === 1 ? 0 : trim(p, q, f.path, gear, speed).alpha
+  // Unload the low-speed trim as the gear takes the weight.
+  const supported = clamp(f.loads.support[1] / gravity)
+  const neutral = assist === 1 ? 0 : trim(p, q, f.path, gear, speed).alpha * (1 - supported)
   const travel = (1.22 * p.critical) / (1 + q / p.pitchPressure)
   let elevator = Math.sin(neutral) * (1 - 0.8 * Math.abs(stick.pitch)) + stick.pitch * travel
   let aileron = stick.roll * 0.35
@@ -248,7 +249,7 @@ export function forces(
   if (assist > 0) {
     // At stick centre balance the current airflow and arrest rotation.
     // Seeking the cruise trim angle here would pull the nose back on release.
-    const pitchSpeed = mix(p.approachPitchSpeed, p.pitchSpeed, cruise)
+    const pitchSpeed = mix(p.approachPitchSpeed * (1 - 0.45 * gear), p.pitchSpeed, cruise)
     // Ease into a stall without reducing authority when pushing out of one.
     const easing = smooth(0.7, 1, (alpha * Math.sign(stick.pitch)) / p.critical)
     const pitch = pitchSpeed * stick.pitch * (1 - 0.55 * easing)
@@ -272,19 +273,13 @@ export function forces(
     rudder = mix(rudder, clamp(yawDemand / 0.29, -0.48, 0.48), assist)
   }
 
-  // A gradual pull from the Blackbird's rotation cue gives liftoff around 210 kt.
-  // At 0.16 rad on the mains the tail still has about 30 cm of clearance.
-  if (kind === 'blackbird' && (onGround || f.rotating) && stick.pitch > 0) {
-    const limit = clamp(3 * (0.16 - alpha), 0, 0.075)
-    elevator = Math.min(elevator, pitchLoad + (limit - f.pitchRate) * 2.5)
-  }
   const surfaces = deflections(kind, elevator, aileron, rudder)
   const { left, right } = surfaces
   const tail = kind === 'blackbird' ? (left + right) / 2 : elevator
   const coefficient = wing(f, q, separation, cruise)
   const flow = 1 - 0.68 * separation
   const drag =
-    dragCoefficient(p, coefficient, gear, stick.brake && !onGround, speed) +
+    dragCoefficient(p, coefficient, gear, stick.brake, speed) +
     separation * (0.25 + 1.3 * Math.sin(alpha) ** 2) +
     0.65 * slip * slip +
     0.04 * (left * left + right * right + rudder * rudder)
