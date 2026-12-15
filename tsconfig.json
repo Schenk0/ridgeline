@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler",
     "strict": true, "noEmit": true, "allowImportingTsExtensions": true,
-    "lib": ["ES2022","DOM"], "types": ["node","vite/client"], "skipLibCheck": true
+    "lib": ["ES2022","DOM"], "types": ["node"], "skipLibCheck": true
   },
   "include": ["src", "tests", "scripts"]
 }

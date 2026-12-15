@@ -6,6 +6,7 @@ import { MapCamera, distanceScale, mapReadings, navigation, type Waypoint } from
 import { layers } from './overlays.ts'
 import { plant, plantRows } from './forest.ts'
 import { soundscape } from './audio.ts'
+import { flightSounds } from './sounds.ts'
 import {
   bake,
   biome,
@@ -304,8 +305,8 @@ const levels = { engine: 1, wind: 1, effects: 1 }
 let mixing = false
 let kind: Kind = 'raptor'
 let startPoint: Start = 'runway'
-let audioContext: AudioContext | undefined
-let audio: Awaited<ReturnType<typeof soundscape>> | undefined
+let sounds: ReturnType<typeof flightSounds> | undefined
+let audio: ReturnType<typeof soundscape> | undefined
 let muted = false
 function updateAudio() {
   if (!audio || !flight) return
@@ -316,18 +317,10 @@ function updateAudio() {
   )
 }
 function enableAudio() {
-  if (muted || !window.AudioContext) return
-  if (!audioContext) {
-    audioContext = new AudioContext()
-    soundscape(audioContext, levels)
-      .then((mix) => {
-        audio = mix
-        updateAudio()
-      })
-      .catch((error) => console.error('Could not decode flight sounds', error))
-  }
+  if (muted || !sounds) return
+  audio ??= soundscape(new AudioContext(), levels, sounds)
   el('mix-mute').textContent = 'Mute all'
-  if (audioContext.state === 'suspended') void audioContext.resume()
+  if (audio.ctx.state === 'suspended') void audio.ctx.resume()
   el('sound').setAttribute('aria-pressed', 'true')
   el('waves').setAttribute('d', 'M16 9q3 3 0 6m3-9q6 6 0 12')
   updateAudio()
@@ -352,7 +345,7 @@ function setMuted(value: boolean) {
     updateAudio()
   }
 }
-el('sound').onclick = () => setMuted(!!audioContext && !muted)
+el('sound').onclick = () => setMuted(!!audio && !muted)
 el('mix-mute').onclick = () => {
   mixing = true
   setMuted(!muted)
@@ -1114,7 +1107,7 @@ function readStick(dt: number) {
     pitch = axis(pad.axes[1])
   const yaw = pad.buttons[5].value - pad.buttons[4].value
   const throttle = pad.buttons[7].value - pad.buttons[6].value
-  if (!audioContext && (bank || pitch || yaw || throttle)) enableAudio()
+  if (!audio && (bank || pitch || yaw || throttle)) enableAudio()
   return {
     bank: input.bank || bank,
     pitch: input.pitch || pitch,
@@ -1271,6 +1264,9 @@ async function start() {
     if (!busy) render()
   })
   await generate()
+  // Synthesize while the GPU finishes the first draw. Only a user gesture
+  // should open the audio device.
+  if (window.AudioContext && window.AudioBuffer) sounds = flightSounds()
   // The first real draw may compile GPU pipelines lazily. Leave the
   // loading screen up until that frame is ready and start the clock there.
   const firstFrame = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)

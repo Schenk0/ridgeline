@@ -2,69 +2,13 @@ import { vec3 } from 'gl-matrix'
 import { densityRatio, gravity } from './aerodynamics.ts'
 import type { Flight } from './flight.ts'
 import { clamp, smooth } from './noise.ts'
-import turbineUrl from './sounds/turbine.mp3?inline'
-import whineUrl from './sounds/whine.mp3?inline'
-import roarUrl from './sounds/roar.mp3?inline'
-import burnerUrl from './sounds/burner.mp3?inline'
-import propellerUrl from './sounds/propeller.mp3?inline'
-import ridgeUrl from './sounds/ridge.mp3?inline'
-import gustUrl from './sounds/gust.mp3?inline'
-import rollingUrl from './sounds/rolling.mp3?inline'
-import skidUrl from './sounds/skid.mp3?inline'
-import touchdownUrl from './sounds/touchdown.mp3?inline'
-import strutUrl from './sounds/strut.mp3?inline'
-import hydraulicUrl from './sounds/hydraulic.mp3?inline'
-import latchUrl from './sounds/latch.mp3?inline'
-import metalUrl from './sounds/metal.mp3?inline'
-import blastUrl from './sounds/blast.mp3?inline'
-import splashUrl from './sounds/splash.mp3?inline'
+import type { flightSounds } from './sounds.ts'
 
-// Decode the embedded recordings once, after the first user gesture.
-export async function soundscape(
-  ctx: BaseAudioContext,
+export function soundscape(
+  ctx: AudioContext,
   levels: Record<'engine' | 'wind' | 'effects', number>,
+  sounds: ReturnType<typeof flightSounds>,
 ) {
-  async function decode(url: string) {
-    const bytes = atob(url.slice(url.indexOf(',') + 1))
-    return ctx.decodeAudioData(Uint8Array.from(bytes, (c) => c.charCodeAt(0)).buffer)
-  }
-
-  // Crossfade after decoding so the seam is smooth even with MP3 padding.
-  async function seamless(url: string) {
-    const original = await decode(url)
-    const samples = original.getChannelData(0)
-    const overlap = Math.round(ctx.sampleRate * 0.15)
-    const buffer = ctx.createBuffer(1, samples.length - overlap, ctx.sampleRate)
-    const data = buffer.getChannelData(0)
-    data.set(samples.subarray(overlap))
-    for (let i = 0; i < overlap; i++) {
-      const angle = (i / overlap) * Math.PI * 0.5
-      const end = data.length - overlap + i
-      data[end] = data[end] * Math.cos(angle) + samples[i] * Math.sin(angle)
-    }
-    return buffer
-  }
-
-  const [turbine, whine, roar, burner, propeller, ridge, gust, rolling, skid,
-    touchdown, strut, hydraulic, latch, metal, blast, splash] = await Promise.all([
-    seamless(turbineUrl),
-    seamless(whineUrl),
-    seamless(roarUrl),
-    seamless(burnerUrl),
-    seamless(propellerUrl),
-    seamless(ridgeUrl),
-    seamless(gustUrl),
-    seamless(rollingUrl),
-    decode(skidUrl),
-    decode(touchdownUrl),
-    decode(strutUrl),
-    seamless(hydraulicUrl),
-    decode(latchUrl),
-    decode(metalUrl),
-    decode(blastUrl),
-    decode(splashUrl),
-  ])
-
   function volume(output: AudioNode, level = 0) {
     const node = ctx.createGain()
     node.gain.value = level
@@ -98,31 +42,23 @@ export async function soundscape(
     }
   }
 
-  const prop = loop(propeller, engine)
-  const fan = loop(turbine, engine, -0.16)
-  const compressor = loop(whine, engine, 0.16)
-  const exhaust = loop(roar, engine, 0.08)
-  const rumble = loop(burner, engine, -0.08)
-  const rush = loop(ridge, wind, -0.45)
-  const slipstream = loop(ridge, wind, 0.45)
+  const prop = loop(sounds.propeller, engine)
+  const fan = loop(sounds.turbine, engine, -0.16)
+  const compressor = loop(sounds.whine, engine, 0.16)
+  const exhaust = loop(sounds.roar, engine, 0.08)
+  const rumble = loop(sounds.burner, engine, -0.08)
+  const rush = loop(sounds.ridge, wind, -0.45)
+  const slipstream = loop(sounds.ridge, wind, 0.45)
   const direction = ctx.createStereoPanner()
   direction.connect(wind)
-  const buffet = loop(ridge, direction)
-  const vortex = loop(gust, direction)
-  const tires = loop(rolling, effects)
+  const buffet = loop(sounds.ridge, direction)
+  const vortex = loop(sounds.gust, direction)
+  const tires = loop(sounds.rolling, effects)
   const scrub = volume(effects)
   let nextSkid = 0
-  const hydraulics = loop(hydraulic, effects)
+  const hydraulics = loop(sounds.hydraulic, effects)
 
-  // Loop one beep and its pause on the audio clock, starting on the first warning frame.
   const warning = volume(effects)
-  const pulse = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.38), ctx.sampleRate)
-  const samples = pulse.getChannelData(0)
-  for (let i = 0; i < samples.length; i++) {
-    const time = i / ctx.sampleRate
-    const envelope = clamp(Math.min(time, 0.16 - time) / 0.008)
-    samples[i] = envelope * Math.sin(2 * Math.PI * 820 * time)
-  }
   let horn: AudioBufferSourceNode | undefined
 
   let hits: GainNode
@@ -148,39 +84,27 @@ export async function soundscape(
     source.stop(at + length)
   }
 
-  function thump(at: number, length: number, pitch: number, level: number) {
-    const source = ctx.createOscillator()
-    const gain = volume(hits)
-    source.frequency.setValueAtTime(pitch, at)
-    source.frequency.exponentialRampToValueAtTime(35, at + length * 0.45)
-    gain.gain.setValueAtTime(level, at)
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + length)
-    source.connect(gain)
-    source.start(at)
-    source.stop(at + length)
-  }
-
   function gear(t: number, down: boolean, locked: boolean) {
     if (!locked) {
-      hit(latch, t, down ? 1.12 : 0.92, 0.31, 0, 0.18)
+      hit(sounds.latch, t, down ? 1.12 : 0.92, 0.31, 0, 0.18)
       return
     }
     // The downlock snaps into place. Stowing ends with a lower door closure.
-    hit(latch, t, down ? 0.94 : 0.71, down ? 0.59 : 0.45)
-    hit(latch, t + (down ? 0.068 : 0.13), down ? 1.22 : 0.83, 0.27)
+    hit(sounds.latch, t, down ? 0.94 : 0.71, down ? 0.59 : 0.45)
+    hit(sounds.latch, t + (down ? 0.068 : 0.13), down ? 1.22 : 0.83, 0.27)
   }
 
   function crash(t: number, effect: NonNullable<Flight['impact']>['effect']) {
     if (effect === 'splash') {
-      thump(t, 0.46, 96, 0.32)
-      hit(splash, t, 0.89, 0.86)
-      hit(splash, t + 0.15, 1.2, 0.31, 0.45)
+      hit(sounds.waterImpact, t, 1, 0.32)
+      hit(sounds.splash, t, 0.89, 0.86)
+      hit(sounds.splash, t + 0.15, 1.2, 0.31, 0.45)
       return
     }
-    hit(metal, t, 0.89, 0.67)
-    thump(t, 0.9, 110, 0.37)
-    hit(blast, t + 0.055, 0.65, 0.57)
-    hit(metal, t + 0.49, 1.17, 0.35, 0.73)
+    hit(sounds.metal, t, 0.89, 0.67)
+    hit(sounds.landImpact, t, 1, 0.37)
+    hit(sounds.blast, t + 0.055, 0.65, 0.57)
+    hit(sounds.metal, t + 0.49, 1.17, 0.35, 0.73)
   }
 
   let flight: Flight | undefined
@@ -246,7 +170,7 @@ export async function soundscape(
       warning.gain.setTargetAtTime(alert ? 0.075 : 0, t, 0.01)
       if (alert && !horn) {
         horn = ctx.createBufferSource()
-        horn.buffer = pulse
+        horn.buffer = sounds.pulse
         horn.loop = true
         horn.connect(warning)
         horn.start()
@@ -266,10 +190,10 @@ export async function soundscape(
           const weight = clamp(descent / 5)
           const length = 0.16 + 0.28 * rollLevel
           // Stagger the two tire skids as the main wheels take the load.
-          hit(skid, t, 0.94 + 0.09 * rollLevel, 0.74 * rollLevel, 0, length)
-          hit(skid, t + 0.085, 0.92 + 0.07 * rollLevel, 0.42 * rollLevel, 0.56, length * 0.9)
-          hit(touchdown, t, 1, 0.13 + 0.32 * weight)
-          hit(strut, t + 0.035, 1, 0.045 + 0.21 * weight)
+          hit(sounds.skid, t, 0.94 + 0.09 * rollLevel, 0.74 * rollLevel, 0, length)
+          hit(sounds.skid, t + 0.085, 0.92 + 0.07 * rollLevel, 0.42 * rollLevel, 0.56, length * 0.9)
+          hit(sounds.touchdown, t, 1, 0.13 + 0.32 * weight)
+          hit(sounds.strut, t + 0.035, 1, 0.045 + 0.21 * weight)
           nextSkid = t + length
         }
         if (moving !== gearMoving && !off) gear(t, f.gearDown, !moving)
@@ -281,8 +205,8 @@ export async function soundscape(
       if (enabled && braking > 0 && t >= nextSkid) {
         const length = 0.51 + Math.random() * 0.39
         const rate = 0.91 + 0.105 * rollLevel + Math.random() * 0.04
-        const offset = Math.random() * (skid.duration - rate * length)
-        hit(skid, t, rate, 0.38 + Math.random() * 0.12, offset, length, scrub)
+        const offset = Math.random() * (sounds.skid.duration - rate * length)
+        hit(sounds.skid, t, rate, 0.38 + Math.random() * 0.12, offset, length, scrub)
         nextSkid = t + length * 0.72
       }
       previous = f.status
