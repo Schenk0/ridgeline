@@ -905,7 +905,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         if (program.fields) gl.uniform4fv(program.fields, fields)
         gl.uniform1f(program.power, f.power)
         gl.uniform1f(program.jet, jet ? (f.kind === 'raptor' ? 1 : 1.55) : 0)
-        const center = explosion ?? f
+        const center = (program === impact ? f.impact : explosion) ?? f
         gl.uniform4f(program.aircraftPos, center.x, survey ? -1e6 : center.y, center.z, f.heading)
       }
       const distance = clearance(world)

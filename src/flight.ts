@@ -437,7 +437,9 @@ export class Flight {
     const support = contact(world, this, site)
     if (support.obstacle) return this.crash(support, support.obstacle, this.speed)
     if (this.status === 'flying' && this.y > support.height) {
-      if (this.y - support.height > 0.3) this.rotating = false
+      // Retracting the wheels increases their clearance without lifting the tail.
+      const retracted = p.gear * (1 - this.gearExtension)
+      if (this.y - support.height > 0.3 + retracted) this.rotating = false
       if (this.climb > 0.5) return
       this.approachHint ||= landingHint(this, support)
       if (this.gearExtension < 1 && this.climb < 0 && this.speed < 1.4 * this.landingSpeed)

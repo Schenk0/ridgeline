@@ -383,6 +383,21 @@ test('runway starts stay parked with the wheels locked until a manual takeoff', 
   }
 })
 
+test('raising the Blackbird gear at liftoff still lets its tail clear the runway', () => {
+  const f = new Flight(world, 'runway', 'blackbird')
+  const stick = { ...input, throttle: 1 }
+  for (let i = 0; i < 25 * 120 && f.status === 'landed'; i++) {
+    if (f.speed >= f.takeoffSpeed) stick.pitch = 1
+    f.advance(world, 1 / 120, stick)
+  }
+  assert.equal(f.status, 'flying')
+  f.toggleGear()
+  fly(f, 2, stick)
+  assert.equal(f.gearExtension, 0)
+  assert.equal(f.status, 'flying')
+  assert.ok(f.agl > 1)
+})
+
 test('jets must finish extending the gear before runway contact', () => {
   for (const delay of [2, 6, 10]) {
     const f = new Flight(world, 'approach', 'raptor')
