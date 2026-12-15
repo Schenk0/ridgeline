@@ -99,6 +99,17 @@
           <div><span>Airspeed</span><strong id="speed"></strong> <small>km/h</small></div>
           <div><span>Above ground</span><strong id="alt"></strong> <small>m</small></div>
         </section>
+        <section id="attitude" aria-label="Aircraft attitude and throttle">
+          <div>
+            <span>Pitch</span><b id="pitch"></b>
+            <span>Roll</span><b id="roll"></b>
+          </div>
+          <canvas width="360" height="360" aria-label="Artificial horizon"></canvas>
+          <div>
+            <span>Yaw rate</span><b id="yaw-rate"></b>
+            <span>Throttle</span><b id="dial-throttle"></b>
+          </div>
+        </section>
         <div id="guide">
           <div id="weather" hidden></div>
           <button id="auto" title="Toggle guided flight (P)" aria-keyshortcuts="P">

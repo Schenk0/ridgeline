@@ -30,7 +30,7 @@ import {
 import { drawForces } from './vectors.ts'
 import { Flight, departure, input, type Start, type Kind } from './flight.ts'
 import { renderer } from './renderer.ts'
-import { contours, instruments } from './instruments.ts'
+import { contours, instruments, readout } from './instruments.ts'
 import { aboveGround, speedKmh, takeoffTarget, verticalSpeed } from './units.ts'
 
 const el = (id: string) => document.getElementById(id)!
@@ -357,10 +357,6 @@ throttle.oninput = () => {
   }
 }
 const altitudeFormat = new Intl.NumberFormat('en-US')
-function readout(id: string, value: string) {
-  const element = el(id)
-  if (element.textContent !== value) element.textContent = value
-}
 // Local files can use pointer lock even when the browser reports an opaque origin.
 const canLock = !!scene.requestPointerLock && (window.origin !== 'null' || location.protocol === 'file:')
 let recentering = false

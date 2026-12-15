@@ -1,5 +1,11 @@
 import { N, cell, tau, full, type Region, type World } from './terrain.ts'
+import { drawAttitude } from './attitude.ts'
 import type { Flight } from './flight.ts'
+
+export function readout(id: string, value: string) {
+  const element = document.getElementById(id)!
+  if (element.textContent !== value) element.textContent = value
+}
 
 const tape = document.querySelector<HTMLCanvasElement>('#tape')!.getContext('2d')!
 const map = document.querySelector<HTMLCanvasElement>('#map')!.getContext('2d')!
@@ -42,8 +48,24 @@ mask.addColorStop(0.79, 'white')
 mask.addColorStop(1, 'transparent')
 const diamond = new Path2D('M0 -12L10 0L0 12L-10 0Z')
 const arrow = new Path2D('M-9 -13L10 0L-9 13L-4 0Z')
-export function instruments(f: Flight, world: World, turn?: number) {
-  const deg = ((((f.heading / tau) * 360) % 360) + 360) % 360
+
+const signed = new Intl.NumberFormat('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 0 })
+
+export function orientation(
+  f: Pick<Flight, 'pitch' | 'bank' | 'yawRate' | 'heading' | 'throttle'>,
+  turn?: number,
+) {
+  const degrees = 360 / tau
+  readout('pitch', signed.format(f.pitch * degrees) + '°')
+  readout('roll', signed.format(f.bank * degrees) + '°')
+  readout('yaw-rate', signed.format(f.yawRate * degrees) + '°/s')
+  readout('dial-throttle', Math.round(f.throttle * 100) + '%')
+  drawAttitude(f.pitch, f.bank, f.throttle)
+  compass(f.heading, turn)
+}
+
+function compass(heading: number, turn?: number) {
+  const deg = ((((heading / tau) * 360) % 360) + 360) % 360
   tape.clearRect(0, 0, 680, 120)
   tape.fillStyle = mask
   tape.font = '600 23px Helvetica Neue, Arial'
@@ -80,6 +102,10 @@ export function instruments(f: Flight, world: World, turn?: number) {
   tape.fillStyle = 'white'
   tape.font = 'bold 28px Helvetica Neue, Arial'
   tape.fillText(String(Math.round(deg) % 360).padStart(3, '0') + '°', 340, 105)
+}
+
+export function instruments(f: Flight, world: World, turn?: number) {
+  orientation(f, turn)
   map.clearRect(0, 0, 320, 320)
   map.save()
   map.translate(160, 160)
