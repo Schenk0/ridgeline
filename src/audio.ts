@@ -11,6 +11,7 @@ import ridgeUrl from './sounds/ridge.mp3?inline'
 import gustUrl from './sounds/gust.mp3?inline'
 import rollingUrl from './sounds/rolling.mp3?inline'
 import skidUrl from './sounds/skid.mp3?inline'
+import spinUrl from './sounds/spin.mp3?inline'
 import touchdownUrl from './sounds/touchdown.mp3?inline'
 import strutUrl from './sounds/strut.mp3?inline'
 import hydraulicUrl from './sounds/hydraulic.mp3?inline'
@@ -45,7 +46,7 @@ export async function soundscape(
     return buffer
   }
 
-  const [turbine, whine, roar, burner, propeller, ridge, gust, rolling, skid,
+  const [turbine, whine, roar, burner, propeller, ridge, gust, rolling, skid, spin,
     touchdown, strut, hydraulic, latch, metal, blast, splash] = await Promise.all([
     seamless(turbineUrl),
     seamless(whineUrl),
@@ -56,6 +57,7 @@ export async function soundscape(
     seamless(gustUrl),
     seamless(rollingUrl),
     decode(skidUrl),
+    decode(spinUrl),
     decode(touchdownUrl),
     decode(strutUrl),
     seamless(hydraulicUrl),
@@ -140,7 +142,7 @@ export async function soundscape(
     source.playbackRate.value = rate
     const gain = volume(output)
     gain.gain.setValueAtTime(0, at)
-    gain.gain.linearRampToValueAtTime(level, at + 0.004)
+    gain.gain.linearRampToValueAtTime(level, at + (output === scrub ? 0.065 : 0.004))
     gain.gain.setValueAtTime(level, at + length * 0.58)
     gain.gain.linearRampToValueAtTime(0, at + length)
     source.connect(gain)
@@ -158,6 +160,16 @@ export async function soundscape(
     source.connect(gain)
     source.start(at)
     source.stop(at + length)
+  }
+
+  function gear(t: number, down: boolean, locked: boolean) {
+    if (!locked) {
+      hit(latch, t, down ? 1.12 : 0.92, 0.31, 0, 0.18)
+      return
+    }
+    // The downlock snaps into place. Stowing ends with a lower door closure.
+    hit(latch, t, down ? 0.94 : 0.71, down ? 0.59 : 0.45)
+    hit(latch, t + (down ? 0.068 : 0.13), down ? 1.22 : 0.83, 0.27)
   }
 
   function crash(t: number, effect: NonNullable<Flight['impact']>['effect']) {
@@ -227,7 +239,10 @@ export async function soundscape(
       const rollLevel = ground ? Math.sqrt(clamp(speed / 100)) : 0
       const friction = vec3.length(f.loads.friction) / gravity
       tires(0.5 + rollLevel * 0.59, 0.63 * rollLevel)
-      hydraulics(0.71 + 0.17 * f.gearExtension, moving && !off ? 0.32 : 0)
+      const travel = f.gearDown ? f.gearExtension : 1 - f.gearExtension
+      const pressure = Math.sin(Math.PI * travel)
+      const drive = f.gearDown ? 1.02 - 0.29 * travel : 0.74 + 0.25 * travel
+      hydraulics(drive + 0.11 * pressure, moving && !off ? 0.16 + 0.25 * pressure : 0)
       const alert = enabled && f.stallWarning > 0.5
       warning.gain.setTargetAtTime(alert ? 0.075 : 0, t, 0.01)
       if (alert && !horn) {
@@ -250,28 +265,25 @@ export async function soundscape(
         if (off && previous !== 'crashed' && f.impact) crash(t, f.impact.effect)
         if (ground && previous === 'flying' && descent > 0 && speed > 1) {
           const weight = clamp(descent / 5)
-          const length = 0.2 + 0.32 * rollLevel
+          const length = 0.13 + 0.09 * rollLevel
           hit(touchdown, t, 1, 0.36 + 0.5 * weight)
           hit(strut, t + 0.065, 1, 0.15 + 0.26 * weight)
-          // Let the rubber strike first, then play the rising squeal as the wheels spin up.
-          hit(skid, t + 0.055, 2.08 + 0.31 * rollLevel, 0.78 * rollLevel, Math.random() * 0.09, length)
-          nextSkid = t + length
+          // Spin-up is a short tire bite, separate from sustained braking.
+          hit(spin, t + 0.022, 0.92 + 0.18 * rollLevel, 0.68 * rollLevel, 0, length)
+          nextSkid = t + length + 0.022
         }
-        if (gearMoving && !moving && !off) {
-          thump(t, 0.23, 140, 0.19)
-          hit(latch, t, 0.85, 0.46)
-        }
+        if (moving !== gearMoving && !off) gear(t, f.gearDown, !moving)
       }
 
-      // Rubber catches and releases at uneven intervals as the wheels slip.
+      // Overlap longer scrapes so braking is continuous while the tires slip.
       const braking = rollLevel * smooth(0.06, 0.65, friction)
       scrub.gain.setTargetAtTime(braking, t, 0.02)
       if (enabled && braking > 0 && t >= nextSkid) {
-        const length = 0.16 + Math.random() * 0.26
-        const rate = 1.92 + 0.31 * rollLevel + Math.random() * 0.31
+        const length = 0.51 + Math.random() * 0.39
+        const rate = 0.83 + 0.22 * rollLevel + Math.random() * 0.09
         const offset = Math.random() * (skid.duration - rate * length)
-        hit(skid, t, rate, 0.37 + Math.random() * 0.18, offset, length, scrub)
-        nextSkid = t + length * (0.7 + Math.random() * 0.42)
+        hit(skid, t, rate, 0.38 + Math.random() * 0.12, offset, length, scrub)
+        nextSkid = t + length * 0.72
       }
       previous = f.status
       gearMoving = moving
