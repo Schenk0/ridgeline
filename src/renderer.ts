@@ -3,7 +3,7 @@ import { airportBuildings } from './airportBuildings.ts'
 import { surveyFov, type SurveyCamera } from './survey.ts'
 import type { MapCamera } from './map.ts'
 import { makeStone, resolution } from './material.ts'
-import { FlightCamera, type CameraMode } from './camera.ts'
+import { FlightCamera, pilotSeat, type CameraMode } from './camera.ts'
 import { layers, palette } from './overlays.ts'
 import { mat4, vec3 } from 'gl-matrix'
 import { aircraft, cockpit, spinPropeller } from './aircraft.ts'
@@ -261,7 +261,9 @@ export function renderer(gl: WebGL2RenderingContext) {
     const corners = Array.from({ length: 8 }, (_, i) =>
       vec3.fromValues(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]),
     )
-    function draw(f: Flight) {
+    function draw(f: Flight, pilot = false) {
+      gl.uniform1f(plane.wheels, f.gearExtension)
+      if (kind === 'cub') gl.uniform1f(propAngle, pilot ? -1 : bladeAngle)
       gl.uniformMatrix4fv(plane.model, false, model)
       drawBody()
       for (const part of parts) {
@@ -272,7 +274,12 @@ export function renderer(gl: WebGL2RenderingContext) {
         part.draw()
       }
     }
-    return { draw, corners, drawCockpit: geometry(new Float32Array(cockpit(kind)), 3) }
+    return {
+      draw,
+      corners,
+      fromSeat: vec3.negate(vec3.create(), pilotSeat[kind]),
+      drawCockpit: geometry(new Float32Array(cockpit(kind)), 3),
+    }
   }
   const planes = {
     cub: airframe('cub'),
@@ -1046,32 +1053,38 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.depthMask(true)
         gl.disable(gl.BLEND)
       }
+      const aircraft = planes[f.kind]
       if (mode === 'pilot' && !survey) {
-        // Draw close to the eye without sacrificing depth precision in the landscape.
+        // A separate depth range keeps the nearby cabin and the distant terrain precise.
         gl.clear(gl.DEPTH_BUFFER_BIT)
         mat4.copy(mvp, view)
         mvp[12] = mvp[13] = mvp[14] = 0
-        mat4.perspective(projection, fov, aspect, 0.05, 2)
+        mat4.perspective(projection, fov, aspect, 0.05, 40)
         mat4.multiply(mvp, projection, mvp)
-        mat4.fromQuat(model, f.orientation)
-        gl.useProgram(plane.p)
-        gl.uniformMatrix4fv(plane.model, false, model)
+        use(plane)
         gl.uniformMatrix4fv(plane.vp, false, mvp)
         gl.uniform3f(plane.eye, 0, 0, 0)
+        // Cull the back of the aircraft skin so we see out through the windows.
+        gl.enable(gl.CULL_FACE)
+        mat4.fromQuat(model, f.orientation)
+        mat4.translate(model, model, aircraft.fromSeat)
+        aircraft.draw(f, true)
+        gl.disable(gl.CULL_FACE)
+        // The interior replaces the exterior cabin, even where their surfaces overlap.
+        gl.clear(gl.DEPTH_BUFFER_BIT)
+        model[12] = model[13] = model[14] = 0
+        gl.uniformMatrix4fv(plane.model, false, model)
         gl.uniform1f(plane.jet, 0)
-        planes[f.kind].drawCockpit()
+        aircraft.drawCockpit()
       }
       if (explosion || mode === 'pilot' || survey) {
         background()
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
         return
       }
-      const aircraft = planes[f.kind]
       const rect = aircraftBounds(aircraft.corners)
       beginAircraft(rect)
       use(plane)
-      gl.uniform1f(plane.wheels, f.gearExtension)
-      if (!jet) gl.uniform1f(propAngle, bladeAngle)
       aircraft.draw(f)
 
       effects(height / h)

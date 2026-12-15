@@ -955,6 +955,8 @@ void main(){
   vec3 direction=normal;
   if(paint.r<0.)point.y*=wheels;
   if(paint.g<0.){
+    // Omit the slowed exterior blades to prevent strobing across the windshield.
+    if(propAngle<0.){gl_Position=vec4(0.,0.,2.,1.);return;}
     float angle=propAngle+.88;
     mat2 spin=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
     point.xy=spin*(point.xy-vec2(0.,.04))+vec2(0.,.04);

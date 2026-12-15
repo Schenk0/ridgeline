@@ -1,9 +1,38 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { vec3 } from 'gl-matrix'
-import { aircraft } from '../src/aircraft.ts'
+import { mat3, vec3 } from 'gl-matrix'
+import { aircraft, cockpit } from '../src/aircraft.ts'
 
 for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+  test(`${kind} encloses the pilot below and behind while leaving the windshield clear`, () => {
+    const mesh = new Float32Array(cockpit(kind))
+    // The eye is at the origin. A ray hits a triangle if its direction is a
+    // positive combination of the three vertex positions.
+    const faces: mat3[] = []
+    for (let i = 0; i < mesh.length; i += 27) {
+      const face = mat3.create()
+      for (let j = 0; j < 3; j++) {
+        const start = i + 9 * j
+        for (let k = 0; k < 3; k++) face[3 * j + k] = mesh[start + k]
+      }
+      if (mat3.invert(face, face)) faces.push(face)
+    }
+    function blocked(ray: vec3) {
+      const weights = vec3.create()
+      return faces.some((face) => {
+        vec3.transformMat3(weights, ray, face)
+        return weights[0] >= 0 && weights[1] >= 0 && weights[2] >= 0
+      })
+    }
+    assert.ok(!blocked([0, 0, -1]))
+    assert.ok(blocked([0, -1, 0]))
+    for (let i = 0; i < 36; i++) {
+      const yaw = (i * Math.PI) / 18
+      assert.ok(blocked([Math.sin(yaw), -1, Math.cos(yaw)]), `Gap below at ${i * 10}°`)
+    }
+    for (const x of [-0.75, 0, 0.75]) assert.ok(blocked([x, 0, 1]))
+  })
+
   test(`${kind} has closed surfaces with consistent winding`, () => {
     const { vertices, hinges } = aircraft(kind)
     for (const part of [vertices, ...hinges.map((h) => h.vertices)]) {
