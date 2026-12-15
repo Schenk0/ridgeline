@@ -44,6 +44,10 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 
 On a touchscreen, drag to steer. With a gamepad, use the left stick to fly, the bumpers for rudder and the triggers for throttle.
 
+## Read the flight instruments
+
+The yellow wings stay fixed as the horizon moves. Blue is sky and brown is ground. Each ladder mark represents 5° of pitch. Positive pitch means nose up, positive roll means right wing down, and positive yaw rate means the nose is swinging right relative to the aircraft. The compass shows heading. The yellow arc shows the throttle setting.
+
 ## Navigate to a waypoint
 
 Press **M** and drag the map until the white circle is over your destination, or select an airport by its name or runway. Choose **Set waypoint** and press **M** to return to flight. Set another waypoint to replace it, or choose **Clear waypoint** on the map.
