@@ -58,7 +58,7 @@ export const profiles = {
     cruise: 280,
     top: 950,
     stall: 68,
-    rotation: 96,
+    rotation: 90,
     approach: 82,
     thrust: 289000,
     propPower: 0,
@@ -272,6 +272,12 @@ export function forces(
     rudder = mix(rudder, clamp(yawDemand / 0.29, -0.48, 0.48), assist)
   }
 
+  // Ease back on the Blackbird's elevons as the tail approaches the strip.
+  // At 0.16 rad on the mains the tail still has about 30 cm of clearance.
+  if (kind === 'blackbird' && (onGround || f.rotating) && stick.pitch > 0) {
+    const limit = clamp(3 * (0.16 - alpha), 0, p.approachPitchSpeed)
+    elevator = Math.min(elevator, pitchLoad + (limit - f.pitchRate) * 2.5)
+  }
   const surfaces = deflections(kind, elevator, aileron, rudder)
   const { left, right } = surfaces
   const tail = kind === 'blackbird' ? (left + right) / 2 : elevator

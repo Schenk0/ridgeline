@@ -503,7 +503,8 @@ function resetControls() {
     flight.profile.name +
     ' · Aim for ' +
     speedKmh(flight.landingSpeed) +
-    ' km/h or less. Match the slope and ease the descent below 3.2 m/s. Pull up above ' +
+    ' km/h or less. Match the slope and ease the descent below 3.2 m/s. ' +
+    'Reduce power and brake after touchdown. Pull up above ' +
     takeoffTarget(flight.takeoffSpeed) +
     ' to take off.'
   locationSelect.value = startPoint

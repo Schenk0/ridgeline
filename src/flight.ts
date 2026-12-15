@@ -108,7 +108,6 @@ export class Flight {
   private rudder = 0
   private separation = 0
   private stalled = false
-  private rotating = false
   private warning = 0
   surfaces: ReturnType<typeof deflections>
   pitch = 0
@@ -135,6 +134,7 @@ export class Flight {
   gearExtension: number
   alpha = 0
   guided = true
+  rotating = false
   agl = 0
   status: 'flying' | 'landed' | 'crashed' = 'flying'
   reason = ''
@@ -455,10 +455,11 @@ export class Flight {
       return
     }
     if (support.water) return this.crash(support, 'Water impact', this.speed)
-    // A light tail scrape during rotation arrests the pitch before it digs in.
-    if (this.rotating && this.pitchRate > 0 && this.path > support.pitch && support.sink > 0) {
+    // Rotation can put a wheel back on the strip for a step even when
+    // it's already moving away. Resolve the overlap without landing again.
+    if (this.rotating && this.pitchRate > 0 && this.path > support.pitch) {
       if (support.part === 'Tail' && support.sink <= 5.5) {
-        this.pitchRate = 0
+        if (support.sink > 0) this.pitchRate = 0
         this.y = support.height
         return
       }
@@ -479,7 +480,6 @@ export class Flight {
       this.stalled = false
       this.warning = 0
       this.guided = false
-      this.throttle = 0
       this.pitchRate = this.rollRate = 0
       this.alpha = this.pitch - support.pitch
     }
