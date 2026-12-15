@@ -11,6 +11,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      size_report: ${{ steps.build.outputs.size_report }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,6 +36,7 @@ jobs:
           pnpm build
           echo "RIDGELINE_BASE_HTML=$PWD/dist/Ridgeline.html" >> "$GITHUB_ENV"
       - name: Build and check standalone HTML size
+        id: build
         run: pnpm build
       - run: pnpm test
       - name: Save the standalone game
@@ -44,6 +47,40 @@ jobs:
           path: dist/Ridgeline.html
           if-no-files-found: error
           retention-days: 1
+
+  size-comment:
+    needs: check
+    # Keep the comparison visible even if the build exceeded the size limit.
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' && needs.check.outputs.size_report != ''
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    concurrency: size-comment-${{ github.event.pull_request.number }}
+    steps:
+      - name: Update the PR size comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPORT: ${{ needs.check.outputs.size_report }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          latest=$(gh api "$repo/pulls/$PR" --jq .head.sha)
+          if [[ "$latest" != "$HEAD_SHA" ]]; then exit 0; fi
+
+          marker='<!-- ridgeline-bundle-size -->'
+          id=$(gh api --paginate "$repo/issues/$PR/comments" --jq \
+            ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body=$(printf '%s\n%s\n\n[CI run](%s) for %s' "$marker" "$REPORT" "$run" "${HEAD_SHA:0:7}")
+          if [[ -n "$id" ]]; then
+            gh api --silent --method PATCH "$repo/issues/comments/$id" -f body="$body"
+          else
+            gh api --silent --method POST "$repo/issues/$PR/comments" -f body="$body"
+          fi
 
   deploy:
     needs: check

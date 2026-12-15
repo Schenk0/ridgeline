@@ -11,8 +11,10 @@ function kb(bytes) {
 function sizeRow(label, base, current) {
   const delta = current - base
   const sign = delta > 0 ? '+' : ''
-  const percent = (100 * delta / base).toFixed(2)
-  return `| ${label} | ${kb(base)} | ${kb(current)} | ${sign}${kb(delta)} (${sign}${percent}%) |`
+  const percent = 100 * delta / base
+  const digits = delta && Math.abs(percent) < 0.01 ? 4 : 2
+  const [before, after, change] = [base, current, delta].map(n => n.toLocaleString('en-US'))
+  return `| ${label} | ${before} | ${after} | ${sign}${change} | ${sign}${percent.toFixed(digits)}% |`
 }
 
 const license = await readFile('node_modules/gl-matrix/LICENSE.md', 'utf8')
@@ -42,22 +44,23 @@ if (/<link (?!rel="icon" href="data:image\/svg\+xml,)|<script [^>]*src=/.test(ht
 }
 
 const bytes = Buffer.byteLength(html)
-const { RIDGELINE_BASE_HTML, GITHUB_STEP_SUMMARY } = process.env
+const { RIDGELINE_BASE_HTML, GITHUB_STEP_SUMMARY, GITHUB_OUTPUT } = process.env
 if (RIDGELINE_BASE_HTML && GITHUB_STEP_SUMMARY) {
   const base = await readFile(RIDGELINE_BASE_HTML)
   const budget = bytes <= limit ? `${kb(limit - bytes)} remaining` : `${kb(bytes - limit)} over limit`
   const summary = [
     '### Standalone HTML size',
     '',
-    '| File | Base | This PR | Change |',
-    '| --- | ---: | ---: | ---: |',
+    '| File | Before (bytes) | After (bytes) | Change (bytes) | Change (%) |',
+    '| --- | ---: | ---: | ---: | ---: |',
     sizeRow('HTML', base.length, bytes),
     sizeRow('Gzip', gzipSync(base).length, gzipSync(html).length),
     '',
     `**${budget}** · ${limit / 1000} KB uncompressed limit. Gzip is informational.`,
     '',
-  ]
-  await appendFile(GITHUB_STEP_SUMMARY, summary.join('\n'))
+  ].join('\n')
+  await appendFile(GITHUB_STEP_SUMMARY, summary)
+  if (GITHUB_OUTPUT) await appendFile(GITHUB_OUTPUT, `size_report<<EOF\n${summary}EOF\n`)
   console.log(`::notice title=Standalone HTML::${kb(base.length)} → ${kb(bytes)} (${budget})`)
 }
 if (bytes > limit) {

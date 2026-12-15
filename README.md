@@ -99,7 +99,7 @@ Compare repeated runs on the same machine with matching Chromium version, render
 
 ## Contributing
 
-Submit all changes through a [pull request](AGENTS.md#pull-request-workflow). CI runs the tests and builds without deployment credentials. The run summary compares the standalone HTML and gzip sizes with the PR base. The uncompressed file must fit within **500 KB (500,000 bytes)**.
+Submit all changes through a [pull request](AGENTS.md#pull-request-workflow). CI runs the tests and builds without deployment credentials. The run summary compares standalone HTML and gzip sizes with the PR base in bytes and percent. CI updates one comment per PR with the same comparison, except on fork and Dependabot PRs. The uncompressed file must fit within **500 KB (500,000 bytes)**.
 
 When the owner merges into `main`, CI publishes the tested HTML to [Ridgeline](https://ridgeline.schenk.technology/) and verifies the live file.
 
