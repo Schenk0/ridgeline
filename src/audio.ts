@@ -211,7 +211,7 @@ export async function soundscape(
       const burn = smooth(0.53, 0.98, power)
       const jets = jet && running ? (pilot ? 0.72 : 1) : 0
       const pitch = (deep ? 0.42 : 0.58) + spool * (deep ? 0.53 : 0.72)
-      fan(pitch, jets * (deep ? 0.28 : 0.27) * (0.65 + spool), 0.17)
+      fan(pitch, jets * (deep ? 0.16 : 0.15) * (0.65 + spool), 0.17)
       compressor(pitch * 0.91, jets * (deep ? 0.13 : 0.19) * (1 - 0.35 * burn), 0.24)
       exhaust(0.29 + pitch * 0.25, jets * (deep ? 0.61 : 0.78) * (0.12 + power + burn * 0.36))
       rumble(0.32 + pitch * 0.45, jets * (deep ? 0.94 : 0.55) * (0.24 + 0.5 * spool + burn * 0.49))
@@ -268,8 +268,8 @@ export async function soundscape(
           // Stagger the two tire skids as the main wheels take the load.
           hit(skid, t, 0.94 + 0.09 * rollLevel, 0.74 * rollLevel, 0, length)
           hit(skid, t + 0.085, 0.92 + 0.07 * rollLevel, 0.42 * rollLevel, 0.56, length * 0.9)
-          hit(touchdown, t, 1, 0.13 + 0.28 * weight)
-          hit(strut, t + 0.065, 1, 0.04 + 0.14 * weight)
+          hit(touchdown, t, 1, 0.13 + 0.32 * weight)
+          hit(strut, t + 0.035, 1, 0.045 + 0.21 * weight)
           nextSkid = t + length
         }
         if (moving !== gearMoving && !off) gear(t, f.gearDown, !moving)

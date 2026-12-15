@@ -12,11 +12,10 @@ The standalone game embeds short mono MP3 excerpts from the [CC0 1.0](https://cr
 | gust | [Howling wind](https://freesound.org/people/craigsmith/sounds/438861/) | craigsmith |
 | rolling | [Tires starting and stopping on gravel](https://freesound.org/people/UnplugTheFridge/sounds/529225/) | UnplugTheFridge |
 | skid | [Nissan Maxima handbrake turn](https://freesound.org/people/audible-edge/sounds/71741/) | audible-edge |
-| touchdown | [Rubber tire impacts](https://freesound.org/people/DDT197/sounds/445781/) | DDT197 |
-| touchdown | [Airplane tire skid on tarmac](https://freesound.org/people/craigsmith/sounds/479498/) | craigsmith |
-| strut | [Spring oscillation](https://freesound.org/people/Espinho123/sounds/767546/) | Espinho123 |
+| touchdown | [Boeing 737 landing](https://freesound.org/people/courter/sounds/447826/) | courter |
+| strut | [Suspension bumps on rough pavement](https://freesound.org/people/buddhafish/sounds/327717/) | buddhafish |
 | hydraulic, latch | [Airbus A350 gear extension](https://freesound.org/people/Marschal/sounds/787789/) | Marschal |
-| hydraulic, latch | [Hydraulic machinery](https://freesound.org/people/qubodup/sounds/871227/) | qubodup, from a recording by kyles |
+| hydraulic, latch, strut | [Hydraulic machinery](https://freesound.org/people/qubodup/sounds/871227/) | qubodup, from a recording by kyles |
 | latch | [Mechanical lever](https://freesound.org/people/BMacZero/sounds/94127/) | BMacZero |
 | metal | [Metal and glass crash](https://freesound.org/people/magnuswaker/sounds/592388/) | magnuswaker |
 | blast | [Explosion with debris](https://freesound.org/people/craigsmith/sounds/483289/) | craigsmith |
