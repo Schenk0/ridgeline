@@ -944,19 +944,21 @@ function release() {
 function controls() {
   const pressed = (...codes: string[]) => Number(codes.some((code) => keys.has(code)))
   if (pointer === undefined) {
-    input.bank = pressed('KeyD', 'ArrowRight') - pressed('KeyA', 'ArrowLeft')
-    input.pitch = pressed('KeyS', 'ArrowDown') - pressed('KeyW', 'ArrowUp')
+    input.bank = pressed('KeyD', 'ArrowRight', 'Numpad6') - pressed('KeyA', 'ArrowLeft', 'Numpad4')
+    input.pitch = pressed('KeyS', 'ArrowDown', 'Numpad5') - pressed('KeyW', 'ArrowUp', 'Numpad8')
   }
-  input.brake = keys.has('KeyB') || keys.has('Brake')
-  input.yaw = pressed('KeyE') - pressed('KeyQ')
+  input.brake = keys.has('KeyB') || keys.has('Numpad0') || keys.has('Brake')
+  input.yaw = pressed('KeyE', 'Numpad9') - pressed('KeyQ', 'Numpad7')
   input.throttle =
-    pressed('ShiftLeft', 'ShiftRight', 'Equal') - pressed('ControlLeft', 'ControlRight', 'Minus')
+    pressed('ShiftLeft', 'ShiftRight', 'Equal', 'NumpadAdd') -
+    pressed('ControlLeft', 'ControlRight', 'Minus', 'NumpadSubtract')
 }
 window.addEventListener('keydown', (e) => {
   if (busy || panel.open || e.metaKey || e.altKey) return
-  const flightKey = /^(Key[WASDQEB]|Arrow.*|ShiftLeft|ShiftRight|ControlLeft|ControlRight)$/.test(e.code)
+  const numpad = /^Numpad([0456789]|Add|Subtract)$/.test(e.code)
+  const flightKey = numpad || /^(Key[WASDQEBZX]|Arrow.*|(Shift|Control)(Left|Right))$/.test(e.code)
   if (e.ctrlKey) {
-    if (!flightKey || mapView || survey || paused || flight.status === 'crashed') return
+    if (!flightKey || !flightActive()) return
     e.preventDefault()
   }
   if (e.code === 'KeyT' && !survey) {
@@ -985,10 +987,15 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyF') el('screen').click()
     return
   }
-  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
-  if (e.repeat) return
+  // With Num Lock off, keypad keys can also navigate the page or move the throttle slider.
+  if (numpad || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
+  if (e.repeat || (flightKey && !flightActive())) return
   if (flightKey || e.code === 'Minus' || e.code === 'Equal') enableAudio()
   switch (e.code) {
+    case 'KeyZ':
+    case 'KeyX':
+      flight.throttle = e.code === 'KeyZ' ? 1 : 0
+      break
     case 'Digit1':
     case 'Digit2':
     case 'Digit3':
