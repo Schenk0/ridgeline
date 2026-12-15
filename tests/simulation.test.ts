@@ -4,6 +4,7 @@ import { smooth } from '../src/noise.ts'
 import { mat4, vec3 } from 'gl-matrix'
 import { contact } from '../src/landing.ts'
 import { FlightCamera } from '../src/camera.ts'
+import { WingtipTrails } from '../src/trails.ts'
 import { layers } from '../src/overlays.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -553,6 +554,40 @@ test('rolling through inverted and upright costs altitude without back pressure'
     assert.ok(f.y < start && f.climb < 0)
     assert.equal(f.status, 'flying')
   }
+})
+
+test('a roll leaves the earlier wingtip positions behind and loads the rising wing', () => {
+  for (const kind of ['raptor', 'blackbird'] as const) {
+    const f = new Flight(world, 'valley', kind)
+    const trails = new WingtipTrails()
+    fly(f, 0.4, { bank: 1 })
+    trails.record(f, 0.4)
+    const { points } = trails
+    assert.ok(points[3] > points[7], kind)
+    const first = points.slice(0, 12)
+    fly(f, 0.1, { bank: 1 })
+    trails.record(f, 0.5)
+    assert.deepEqual(points.slice(12, 24), first)
+    assert.ok(points[1] > first[1] && points[5] < first[5], kind)
+  }
+})
+
+test('wingtip vapor forms under load and dissipates after unloading', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  const trails = new WingtipTrails()
+  fly(f, 0.1)
+  trails.record(f, 0.1)
+  assert.equal(trails.count, 0)
+  fly(f, 0.6, { pitch: 1 })
+  trails.record(f, 0.7)
+  assert.ok(trails.points[3] > 0 && trails.points[7] > 0)
+  assert.ok(trails.points[9] < 0)
+  vec3.zero(f.loads.lift)
+  trails.record(f, 0.8)
+  assert.ok(trails.count > 1)
+  assert.equal(trails.points[3], 0)
+  trails.record(f, 1.4)
+  assert.equal(trails.count, 0)
 })
 
 test('a flyby tracks the aircraft from one fixed point across an origin wrap, then cuts', () => {

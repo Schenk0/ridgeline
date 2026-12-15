@@ -1,3 +1,4 @@
+import { lifetime, samples } from './trails.ts'
 import { sectorOffset, sectorSize } from './airports.ts'
 import { reliefGLSL } from './relief.ts'
 import { overlayShader } from './overlays.ts'
@@ -1363,57 +1364,83 @@ void main(){
   color=vec4(splash?vec3(.83,.94,1.):vec3(.46,.395,.3),opacity*feather);
 }`
 
-// The first two instances bound the exhaust volumes. The last two are
-// camera-facing strips of condensation bending opposite the turn.
-export const wakeVert =
+export const trailVert =
+  common +
+  `
+uniform vec4 points[${3 * samples}];
+uniform int lastPoint;
+out vec4 plume;
+vec3 position(int i){
+  vec3 p=points[3*i+gl_InstanceID].xyz;
+  // Rebase older samples when the aircraft wraps around the local map.
+  p.xz-=span*round((p.xz-aircraftPos.xz)/span);
+  vec4 drift=points[3*i+2];
+  return p+drift.xyz*(time-drift.w);
+}
+void main(){
+  int i=gl_VertexID/2;
+  float edge=gl_VertexID%2==0?-1.:1.;
+  float birth=points[3*i+2].w;
+  float age=clamp((time-birth)/${lifetime},0.,1.);
+  float density=points[3*i+gl_InstanceID].w;
+  vec3 p=position(i);
+  vec3 tangent=position(min(i+1,lastPoint))-position(max(0,i-1));
+  vec3 axis=cross(eye-p,tangent);
+  axis/=max(length(axis),.0001);
+  float radius=(.092+.25*sqrt(age)+.53*age)*(.68+.32*density);
+  gl_Position=vp*vec4(p+axis*radius*edge,1.);
+  plume=vec4(edge,age,density,birth*105.+121.*float(gl_InstanceID));
+}`
+
+export const trailFrag =
+  common +
+  `
+in vec4 plume;
+out vec4 color;
+void main(){
+  float age=plume.y;
+  // Anchor the breakup to release time so it stays with the shed vapor.
+  vec2 q=vec2(plume.w,plume.x);
+  float curl=noise(q*vec2(.65,.8))-.5;
+  float wisps=noise(q*vec2(2.3,3.8));
+  float spread=smoothstep(.0,.115,age);
+  float x=plume.x+spread*(.54*curl+.18*(wisps-.5));
+  float core=exp(-19.*x*x);
+  float mist=exp(-4.*x*x);
+  float density=plume.z*(1.-smoothstep(.0,1.,age));
+  density*=1.+spread*(.86*curl+.56*(wisps-.5));
+  float opacity=mix(.36*core+.26*mist,.32*mist,sqrt(age));
+  color=vec4(.94,.97,1.,density*opacity*(1.-smoothstep(.72,1.,abs(plume.x))));
+}`
+
+export const exhaustVert =
   common +
   `
 uniform mat4 model;
-uniform vec3 rates;
 out vec3 local;
 flat out vec3 camera;
 flat out float side;
-flat out float vapor;
 void main(){
   side=gl_InstanceID%2==0?1.:-1.;
   bool fast=jet>1.1;
-  if(gl_InstanceID<2){
-    // Outward-wound box. Repeat the last corner for the unused strip vertices.
-    const int strip[14]=int[14](1,0,3,2,6,0,4,1,5,3,7,6,5,4);
-    int id=strip[min(gl_VertexID,13)];
-    local=vec3(float(id&1)*2.-1.,float(id&2)-1.,float(id>>2));
-    vec3 start=fast?vec3(4.27*side,.17,11.32):vec3(.933*side,.061,7.36);
-    float len=.55+2.6*power+(fast?7.4:4.7)*smoothstep(.53,1.04,power);
-    vec3 size=vec3(fast?vec2(1.05):vec2(.88,.52),len);
-    camera=(transpose(mat3(model))*(eye-model[3].xyz)-start)/size;
-    gl_Position=vp*model*vec4(start+local*size,1.);
-    vapor=-1.;
-    return;
-  }
-  float t=float(gl_VertexID/2)/32.;
-  float edge=gl_VertexID%2==0?-1.:1.;
-  vec3 start=fast?vec3(8.35*side,-.05,10.56):vec3(6.74*side,-.12,3.78);
-  vec3 point=start+vec3(0.,rates.z*side*t*1.1,52.*t);
-  point.xy-=vec2(rates.x,rates.y)*t*t*6.;
-  vec3 p=(model*vec4(point,1.)).xyz;
-  vec3 axis=normalize(cross(eye-p,model[2].xyz));
-  gl_Position=vp*vec4(p+axis*(.045+t*.44)*edge,1.);
-  local=vec3(edge,0.,t);
-  vapor=.63*clamp(.65*abs(rates.x)+abs(rates.y)*1.3+.23*abs(rates.z),0.,1.);
+  // Outward-wound box bounding the exhaust volume.
+  const int strip[14]=int[14](1,0,3,2,6,0,4,1,5,3,7,6,5,4);
+  int id=strip[gl_VertexID];
+  local=vec3(float(id&1)*2.-1.,float(id&2)-1.,float(id>>2));
+  vec3 start=fast?vec3(4.27*side,.17,11.32):vec3(.933*side,.061,7.36);
+  float len=.55+2.6*power+(fast?7.4:4.7)*smoothstep(.53,1.04,power);
+  vec3 size=vec3(fast?vec2(1.05):vec2(.88,.52),len);
+  camera=(transpose(mat3(model))*(eye-model[3].xyz)-start)/size;
+  gl_Position=vp*model*vec4(start+local*size,1.);
 }`
-export const wakeFrag =
+export const exhaustFrag =
   common +
   `
 in vec3 local;
 flat in vec3 camera;
 flat in float side;
-flat in float vapor;
 out vec4 color;
 void main(){
-  if(vapor>=0.){
-    color=vec4(.87,.96,1.,vapor*(1.-abs(local.x))*(1.-local.z));
-    return;
-  }
   if(!gl_FrontFacing)discard;
   // Integrate emission from the front face to the exit along the view ray.
   // Local coordinates span [-1,1] across the nozzle and [0,1] downstream.

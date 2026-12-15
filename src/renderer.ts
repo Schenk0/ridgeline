@@ -8,6 +8,7 @@ import { layers, palette } from './overlays.ts'
 import { mat4, vec3 } from 'gl-matrix'
 import { aircraft, spinPropeller } from './aircraft.ts'
 import type { Flight } from './flight.ts'
+import { WingtipTrails } from './trails.ts'
 import * as shader from './shaders.ts'
 import { blockSize, blockIndex, shadeSize, treesPerCell } from './forest.ts'
 import { leafLayers, leafSize, treeMesh } from './canopy.ts'
@@ -140,7 +141,6 @@ export function renderer(gl: WebGL2RenderingContext) {
       time: gl.getUniformLocation(p, 'time'),
       inverse: gl.getUniformLocation(p, 'inverseView'),
       wheels: gl.getUniformLocation(p, 'wheels'),
-      rates: gl.getUniformLocation(p, 'rates'),
       power: gl.getUniformLocation(p, 'power'),
       jet: gl.getUniformLocation(p, 'jet'),
       model: gl.getUniformLocation(p, 'model'),
@@ -199,7 +199,11 @@ export function renderer(gl: WebGL2RenderingContext) {
   const rocks = program(shader.rockVert, shader.rockFrag)
   const cover = program(shader.groundCoverVert, shader.groundCoverFrag)
   const impact = program(shader.impactVert, shader.impactFrag)
-  const wake = program(shader.wakeVert, shader.wakeFrag)
+  const exhaust = program(shader.exhaustVert, shader.exhaustFrag)
+  const trails = new WingtipTrails()
+  const vapor = program(shader.trailVert, shader.trailFrag)
+  const trailPoints = gl.getUniformLocation(vapor.p, 'points[0]')
+  const lastPoint = gl.getUniformLocation(vapor.p, 'lastPoint')
   const plane = program(shader.planeVert, shader.planeFrag)
   const propAngle = gl.getUniformLocation(plane.p, 'propAngle')
   let bladeAngle = 0,
@@ -705,6 +709,7 @@ export function renderer(gl: WebGL2RenderingContext) {
   gl.depthFunc(gl.LEQUAL)
   return {
     camera,
+    trails,
     vp,
     map(view: MapCamera, world: World) {
       drawMap ??= prepareMap()
@@ -989,13 +994,19 @@ export function renderer(gl: WebGL2RenderingContext) {
         height = gl.drawingBufferHeight
       function effects(pixelScale: number) {
         if (jet && !crash) {
-          use(wake)
-          gl.uniform3f(wake.rates, -f.right[1], f.pitchRate, f.rollRate)
-          gl.uniformMatrix4fv(wake.model, false, model)
+          use(exhaust)
+          gl.uniformMatrix4fv(exhaust.model, false, model)
           gl.enable(gl.BLEND)
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
           gl.depthMask(false)
-          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 66, 4)
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, 2)
+          if (trails.count > 1) {
+            use(vapor)
+            gl.uniform4fv(trailPoints, trails.points, 0, trails.count * 12)
+            gl.uniform1i(lastPoint, trails.count - 1)
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, trails.count * 2, 2)
+          }
           gl.depthMask(true)
           gl.disable(gl.BLEND)
         }
