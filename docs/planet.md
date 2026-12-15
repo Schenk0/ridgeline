@@ -4,13 +4,18 @@ Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` on the local
 
 ## Explore seed 458
 
+- Under **3D terrain**, start with **Alpine valley**. Look north along the glacial trough, then use **Ground** to descend to the valley floor. Compare **Highest summit** with **Island arc** to see how ridges and volcanic vents shape the skyline.
 - Choose **Explore → Meandering river**. Turn on **Sediment paths** to see how much material crossed each reach during erosion. At close zoom, arrows point downstream. Select **Erosion** to see where material settled.
 - At **Fjord coast**, check **Show earlier terrain** and compare **After weathering** with **After ice**. Watch the sea enter the valley. Uncheck the box to see rivers and lakes.
 - Try **Dissected plateau**, **Limestone hills** and **Folded ridges**. Switch between **Bedrock** and **Roughness** to compare the underlying rock with the shape of the land.
 - Visit **Open plains** and **Dry steppe**. Read the height range across a 10 km disk, then compare it with a mountain belt.
 - At **Island arc**, select **Show earlier terrain → Initial terrain**. The islands disappear, leaving the marked summit about 4 km underwater. **Plates** shows the motion, **Uplift & sinking** the displacement and **Elevation** the result.
 
-Drag or use the arrow keys to rotate. Scroll, pinch or press **+** and **−** to zoom. Click or tap to inspect a cell, press **Esc** to clear it and use **1–9** to switch layers. **R** returns to the whole globe. The Explore menu finds examples in the generated data, so its choices vary with the seed.
+Drag or use the arrow keys to move. Scroll, pinch or press **+** and **−** to zoom. Click or tap to inspect a point, press **Esc** to clear it and use **1–9** to switch layers. **R** returns to the whole globe. The Explore menu finds examples in the generated data, so its choices vary with the seed.
+
+**3D** or **T** tilts the camera around the selected point or the center of the map. Shift-drag or right-drag to look around. The bottom controls also turn left and right (**Q/E**), face north and look up or down (**W/S**). **Ground** or **G** switches between an aerial view and an eye about 2 m above the surface. Click the ground in the distance before descending to move there. Over water the camera stays above the waterline.
+
+**Surface** and **Elevation** show the same detailed geometry. The process maps, arrows, sediment paths and earlier stages return to an overhead view of the regional simulation. The inspector separates the local ground or water surface at a picked point from the height of the regional cell. The planet statistics refer to the regional grid.
 
 ## A snapshot of moving plates
 
@@ -57,4 +62,12 @@ A final routing pass finds new outlets on the changed terrain. **Drainage** show
 
 The four earlier terrain stages reconstruct heights from the same fields used in generation. They are ordered operations, with no measured geological ages. Surface colors reuse the same moisture field for comparison. **Roughness** measures the highest minus lowest visible elevation within 5 km of a land cell, including the surface of nearby water. Shading uses this range to keep texture subtle on plains.
 
-Cells are roughly 1–2 km across. A coastal valley or cliff belt can span many cells. Individual rock towers, river cross sections and tight cutoffs need finer terrain. The inspector reads the nearest cell. The renderer interpolates between samples. These approximations are designed for the globe explorer and have yet to be tested in flight.
+## From orbit to the ground
+
+The radius is roughly one twentieth of Earth's. Heights are in metres and keep their mountain-scale relief. The global cells are roughly 1–2 km across. As the overhead map narrows from 128 to 70 km across its longer side, the renderer blends in a [local mesh](../src/landscape.ts). It rebuilds only the visible neighborhood. The seed and 3D position on the sphere determine the fine features, including at the edges of the six faces.
+
+The mesh samples 769 × 769 points at rest and 257 × 257 while moving. In perspective the outer rows spread out toward the horizon. At maximum zoom the overhead map covers 80 m along its longer side, about 11 cm per sample. The center of the tilted mesh then samples roughly every 28 cm. These are rendering choices for the offline viewer. They describe sampling density, not the accuracy of the geological model.
+
+Slope steers successive bands of erosion detail. Narrow divides survive above the snowline. Exposed sandstone forms ledges, dissolution leaves limestone pinnacles and high volcanic summits can develop a vent. Roughness, ice and rock type control the strength of the detail, so open plains keep gentle grades. The [river surface](../src/riverSurface.ts) follows the regional network and its displaced bends. Estimated widths, smaller bends and interpolated water levels shape the channel and banks. Lakes and rivers still drain according to the regional grid. Local detail does not rerun flow, ice or sediment transport.
+
+The finest views add grass, stones and [trees](../src/groundCover.ts) according to local moisture, slope, elevation and temperature. They are visual scenery. The planet explorer remains separate from the flight and collision models.

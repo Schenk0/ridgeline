@@ -1,5 +1,33 @@
+import { landscape, type CloseView } from './landscape.ts'
 import { type Planet, type Vector } from './geology.ts'
 import { radius } from './sphere.ts'
+
+const overlays = `vec3 elevationColor(float h){
+  if(h<0.)return mix(vec3(.055,.105,.27),vec3(.28,.74,.85),smoothstep(-5600.,0.,h));
+  vec3 low=mix(vec3(.15,.39,.255),vec3(.855,.786,.45),smoothstep(0.,1200.,h));
+  vec3 high=mix(vec3(.69,.35,.187),vec3(1.),smoothstep(2550.,5300.,h));
+  return mix(low,high,smoothstep(1150.,2600.,h));
+}
+
+vec3 lines(vec3 c,vec3 p,float px){
+  if(grid){
+    vec2 gridPos=vec2(atan(p.x,p.z),asin(clamp(p.y,-1.,1.)))*(6./3.14159265);
+    vec2 line=abs(fract(gridPos+.5)-.5)/max(fwidth(gridPos),vec2(.0001));
+    c=mix(c,vec3(.78,.91,1.),.31*(1.-smoothstep(.0,1.1,min(line.x,line.y))));
+  }
+  if(faults){
+    // Interpolate signed distances only in the contact band. Farther away,
+    // a change of nearest neighbor can also flip the sign.
+    vec4 geo=texture(geology,p);
+    vec4 id=texture(ids,p);
+    float dist=geo.z <= 1.65 ? abs(geo.w) : geo.z;
+    dist/=max(px*.001,.00028);
+    vec3 stroke=id.y<3.5?vec3(1.,.33,.23):id.y<5.5?vec3(.20,.95,1.):vec3(1.,.82,.22);
+    c=mix(c,vec3(.025,.038,.06),.84*(1.-smoothstep(1.3,2.7,dist)));
+    c=mix(c,stroke,1.-smoothstep(.73,1.61,dist));
+  }
+  return c;
+}`
 
 const vertex = `#version 300 es
 void main(){
@@ -49,12 +77,7 @@ vec3 surface(float h, float wet, float lat, float grain) {
   land=mix(land,vec3(.85,.89,.93),smoothstep(3210.,3830.,cold));
   return mix(vec3(.78,.765,.535),land,smoothstep(0.,55.,h))+.088*grain;
 }
-vec3 elevation(float h){
-  if(h<0.)return mix(vec3(.055,.105,.27),vec3(.28,.74,.85),smoothstep(-5600.,0.,h));
-  vec3 low=mix(vec3(.15,.39,.255),vec3(.855,.786,.45),smoothstep(0.,1200.,h));
-  vec3 high=mix(vec3(.69,.35,.187),vec3(1.),smoothstep(2550.,5300.,h));
-  return mix(low,high,smoothstep(1150.,2600.,h));
-}
+${overlays}
 float ground(vec3 p){
   vec4 terrain=texture(relief,p);
   if(stage==0)return terrain.x;
@@ -111,7 +134,7 @@ void main(){
     }
     if(level<0.)c+=vec3(.07,.1,.125)*pow(max(0.,dot(normal,normalize(sun+vec3(0,0,1)))),29.);
   }else if(layer==1){
-    c=elevation(h);
+    c=elevationColor(h);
   }else if(layer==2){
     float hue=id.x*2.399963;
     c=.56+.32*cos(hue+vec3(0.,2.0944,4.1888));
@@ -151,31 +174,14 @@ void main(){
     float shore=1.-smoothstep(0.,1.1,abs(level)/max(1.,fwidth(level)));
     c=mix(c,vec3(.95,.99,.96),.55*shore);
   }
-  if(grid){
-    vec2 gridPos=vec2(atan(p.x,p.z),asin(clamp(p.y,-1.,1.)))*(6./3.14159265);
-    vec2 line=abs(fract(gridPos+.5)-.5)/max(fwidth(gridPos),vec2(.0001));
-    c=mix(c,vec3(.78,.91,1.),.31*(1.-smoothstep(.0,1.1,min(line.x,line.y))));
-  }
-  if(faults){
-    // Interpolate signed distances only in the contact band. Farther away,
-    // a change of nearest neighbor can also flip the sign.
-    float dist=geo.z <= 1.65 ? abs(geo.w) : geo.z;
-    dist/=max(px,.29);
-    vec3 stroke=id.y<3.5?vec3(1.,.33,.23):id.y<5.5?vec3(.20,.95,1.):vec3(1.,.82,.22);
-    c=mix(c,vec3(.025,.038,.06),.84*(1.-smoothstep(1.3,2.7,dist)));
-    c=mix(c,stroke,1.-smoothstep(.73,1.61,dist));
-  }
+  c=lines(c,p,px*1000.);
   vec3 air=vec3(.33,.64,.98)*(.75+.33*light);
   c=mix(c,air,pow(1.-z,3.)*(layer==0?.93:.5));
   c+=vec3(.10,.19,.28)*pow(1.-z,1.8);
   color=vec4(c,1.-.6*smoothstep(1.-aa,1.+aa,r));
 }`
 
-export type View = { frame: number[], scale: number, layer: number, faults: boolean, stage: number, grid: boolean }
-
-export function globe(canvas: HTMLCanvasElement) {
-  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: false })
-  if (!gl) throw Error('Enable WebGL 2 to explore the planet.')
+function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
   const program = gl.createProgram()!
   for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
     const shader = gl.createShader(type)!
@@ -186,6 +192,15 @@ export function globe(canvas: HTMLCanvasElement) {
   }
   gl.linkProgram(program)
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program)!)
+  return program
+}
+
+export type View = { frame: number[], scale: number, layer: number, faults: boolean, stage: number, grid: boolean }
+
+export function globe(canvas: HTMLCanvasElement) {
+  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: false })
+  if (!gl) throw Error('Enable WebGL 2 to explore the planet.')
+  const program = compile(gl,vertex,fragment)
   gl.useProgram(program)
   const uniform = (name: string) => gl.getUniformLocation(program, name)
   const maps = ['relief', 'geology', 'ids', 'processes'].map((name, unit) => {
@@ -198,8 +213,14 @@ export function globe(canvas: HTMLCanvasElement) {
     gl.uniform1i(uniform(name), unit)
     return texture
   })
+  let local: ReturnType<typeof landscape> | undefined
+  let planet: Planet
+  let streams: Int32Array
   return {
-    upload(world: Planet) {
+    upload(world: Planet, main: Int32Array) {
+      planet = world
+      streams = main
+      local?.upload(world, main)
       const { grid: { size }, height, base, crust, moisture, distance, uplift, flow, plate, kind } = world
       // Interpolate signed lake depths across shores. On a bank the
       // value is negative by the height of the ground above that lake.
@@ -211,7 +232,7 @@ export function globe(canvas: HTMLCanvasElement) {
           const j = world.grid.neighbors[8 * i + d]
           if (world.lakeDepth[j]) level = Math.max(level, height[j] + world.lakeDepth[j])
         }
-        if (level > -Infinity) depth[i] = Math.min(0, level - height[i])
+        depth[i] = level > -Infinity ? Math.min(0, level - height[i]) : -16000
       }
       const count = size * size
       const data = new Float32Array(count * 4)
@@ -246,7 +267,18 @@ export function globe(canvas: HTMLCanvasElement) {
         }
       }
     },
-    draw(view: View) {
+    pick(x: number, y: number) {
+      return local?.pick(x, y)
+    },
+    draw(view: View, close?: CloseView) {
+      if (close) {
+        if (!local) {
+          local = landscape(gl, compile, overlays)
+          local.upload(planet, streams)
+        }
+        if (close.opacity === 1) return local.draw(view, close)
+      }
+      gl.useProgram(program)
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.uniform2f(uniform('viewport'), canvas.width, canvas.height)
       gl.uniform1f(uniform('scale'), view.scale)
@@ -256,6 +288,7 @@ export function globe(canvas: HTMLCanvasElement) {
       gl.uniform1i(uniform('grid'), Number(view.grid))
       gl.uniform1i(uniform('stage'), view.stage)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
+      if (close) local!.draw(view, close)
     },
   }
 }

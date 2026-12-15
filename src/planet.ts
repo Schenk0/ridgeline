@@ -1,6 +1,7 @@
-import { contact, generatePlanet, rock, rockTypes, velocity, type Planet } from './geology.ts'
+import { channelProjection } from './riverSurface.ts'
+import { contact, generatePlanet, rock, rockTypes, velocity, type Planet, type Vector } from './geology.ts'
 import { globe, orientation, unproject } from './globe.ts'
-import { clamp } from './noise.ts'
+import { clamp, smooth } from './noise.ts'
 import { cellAt, radius } from './sphere.ts'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#planet')!
@@ -22,6 +23,11 @@ const stages = [
   'Weathering opens gaps along fractures in sandstone and limestone.',
   'Ice deepens valleys. Seawater floods the cuts it can reach. Rivers and lakes come next.',
 ]
+const terrain = document.querySelector<HTMLButtonElement>('#tilt')!
+const orbit = document.getElementById('orbit')!
+const ground = document.querySelector<HTMLButtonElement>('#ground')!
+const scaleBar = document.getElementById('scale')!
+const hint = document.getElementById('hint')!
 const clear = document.getElementById('clear')!
 const descriptions = [
   'Mountain belts rise where continents meet. Rivers cut valleys into the uplifted rock.',
@@ -37,9 +43,9 @@ const descriptions = [
 const names = [
   'Plate interior', 'Continental collision', 'Coastal subduction', 'Island arc',
   'Continental rift', 'Spreading ridge', 'Transform fault', 'River mouth', 'Lake',
-  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river',
+  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit',
 ]
-const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15
+const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17
 const explanations = [
   'Far from active margins, inherited crust and weathering account for most of the relief.',
   'Two continental margins push together. The crust thickens into a broad mountain belt.',
@@ -57,6 +63,8 @@ const explanations = [
   'An older mountain belt left tilted layers. Water cuts the softer beds more easily, leaving parallel ridges.',
   'Water dissolves limestone along cracks. As the gaps widen, isolated hills survive between the valleys.',
   'On gentle slopes the river eats into the outer bank. Slower water deposits sediment on the inside of a bend.',
+  'Glaciers cut through an uplifted range. Look up the valley to see the ridge crests and snowfields.',
+  'The highest summit in the regional grid. Inspect a point to compare the detailed surface with its regional elevation.',
 ]
 const keys = [
   [],
@@ -73,13 +81,16 @@ const loads = [['#efaf52', '0.1 km³+'], ['#ff7848', '1 km³+'], ['#fff0ac', '10
 const boundaries = [['#ff5440', 'Converging'], ['#38f0ff', 'Diverging'], ['#ffd138', 'Sliding']]
 const format = (n: number) => (Math.round(n) || 0).toLocaleString('en-US')
 const metres = (h: number) => format(h) + ' m'
-const degrees = (a: number) => (Math.abs(a) * 180 / Math.PI).toFixed(1) + '°'
+const degrees = (a: number) => (Math.abs(a) * 180 / Math.PI).toFixed(picked ? 4 : 1) + '°'
 const home = { lon: 2.45, lat: 0.055, zoom: 1 }
 const camera = { ...home }
+let tilt = 0, bearing = 0
+let picked: Vector | undefined
+let sample: { height: number, water: boolean } | undefined
 let world: Planet
 let renderer: ReturnType<typeof globe>
 let layer = 0, selected = -1, scale = 1, frame = orientation(camera.lon, camera.lat)
-let sites: number[] = []
+let sites: number[] = [], destination = -1
 type Network = ReturnType<typeof channels>
 let streams: Network, transport: Network
 let stats: string[][][] = []
@@ -177,6 +188,7 @@ function summarize() {
   }
   for (let i = 0; i < height.length; i++) {
     if (!ocean[i]) {
+      if (!lakeDepth[i]) consider(summit, i, height[i])
       if (flow[i] > 140 && !lakeDepth[i] && receiver[i] === world.sedimentReceiver[i] && !ocean[receiver[i]]) {
         const { drift } = world
         const shift = Math.hypot(drift[3 * i], drift[3 * i + 1], drift[3 * i + 2])
@@ -218,20 +230,36 @@ function summarize() {
       }
     }
     const k = kind[i]
+    if ((k === contact.collision || k === contact.subduction) && !lakeDepth[i] && Math.abs(y[i]) < .58
+        && height[i] > 1700 && height[i] < 3300 && uplift[i] > 800) {
+      consider(alpine, i, relief[i] * (1 + glacial[i] / 250) / (1 + Math.abs(height[i] - 2500) / 500))
+    }
     if (k === contact.transform && distance[i] < 1.5) consider(k, i, shear[i])
     if (k === contact.rift && base[i] > 0) consider(k, i, -uplift[i])
     if (k === contact.ridge && base[i] < -2500 && height[i] < 0 && distance[i] < 2) consider(k, i, uplift[i])
     if (k === contact.arc && base[i] < -2500) consider(k, i, Math.min(height[i], uplift[i]))
     if (k === contact.collision || k === contact.subduction) consider(k, i, Math.min(height[i], uplift[i]))
   }
-  features.length = 1
+  features.replaceChildren(features.options[0])
+  const landscapes = document.createElement('optgroup')
+  landscapes.label = '3D terrain'
+  for (const index of [alpine, fjord, summit, plateau, limestone, contact.arc, meander, steppe]) {
+    if (sites[index] !== -1) landscapes.append(new Option(names[index], 't' + index))
+  }
+  const maps = document.createElement('optgroup')
+  maps.label = 'Geography'
   sites.forEach((site, i) => {
-    if (site !== -1) features.add(new Option(names[i], String(i)))
+    if (site !== -1 && i < alpine) maps.append(new Option(names[i], String(i)))
   })
+  features.append(landscapes, maps)
 }
 
 function inspect(i: number) {
   if (!world) return
+  if (i < 0) {
+    destination = -1
+    picked = sample = undefined
+  }
   selected = i
   const { grid: { x, y, z }, plate, kind, height, crust, uplift, erosion, base, flow } = world
   clear.hidden = i < 0
@@ -245,7 +273,7 @@ function inspect(i: number) {
     name.textContent = step ? stage.selectedOptions[0].text : 'Planet overview'
     location.textContent = radius + ' km radius · ' + format(radius * 2 * Math.PI) + ' km around'
   } else {
-    const site = sites.indexOf(i)
+    const site = destination >= 0 ? destination : sites.indexOf(i)
     const feature = site >= 0 ? site
       : world.lakeDepth[i] >= 1 ? lake
       : world.ocean[i] && world.glacial[i] > 200 && height[i] + world.glacial[i] > 0 ? fjord
@@ -255,9 +283,12 @@ function inspect(i: number) {
       : Math.abs(uplift[i]) > 50 || world.distance[i] < 5 ? kind[i] : contact.interior
     name.textContent = names[feature]
     if (layer < 6) description = explanations[feature]
-    location.textContent = degrees(Math.asin(y[i])) + (y[i] < 0 ? ' S' : ' N') + '  ·  '
-      + degrees(Math.atan2(x[i], z[i])) + (x[i] < 0 ? ' W' : ' E')
-    values = [['Plate ' + (plate[i] + 1), crust[i] > 0.5 ? 'Continental' : 'Oceanic']]
+    const [lonX, lat, lonZ] = picked ?? [x[i], y[i], z[i]]
+    location.textContent = degrees(Math.asin(lat)) + (lat < 0 ? ' S' : ' N') + '  ·  '
+      + degrees(Math.atan2(lonX, lonZ)) + (lonX < 0 ? ' W' : ' E')
+    values = []
+    if (!step && sample) values.push([sample.water ? 'Water surface' : 'Ground here', metres(sample.height)])
+    values.push(['Plate ' + (plate[i] + 1), crust[i] > 0.5 ? 'Continental' : 'Oceanic'])
     if (!step && (!world.ocean[i] || world.glacial[i])) {
       values.push(['Bedrock', rockTypes[world.bedrock[i]]], ['Moisture index', world.moisture[i].toFixed(2)])
     }
@@ -274,13 +305,16 @@ function inspect(i: number) {
       if (world.sedimentOut[i] >= 1 && (sediment.checked || layer === 7 || feature === meander)) {
         values.push([world.ocean[i] ? 'To sea' : 'Transported', (world.sedimentOut[i] / 1000).toFixed(3) + ' km³'])
       }
-      values.push(['Final height', metres(height[i])])
+      values.push(['Cell height', metres(height[i])])
       if (!world.ocean[i]) values.push(['Relief in 10 km', metres(world.relief[i])])
       if (world.lakeDepth[i] >= 1) values.push(['Lake depth', metres(world.lakeDepth[i])])
       if (!world.ocean[i]) values.push(['Catchment', format(flow[i]) + ' km²'])
     }
   }
   if (sediment.checked) description = 'Sediment carried by rivers draining at least 100 km² during erosion. Some rivers changed course afterward.'
+  document.getElementById('title')!.textContent = step ? stage.selectedOptions[0].text
+    : tilt && layer === 0 && destination >= 0 ? names[destination]
+    : buttons[layer].querySelector('span')!.textContent
   document.getElementById('description')!.textContent = step ? stages[step - 1] : description
   document.getElementById('values')!.replaceChildren(...values.flatMap(([label, value]) => {
     const term = document.createElement('dt'), data = document.createElement('dd')
@@ -297,10 +331,14 @@ function visibleLayer() {
 }
 
 function updateLayers() {
+  if (before.checked || layer > 1 || sediment.checked || arrows.checked) tilt = bearing = 0
+  terrain.setAttribute('aria-pressed', String(!!tilt))
+  marks.hidden = !!tilt
+  orbit.hidden = !tilt
+  hint.textContent = tilt ? 'Drag to move  ·  Shift-drag to look around' : 'Drag to rotate  ·  Scroll to zoom  ·  Click to inspect'
   buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === visibleLayer())))
   stage.hidden = !before.checked
   sediment.disabled = before.checked
-  document.getElementById('title')!.textContent = before.checked ? stage.selectedOptions[0].text : buttons[layer].querySelector('span')!.textContent
   const key = [...keys[visibleLayer()], ...(faults.checked ? boundaries : [])]
   if (sediment.checked && !before.checked) key.push(...loads)
   document.getElementById('legend')!.replaceChildren(...key.map(([color, label]) => {
@@ -371,16 +409,10 @@ function vectors() {
 // junctions fixed to the main channel and removes grid corners at close zoom.
 function drawChannels({ groups, main, receiver }: Network, width: number, height: number) {
   const cargo = sediment.checked
-  const { drift, grid: { area } } = world
   const directions = new Path2D()
+  const position = channelProjection(world, main, receiver, frame)
   function coordinate(i: number, axis: number) {
-    const offset = (drift[3 * i] * frame[axis] + drift[3 * i + 1] * frame[axis + 1]
-      + drift[3 * i + 2] * frame[axis + 2]) * 0.38 * Math.sqrt(area[i]) / radius
-    const a = main[i], b = receiver[i]
-    const center = project(i, axis)
-    const smoothed = a < 0 || b < 0 || world.lakeDepth[i] >= 1 ? center
-      : (project(a, axis) + 4 * center + project(b, axis)) / 6
-    return (axis ? height : width) / 2 + (axis ? -scale : scale) * (smoothed + offset)
+    return (axis ? height : width) / 2 + (axis ? -scale : scale) * position(i, axis)
   }
   for (const [group, reaches] of groups.entries()) {
     ctx.beginPath()
@@ -389,7 +421,8 @@ function drawChannels({ groups, main, receiver }: Network, width: number, height
       const j = receiver[i]
       if (project(i, 6) < 0 || project(j, 6) < 0) continue
       const x = coordinate(i, 0), y = coordinate(i, 3)
-      if (x < -60 || x > width + 60 || y < -60 || y > height + 60) continue
+      const pad = 5 * scale / radius
+      if (x < -pad || x > width + pad || y < -pad || y > height + pad) continue
       const u = coordinate(j, 0), v = coordinate(j, 3)
       const a = main[i] < 0 ? i : main[i], b = receiver[j] < 0 ? j : receiver[j]
       // Thin out downstream arrows and hide them at globe scale.
@@ -421,24 +454,52 @@ function drawChannels({ groups, main, receiver }: Network, width: number, height
   }
 }
 
-function draw() {
+const rad = Math.PI / 180
+const unitScale = () => Math.min(canvas.clientWidth * .466, canvas.clientHeight * .416)
+const zoomForSpan = (metres: number) => radius * 1000 * Math.max(canvas.clientWidth, canvas.clientHeight) / (metres * unitScale())
+const closest = 80
+let local = false, settle = 0, queued = 0
+
+function draw(moving = false) {
   if (!world || !canvas.clientWidth) return
   const { clientWidth: width, clientHeight: height } = canvas
   const ratio = canvas.width / width
-  scale = Math.min(width * 0.466, height * 0.416) * camera.zoom
+  scale = unitScale() * camera.zoom
   frame = orientation(camera.lon, camera.lat)
-  renderer.draw({ frame, scale: scale * ratio, layer: visibleLayer(), faults: faults.checked, stage: before.checked ? Number(stage.value) : 0, grid: grid.checked })
+  const span = Math.max(width, height) * radius * 1000 / scale
+  const opacity = !before.checked && layer <= 1 ? smooth(128000, 70000, span) : 0
+  local = opacity > 0
+  const point: Vector | undefined = selected < 0 ? undefined : picked ?? [world.grid.x[selected], world.grid.y[selected], world.grid.z[selected]]
+  renderer.draw({ frame, scale: scale * ratio, layer: visibleLayer(), faults: faults.checked,
+    stage: before.checked ? Number(stage.value) : 0, grid: grid.checked },
+    local ? { span, tilt, bearing, opacity, moving, selected: picked } : undefined)
+  scaleBar.hidden = !!tilt || camera.zoom < 2
+  if (!scaleBar.hidden) {
+    const metresPerPixel = span / Math.max(width, height)
+    const limit = Math.min(115, width / 4) * metresPerPixel
+    const unit = 10 ** Math.floor(Math.log10(limit))
+    const distance = (limit / unit >= 5 ? 5 : limit / unit >= 2 ? 2 : 1) * unit
+    scaleBar.style.width = distance / metresPerPixel + 'px'
+    scaleBar.textContent = distance < 1000 ? distance + ' m' : distance / 1000 + ' km'
+  }
+  if (tilt) {
+    ground.setAttribute('aria-pressed', String(span < closest + 1))
+    document.getElementById('north')!.textContent = Math.round(((bearing / rad % 360) + 360) % 360) + '°'
+    return
+  }
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
   ctx.clearRect(0, 0, width, height)
-  const screenX = (i: number) => width / 2 + scale * project(i, 0)
-  const screenY = (i: number) => height / 2 - scale * project(i, 3)
-  if (!before.checked && (sediment.checked || layer === 5 || (layer === 0 && camera.zoom > 2))) {
+  if (!before.checked && (sediment.checked || layer === 5 || (layer === 0 && camera.zoom > 2 && opacity < 1))) {
+    if (!sediment.checked && layer === 0) ctx.globalAlpha = 1 - opacity
     drawChannels(sediment.checked ? transport : streams, width, height)
+    ctx.globalAlpha = 1
   }
   if (arrows.checked) vectors()
-  if (selected !== -1 && project(selected, 6) > 0) {
+  if (point) {
+    const dot = (offset: number) => frame[offset] * point[0] + frame[offset+1] * point[1] + frame[offset+2] * point[2]
+    if (dot(6) <= 0) return
     ctx.beginPath()
-    ctx.arc(screenX(selected), screenY(selected), 7, 0, Math.PI * 2)
+    ctx.arc(width / 2 + scale * dot(0), height / 2 - scale * dot(3), 7, 0, Math.PI * 2)
     ctx.lineWidth = 5
     ctx.strokeStyle = '#0a0d13ce'
     ctx.stroke()
@@ -448,29 +509,99 @@ function draw() {
   }
 }
 
+function movedCamera() {
+  clearTimeout(settle)
+  if (queued) return
+  queued = requestAnimationFrame(() => {
+    queued = 0
+    draw(true)
+    if (local) settle = window.setTimeout(draw, 140)
+  })
+}
+
 function resize() {
   const ratio = Math.min(2, window.devicePixelRatio)
   canvas.width = marks.width = Math.round(canvas.clientWidth * ratio)
   canvas.height = marks.height = Math.round(canvas.clientHeight * ratio)
+  camera.zoom = Math.min(camera.zoom, zoomForSpan(closest))
+  if (tilt) camera.zoom = Math.max(camera.zoom, zoomForSpan(56000))
   draw()
 }
 
 function turn(dx: number, dy: number) {
-  camera.lon -= dx / scale
-  camera.lat = clamp(camera.lat + dy / scale, -Math.PI / 2, Math.PI / 2)
-  draw()
+  const x = dx * Math.cos(bearing) - dy * Math.sin(bearing)
+  const y = dy * Math.cos(bearing) + dx * Math.sin(bearing)
+  camera.lon -= x / (scale * Math.max(.025, Math.cos(camera.lat)))
+  camera.lat = clamp(camera.lat + y / scale, -Math.PI / 2, Math.PI / 2)
+  movedCamera()
 }
-const maxZoom = 12
-function zoom(factor: number) {
-  camera.zoom = clamp(camera.zoom * factor, 0.78, maxZoom)
-  draw()
+function look(yaw: number, pitch: number) {
+  bearing += yaw * rad
+  tilt = clamp(tilt + pitch * rad, 12 * rad, (camera.zoom >= zoomForSpan(closest) ? 118 : 88) * rad)
+  movedCamera()
+}
+function zoom(factor: number, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
+  const nextZoom = clamp(camera.zoom * factor, .78, zoomForSpan(closest))
+  if (tilt && nextZoom === zoomForSpan(closest) && camera.zoom < nextZoom) tilt = 87 * rad
+  if (nextZoom < camera.zoom) tilt = Math.min(tilt, 88 * rad)
+  const next = unitScale() * nextZoom
+  const p = at(x, y)
+  const u = (x - canvas.clientWidth / 2) / next
+  const v = (canvas.clientHeight / 2 - y) / next
+  if (!tilt && p && u*u+v*v < 1 && (factor > 1 || camera.zoom >= 3)) {
+    const w = Math.sqrt(1 - u*u - v*v)
+    const lat = Math.asin(clamp(p[1] / Math.hypot(v, w), -1, 1)) - Math.atan2(v, w)
+    camera.lat = clamp(lat, -Math.PI / 2, Math.PI / 2)
+    camera.lon = Math.atan2(p[0], p[2]) - Math.atan2(u, w * Math.cos(camera.lat) - v * Math.sin(camera.lat))
+  }
+  camera.zoom = nextZoom
+  if (tilt && camera.zoom < zoomForSpan(56000)) {
+    tilt = bearing = 0
+    updateLayers()
+  } else movedCamera()
 }
 function reset() {
   Object.assign(camera, home)
-  inspect(-1)
+  tilt = bearing = 0
+  selected = -1
+  updateLayers()
 }
+function centerSelection() {
+  if (selected < 0) return
+  const [x, y, z] = picked ?? [world.grid.x[selected], world.grid.y[selected], world.grid.z[selected]]
+  camera.lon = Math.atan2(x, z)
+  camera.lat = Math.asin(y)
+}
+terrain.onclick = () => {
+  if (!world) return
+  bearing = 0
+  if (tilt) {
+    tilt = 0
+    updateLayers()
+    return
+  }
+  centerSelection()
+  camera.zoom = Math.max(camera.zoom, zoomForSpan(12500))
+  arrows.checked = sediment.checked = false
+  overlays = { faults: false, arrows: false }
+  tilt = (camera.zoom >= zoomForSpan(closest) ? 87 : 62) * rad
+  choose(layer === 1 ? 1 : 0, false)
+}
+ground.onclick = () => {
+  const down = camera.zoom < zoomForSpan(closest + 1)
+  if (down && picked) centerSelection()
+  camera.zoom = zoomForSpan(down ? closest : 3400)
+  tilt = (down ? 87 : 62) * rad
+  draw()
+}
+document.getElementById('west')!.onclick = () => look(-20, 0)
+document.getElementById('east')!.onclick = () => look(20, 0)
+document.getElementById('north')!.onclick = () => look(-bearing/rad, 0)
+document.getElementById('rise')!.onclick = () => look(0, -8)
+document.getElementById('lower')!.onclick = () => look(0, 8)
 const pointers = new Map<number, { x: number, y: number }>()
 let moved = 0
+canvas.oncontextmenu = e => e.preventDefault()
 canvas.onpointerdown = e => {
   if (!world) return
   canvas.setPointerCapture(e.pointerId)
@@ -482,51 +613,59 @@ canvas.onpointermove = e => {
   if (!p) return
   const dx = e.offsetX - p.x, dy = e.offsetY - p.y
   moved += Math.hypot(dx, dy)
-  if (pointers.size === 1) turn(dx, dy)
-  else {
+  if (pointers.size === 1) {
+    if (tilt && (e.shiftKey || e.buttons === 2)) look(dx*.32,-dy*.25)
+    else turn(dx, dy)
+  } else {
     const q = [...pointers.values()].find(r => r !== p)!
     const prev = Math.hypot(q.x - p.x, q.y - p.y)
-    if (prev > 0) zoom(Math.hypot(q.x - e.offsetX, q.y - e.offsetY) / prev)
+    if (prev > 0) zoom(Math.hypot(q.x - e.offsetX, q.y - e.offsetY) / prev, (q.x+p.x)/2, (q.y+p.y)/2)
   }
   p.x = e.offsetX
   p.y = e.offsetY
 }
 canvas.onpointerup = e => {
   if (!pointers.delete(e.pointerId) || moved > 5) return
-  const p = at(e.offsetX, e.offsetY)
+  const ratio = canvas.width / canvas.clientWidth
+  const hit = local ? renderer.pick(e.offsetX*ratio, e.offsetY*ratio) : undefined
+  const p = hit ? unproject(frame, hit.x, hit.y) : tilt ? undefined : at(e.offsetX, e.offsetY)
+  destination = -1
+  sample = hit
+  picked = p
   inspect(p ? cellAt(world.grid.size, ...p) : -1)
 }
 canvas.onpointercancel = e => pointers.delete(e.pointerId)
 canvas.onwheel = e => {
   e.preventDefault()
   const factor = Math.exp(-clamp(e.deltaY * (e.deltaMode ? 0.05 : 0.0016), -0.5, 0.5))
-  const p = at(e.offsetX, e.offsetY)
-  // Keep the point under the pointer fixed on zoom-in by solving the
-  // inverse projection for the new camera latitude and longitude.
-  if (p && factor > 1 && camera.zoom < maxZoom) {
-    const next = scale * Math.min(factor, maxZoom / camera.zoom)
-    const u = (e.offsetX - canvas.clientWidth / 2) / next
-    const v = (canvas.clientHeight / 2 - e.offsetY) / next
-    const w = Math.sqrt(Math.max(0, 1 - u * u - v * v))
-    const lat = Math.asin(clamp(p[1] / Math.hypot(v, w), -1, 1)) - Math.atan2(v, w)
-    camera.lat = clamp(lat, -Math.PI / 2, Math.PI / 2)
-    camera.lon = Math.atan2(p[0], p[2]) - Math.atan2(u, w * Math.cos(camera.lat) - v * Math.sin(camera.lat))
-  }
-  zoom(factor)
+  zoom(factor, e.offsetX, e.offsetY)
 }
 buttons.forEach((b, i) => b.onclick = () => choose(i))
 for (const input of [faults, arrows, grid, before, stage, sediment]) input.onchange = updateLayers
 features.onchange = () => {
   if (!features.value) return
-  const index = Number(features.value), i = sites[index]
+  const close = features.value.startsWith('t')
+  const index = Number(features.value.replace('t', '')), i = sites[index]
   const { x, y, z } = world.grid
   camera.lon = Math.atan2(x[i], z[i])
   camera.lat = Math.asin(y[i])
-  camera.zoom = index === meander ? 12 : index >= plain ? 5.5 : 2.5
+  tilt = bearing = 0
+  picked = sample = undefined
+  if (close) {
+    const [span, pitch] = index === meander ? [3600, 41]
+      : index === alpine || index === fjord ? [10200, 76]
+      : index === summit ? [9650, 68]
+      : index === contact.arc ? [7400, 50] : [5400, 59]
+    tilt = pitch * rad
+    camera.zoom = zoomForSpan(span)
+    arrows.checked = false
+    overlays = { faults: false, arrows: false }
+  } else camera.zoom = index === meander ? 12 : index >= plain ? 5.5 : 2.5
   sediment.checked = false
   selected = i
+  destination = index
   const water = index === river || index === lake
-  if (index >= plain) choose(0, false)
+  if (close || index >= plain) choose(0, false)
   else choose(water ? 5 : index === contact.transform ? 2 : index === contact.arc ? 0 : 4, !water)
   features.value = ''
   canvas.focus({ preventScroll: true })
@@ -540,7 +679,12 @@ document.onkeydown = e => {
   const key = e.key
   if (e.altKey || e.ctrlKey || e.metaKey) return
   if (/^[1-9]$/.test(key)) choose(Number(key) - 1)
-  else if (key === 'Escape') inspect(-1)
+  else if (key.toLowerCase() === 't') terrain.click()
+  else if (tilt && key.toLowerCase() === 'g') ground.click()
+  else if (tilt && ['q', 'w', 'e', 's'].includes(key.toLowerCase())) {
+    const k = key.toLowerCase()
+    look(k === 'q' ? -15 : k === 'e' ? 15 : 0, k === 'w' ? 6 : k === 's' ? -6 : 0)
+  } else if (key === 'Escape') inspect(-1)
   else if (key === 'r' || key === 'R') reset()
   else if (key === '+' || key === '=') zoom(1.25)
   else if (key === '-') zoom(0.8)
@@ -563,8 +707,9 @@ function generate(value: number) {
     try {
       renderer ??= globe(canvas)
       world = generatePlanet(value, world?.grid)
-      renderer.upload(world)
       summarize()
+      renderer.upload(world, streams.main)
+      tilt = bearing = 0
       selected = -1
       Object.assign(camera, home)
       updateLayers()

@@ -38,6 +38,7 @@
           </select>
           <svg viewBox="0 0 24 24"><path d="m6 10 6 6 6-6"/></svg>
         </label>
+        <button id="tilt" title="View terrain in 3D (T)" aria-label="View terrain in 3D" aria-pressed="false">3D</button>
         <button id="fit" title="Reset view (R)" aria-label="Reset view">
           <svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg>
         </button>
@@ -49,6 +50,15 @@
         </button>
       </div>
       <div id="legend"></div>
+      <div id="scale" hidden></div>
+      <div id="orbit" hidden>
+        <button id="ground" title="Switch between eye level and aerial view (G)" aria-pressed="false">Ground</button>
+        <button id="west" aria-label="Rotate left" title="Rotate left (Q)">↶</button>
+        <button id="north" aria-label="Face north" title="Face north">N</button>
+        <button id="east" aria-label="Rotate right" title="Rotate right (E)">↷</button>
+        <button id="rise" aria-label="Look down" title="Look down (S)">↓</button>
+        <button id="lower" aria-label="Look up" title="Look up (W)">↑</button>
+      </div>
       <p id="hint">Drag to rotate<span>Scroll to zoom</span>Click to inspect</p>
       <div id="status" role="status" hidden></div>
       <noscript>Enable JavaScript and WebGL 2 to inspect this 320 km radius globe.</noscript>

@@ -1,0 +1,693 @@
+import { groundCover } from './groundCover.ts'
+import { rock, type Planet, type Vector } from './geology.ts'
+import type { View } from './globe.ts'
+import { radius } from './sphere.ts'
+import { riverMap } from './riverSurface.ts'
+import { random, smooth } from './noise.ts'
+
+const R = radius * 1000
+
+// The map and the oblique view share one height field. Only its sampling
+// density varies with zoom. The grid and the orbit use metres.
+const common = `
+precision highp float;
+precision highp int;
+precision highp samplerCube;
+precision highp sampler3D;
+precision highp sampler2D;
+uniform mat3 frame;
+uniform vec2 viewport;
+uniform float span, tilt, bearing, inner;
+uniform int side;
+const float R=${R}.;
+uniform sampler3D grain;
+uniform samplerCube relief, geology, processes, beds, ids;
+uniform sampler2D groundMap, materialMap;
+vec3 direction(vec2 xy){
+  vec2 u=xy/R;
+  return frame*vec3(u,sqrt(max(0.,1.-dot(u,u))));
+}
+// A single continuous mesh. Spread the perimeter progressively toward
+// the horizon in perspective, keeping the center at full resolution.
+vec2 offset(vec2 node){
+  vec2 q=node/float(side-1)*2.-1.;
+  if(tilt==0.)return q*span*.505;
+  vec2 t=max(vec2(0.),(abs(q)-inner)/(1.-inner));
+  return q*span*1.35+sign(q)*(exp2(t*log2(1.+60000./span))-1.)*span*t;
+}
+float unpackHeight(vec3 rgb){
+  return dot(rgb,255.*vec3(256.,1.,1./256.))-32768.;
+}
+vec4 field(vec3 q){
+  vec3 t=fract(q);
+  return textureLod(grain,(floor(q)+t*t*(3.-2.*t)+.5)/64.,0.)*2.-1.;
+}
+// Rotate and stretch successive octaves to avoid recurring axes.
+const mat3 twist=mat3(.00,.80,.60, -.80,.36,-.48, -.60,-.48,.64);
+`
+
+const triangle = `#version 300 es
+void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}`
+
+const buildGround = `#version 300 es
+${common}
+uniform sampler2D rivers;
+uniform float riverSpan;
+layout(location=0) out vec4 surface;
+layout(location=1) out vec4 material;
+// Short wavelets aligned across the gradient. Interpolating phases from
+// all eight lattice corners lets a gully bend without sliding over the
+// ground. The gradient from each band steers the smaller tributaries.
+vec2 flutes(vec3 q,vec3 across){
+  ivec3 cell=ivec3(floor(q));
+  vec3 f=fract(q),w=f*f*(3.-2.*f);
+  vec2 result=vec2(0.);
+  for(int i=0;i<8;i++){
+    ivec3 dx=(ivec3(i)>>ivec3(0,1,2))&1;
+    vec3 k=mix(1.-w,w,vec3(dx));
+    float phase=texelFetch(grain,(cell+dx)&63,0).x*6.2831853;
+    float a=dot(across,f-vec3(dx))*8.+phase;
+    result+=k.x*k.y*k.z*vec2(sin(a),cos(a));
+  }
+  return result;
+}
+float incision(vec3 p,vec3 pt,float stepSize,float strength){
+  vec3 east=normalize(cross(abs(p.y)<.98?vec3(0,1,0):vec3(1,0,0),p));
+  vec3 north=cross(p,east);
+  vec3 dx=east*(460./R),dy=north*(460./R);
+  vec3 rise=east*(textureLod(relief,p+dx,0.).x-textureLod(relief,p-dx,0.).x)
+           +north*(textureLod(relief,p+dy,0.).x-textureLod(relief,p-dy,0.).x);
+  vec3 grad=twist*(rise/920.),up=twist*p;
+  float amplitude=.63*strength*smoothstep(.02,.38,length(grad));
+  float width=1320.,cut=0.;
+  for(int i=0;i<6;i++){
+    if(width<stepSize*2.)break;
+    vec3 axis=cross(up,grad);
+    axis*=inversesqrt(dot(axis,axis)+.001);
+    vec2 wave=flutes(pt/width,axis);
+    float gain=amplitude*smoothstep(2.,6.,width/stepSize);
+    cut+=gain*wave.x*width/8.;
+    grad+=axis*gain*wave.y;
+    amplitude*=.84;
+    width*=.46;
+  }
+  return cut;
+}
+vec3 packHeight(float h){
+  float n=floor((h+32768.)*256.);
+  return vec3(floor(n/65536.),mod(floor(n/256.),256.),mod(n,256.))/255.;
+}
+void main(){
+  vec2 node=gl_FragCoord.xy-.5;
+  vec2 xy=offset(node);
+  float stepSize=max(.15,length(offset(node+1.)-xy)*.707);
+  vec3 p=direction(xy), point=twist*(R*p);
+  vec4 rock=texture(beds,p);
+  rock.z=min(1.,rock.z*2.);
+  vec4 changes=texture(processes,p);
+  float rough=smoothstep(35.,950.,changes.x);
+  float alpine=smoothstep(500.,2500.,changes.x);
+  float ice=smoothstep(15.,370.,changes.y);
+  float carved=smoothstep(30.,415.,changes.z);
+  // Displace contacts in world space before interpolation. A fjord can
+  // have little headlands and side inlets even between two regional cells.
+  vec4 hill=field(point/1100.);
+  vec4 spur=field(twist*point/390.+hill.xyz*.33);
+  vec4 ledge=field(point/132.+spur.xyz*.47);
+  vec3 warp=(hill.xyz*152.+spur.xyz*57.+ledge.xyz*15.)*(1.-.7*alpine);
+  vec3 site=normalize(p+warp/R);
+  vec4 base=texture(relief,site);
+  float h=base.x;
+  vec4 geo=texture(geology,site);
+  // Round the joins between adjacent regional cells. Use the same
+  // axes on both sides of a cube edge, even at the poles.
+  float softened=0.;
+  for(int i=0;i<3;i++){
+    vec3 d=vec3(0.);
+    d[i]=325./R;
+    softened+=texture(relief,site+d).x+texture(relief,site-d).x;
+  }
+  h=mix(h,softened/6.,.89*smoothstep(40.,430.,h)*(1.-smoothstep(-230.,0.,geo.y)));
+  float wet=base.w;
+  float coast=1.-smoothstep(10.,260.,abs(h));
+
+  float mountain=alpine*(.4+.6*smoothstep(60.,1500.,h));
+  float reliefGain=1.1+rough*47.+mountain*112.;
+  float cliffs=rough*rock.x, karst=rock.y*(.23+.77*carved);
+  float dry=(1.-smoothstep(.07,.27,wet))*(1.-rough);
+  // Hard crests emerge where tilted beds intersect the surface. In
+  // limestone the residuals stand above depressions along intersecting joints.
+  float rib=field(vec3(point.xz/1280.,dot(point,vec3(.32,.54,-.22))/245.+hill.z*.64)).x;
+  float joint=min(abs(spur.x+.18*ledge.y),abs(spur.z-.21*ledge.x));
+  float block=smoothstep(.08,.50,joint+hill.y*.22+.067*ledge.z);
+  h+=rock.w*rough*91.*(.45-abs(rib));
+  h+=karst*(72.+141.*wet)*(block*(.81+.50*hill.w+.32*spur.y)-.23);
+  h+=cliffs*(76.*(smoothstep(-.25,.17,spur.y+.25*ledge.w)-.5));
+  // Strata form broad benches alternating with sharp breaks of slope.
+  float stratum=h+.055*dot(point,vec3(1.,-.7,-.5))+16.*hill.x;
+  h-=cliffs*(9.*sin(stratum*.092)+2.4*sin(stratum*.24));
+  // Alpine crests and volcanic ribs branch at progressively finer
+  // scales. Sheltered glacial floors and old lowlands keep a low grade.
+  float ridges=rough*(1.-.6*ice);
+  float crest=.34-abs(hill.w+.27*spur.y+.11*ledge.y);
+  float peak=hill.x*.32+crest+spur.w*.24;
+  float gain=reliefGain*(1.-.65*ice);
+  h+=gain*mix(.55*hill.x+.24*spur.y,peak,ridges);
+  h+=rock.z*mountain*85.*(.32-abs(spur.x+.22*ledge.z));
+  if(rough>.001) h+=incision(p,point,stepSize,(.41*rough+.63*mountain)*(1.-.42*ice));
+  // Resistant rock survives along intersecting divides. Give high
+  // mountains much sharper crests than grassy foothills, with hanging
+  // cirques cut into the flanks rather than noise on the valley floor.
+  float massif=smoothstep(2300.,5300.,base.x)*smoothstep(250.,1500.,changes.x);
+  vec4 ridge=field(point/2260.+.14*hill.xyz+.037*spur.xyz);
+  float spine=abs(ridge.y+.28*hill.z+.135*spur.y+.033*ledge.w);
+  float saddle=abs(ridge.w-.22*hill.w+.085*spur.z);
+  float headwall=1.-smoothstep(.0,.48,spine);
+  h+=massif*(360.-min(1300.,spine*1180.+saddle*620.)-260.*headwall*smoothstep(.3,.72,saddle));
+  // A local summit in volcanic rock marks a possible vent. Scour the
+  // center and build an irregular lip into its existing volcanic cone.
+  if(rock.z>.5){
+    float vent=texture(beds,site).z+.046*ledge.x+.073*spur.y;
+    h+=smoothstep(.54,.72,vent)*123.-smoothstep(.70,.905,vent)*426.;
+  }
+  // Nearly level, arid basins support asymmetric wind ripples.
+  float sand=dry*smoothstep(-.1,.55,hill.y)*(1.-coast);
+  float dune=dot(point,vec3(.011,.005,-.026))+.74*spur.x+.28*ledge.y;
+  h+=sand*(2.5*sin(dune)+.7*sin(2.*dune+.74));
+  vec3 q=point*.0049+hill.xyz*.90+spur.xyz*.50+ledge.xyz*.13;
+  float scar=0., amp=1., lengthScale=205.;
+  for(int j=0;j<8;j++){
+    if(lengthScale<stepSize*.52)break;
+    vec4 n=field(q);
+    float band=mix(n.y*.62, .32-abs(n.x),ridges);
+    scar+=band*amp*smoothstep(.52,1.8,lengthScale/stepSize);
+    amp*=.49-.10*abs(n.y);
+    q=twist*q*2.08+n.zwx*.26;
+    lengthScale*=.48;
+  }
+  h+=scar*(.60+gain*.17+cliffs*13.+karst*16.+coast*4.5);
+  h+=coast*(4.*ledge.z+1.6*spur.x);
+  // Interpolation of signed depth recovers the level of a lake even
+  // between the last flooded sample and the first dry bank.
+  float lake=geo.y==0.?0.:max(0.,base.x+geo.y);
+  float water=max(0.,lake);
+  vec2 st=xy/riverSpan+.5;
+  vec4 river=texture(rivers,st);
+  float fade=1.-smoothstep(.28,.50,max(abs(st.x-.5),abs(st.y-.5)));
+  if(tilt==0.)fade=1.;
+  fade*=smoothstep(-4.,2.,base.x);
+  float bank=river.g*fade;
+  float channel=river.r*fade;
+  if(bank>0. || channel>0.){
+    float level=dot(river.ba,vec2(256.,1.))*63.75;
+    float valley=mix(h,level+1.5+ledge.x*.65+scar*.6,bank);
+    h=mix(valley,level-1.6,channel);
+    if(channel>.5)water=max(water,level);
+  }
+  float depth=water-h;
+  float flooded=max(step(0.,depth),channel);
+  // Keep the river surface continuous, including across antialiased banks.
+  surface=vec4(packHeight(max(h,water)),flooded);
+  material=vec4(packHeight(h).xy,clamp(wet+.1*spur.x+.07*ledge.x+.15*bank,0.,1.),bank);
+}`
+
+const cameraShader = `
+float heightAt(ivec2 node){
+  return unpackHeight(texelFetch(groundMap,clamp(node,ivec2(0),ivec2(side-1)),0).rgb);
+}
+vec2 forward(){ return vec2(sin(bearing),cos(bearing)); }
+vec3 position(vec2 xy, float h){
+  return vec3(xy,h-dot(xy,xy)/(2.*R));
+}
+// Orbit the central sample. Raise the eye on steep slopes so zooming
+// into an escarpment cannot put it inside the rock.
+vec3 eye(out float aim){
+  float focus=heightAt(ivec2(side/2));
+  float approach=smoothstep(80.,290.,span);
+  float back=.86*span*sin(tilt)*approach;
+  vec2 foot=-forward()*back;
+  vec2 node=(foot/(1.35*span)+1.)*.5*float(side-1);
+  ivec2 ij=ivec2(floor(node));
+  float floorH=max(max(heightAt(ij),heightAt(ij+ivec2(1,0))),
+    max(heightAt(ij+ivec2(0,1)),heightAt(ij+1)))-dot(foot,foot)/(2.*R);
+  float z=max(focus+.86*span*cos(tilt)*approach,floorH+2.);
+  aim=mix(tilt,atan(back,z-focus),approach);
+  return vec3(foot,z);
+}
+vec3 viewDir(vec2 ndc, float aim){
+  vec2 f=forward(), d=ndc*.5*viewport/(.86*max(viewport.x,viewport.y));
+  return normalize(vec3(f*(sin(aim)+d.y*cos(aim))+vec2(f.y,-f.x)*d.x,d.y*sin(aim)-cos(aim)));
+}
+vec4 project(vec3 pos,vec3 origin,float aim){
+  if(tilt==0.)return vec4(pos.xy*(2.*max(viewport.x,viewport.y)/span)/viewport,0.,1.);
+  vec3 v=pos-origin;
+  vec2 f=forward();
+  float along=dot(v.xy,f), depth=along*sin(aim)-v.z*cos(aim);
+  vec2 plane=vec2(dot(v.xy,vec2(f.y,-f.x)),along*cos(aim)+v.z*sin(aim));
+  float near=max(.35,span*.0006);
+  return vec4(plane*(1.72*max(viewport.x,viewport.y)/viewport),depth-2.*near,depth);
+}
+`
+// Short clumps in the near field. Project a fixed world lattice onto the
+// local tangent plane, preserving centimetres by subtracting the origin.
+const grass = `#version 300 es
+${common}
+${cameraShader}
+uniform vec3 originTile;
+out vec3 blade;
+void main(){
+  gl_Position=vec4(2.,2.,2.,1.);
+  vec3 up=abs(frame[2]);
+  vec3 a,b;
+  if(up.y>max(up.x,up.z)){a=vec3(1,0,0);b=vec3(0,0,1);}
+  else if(up.x>up.z){a=vec3(0,1,0);b=vec3(0,0,1);}
+  else {a=vec3(1,0,0);b=vec3(0,1,0);}
+  mat2 projection=mat2((a*frame).xy,(b*frame).xy);
+  vec2 root=vec2(dot(originTile,a),dot(originTile,b))*4.;
+  vec2 plant=floor(root)+vec2(gl_InstanceID%132-66,gl_InstanceID/132-66);
+  vec4 r=texelFetch(grain,ivec3(ivec2(plant)&63,21),0);
+  vec2 xy=((plant+1.74*r.xy-root)*.25)*inverse(projection);
+  vec2 st=xy/(span*2.7)+.5;
+  vec2 node=st*float(side-1);
+  ivec2 ij=ivec2(floor(node));
+  vec2 uv=(node+.5)/float(side);
+  if(textureLod(groundMap,uv,0.).a>.03)return;
+  float h=heightAt(ij);
+  vec2 diff=vec2(heightAt(ij+ivec2(1,0)),heightAt(ij+ivec2(0,1)))-h;
+  float cold=h+4500.*pow(abs(frame[2].y),3.);
+  if(h<.2 || cold>3100. || length(diff)>.17)return;
+  float wet=textureLod(materialMap,uv,0.).b;
+  float patchiness=field((originTile+frame*vec3(xy,0.))*.5).y;
+  float height=(.075+.28*r.z*r.z)*smoothstep(.0,.32,wet+.23*patchiness)
+      *smoothstep(-.8,.24,patchiness+.67*r.x-.29)
+      *(1.-smoothstep(6.,19.,length(xy)))*(1.-smoothstep(80.,160.,span));
+  if(height<.02)return;
+  int i=gl_VertexID%3;
+  float angle=float(gl_VertexID/3)*2.39996+r.w*6.28;
+  vec3 shape=texelFetch(grain,ivec3(ivec2(plant)&63,gl_VertexID/3),0).xyz;
+  vec2 dir=vec2(cos(angle),sin(angle));
+  float t=float(i==2);
+  vec2 tip=dir*(t*shape.z*.70+(float(i)-.5)*.094)+vec2(.20,.04)*t+(shape.xy-.5)*.41;
+  h+=dot(diff,fract(node));
+  vec3 pos=position(xy+height*tip,h+height*(t*(.41+.55*shape.x)-.13));
+  float aim;
+  vec3 origin=eye(aim);
+  gl_Position=project(pos,origin,aim);
+  blade=mix(vec3(.69,.584,.268),vec3(.25,.408,.168),smoothstep(.15,.64,wet-.12*r.z)*(1.-smoothstep(1600.,3150.,cold)));
+  blade*=mix(.54,1.24,t)*(.68+r.z*.37+.27*dir.y+.25*shape.y);
+}`
+const straw = `#version 300 es
+precision highp float;
+in vec3 blade;
+out vec4 color;
+void main(){color=vec4(blade,1.);}`
+
+const mesh = `#version 300 es
+${common}
+${cameraShader}
+out vec3 local, normal;
+out vec2 sampleNode;
+out float shade, distanceToEye;
+const vec2 lightDir=vec2(-.8,.6);
+void main(){
+  ivec2 ij=ivec2(gl_VertexID%side,gl_VertexID/side);
+  vec2 node=vec2(ij);
+  sampleNode=node/float(side-1);
+  vec2 xy=offset(node);
+  float h=heightAt(ij);
+  local=vec3(xy,h);
+  float aim;
+  vec3 origin=eye(aim);
+  vec3 pos=position(xy,h);
+  gl_Position=project(pos,origin,aim);
+  distanceToEye=length(pos-origin);
+  vec2 spacing=offset(node+.5)-offset(node-.5);
+  vec2 rise=vec2(heightAt(ij+ivec2(1,0))-heightAt(ij-ivec2(1,0)),
+    heightAt(ij+ivec2(0,1))-heightAt(ij-ivec2(0,1)));
+  vec2 slope=.5*rise/spacing;
+  normal=normalize(vec3(-slope+xy/R,1.));
+  // Local horizon toward the sun plus a short ambient occlusion baseline.
+  float horizon=0.,r=1.6;
+  for(int i=0;i<13;i++){
+    ivec2 near=ij+ivec2(round(r*lightDir));
+    vec2 delta=offset(vec2(near))-xy;
+    if(any(lessThan(near,ivec2(0)))||any(greaterThanEqual(near,ivec2(side))))break;
+    float dist=length(delta);
+    horizon=max(horizon,(heightAt(near)-h)/dist-dist/(2.*R));
+    r*=1.53;
+  }
+  float cavity=heightAt(ij+ivec2(5,0))+heightAt(ij-ivec2(5,0))
+              +heightAt(ij+ivec2(0,5))+heightAt(ij-ivec2(0,5))-4.*h;
+  shade=(1.-.86*smoothstep(.57,.98,horizon))*(1.-.33*smoothstep(.1,2.4,cavity/(5.*spacing.x)));
+}`
+
+const paint = (colors: string) => `#version 300 es
+${common}
+in vec3 local, normal;
+in vec2 sampleNode;
+in float shade, distanceToEye;
+uniform bool picking, elevation, grid, faults;
+uniform float opacity;
+uniform vec3 selected, originTile;
+out vec4 color;
+${colors}
+void main(){
+  if(picking){
+    vec2 v=floor(sampleNode*65534.+.5);
+    color=vec4(floor(v/256.),mod(v,256.))/255.;
+    return;
+  }
+  vec3 p=direction(local.xy);
+  vec3 point=twist*(R*p);
+  vec2 uv=(sampleNode*float(side-1)+.5)/float(side);
+  vec4 props=texture(materialMap,uv);
+  float water=texture(groundMap,uv).a;
+  float h=local.z;
+  float bed=unpackHeight(vec3(props.rg,0.))+.5;
+  float wet=props.b;
+  vec3 n=normalize(normal);
+  vec3 sun=normalize(vec3(-.8,.60,.81));
+  float stepSize=max(.001,max(length(dFdx(local)),length(dFdy(local))));
+  vec4 rock=texture(beds,p);
+  rock.z=min(1.,rock.z*2.);
+  vec4 coarse=field(point/68.);
+  vec4 grainy=field(twist*point/19.+coarse.xyz*.38);
+  vec4 small=field(point/5.8+grainy.xyz*.21);
+  vec4 grit=field(twist*point/1.5);
+  vec4 speck=field(point/.41);
+  vec4 detail=coarse*.33+grainy*.31*(1.-smoothstep(8.,40.,stepSize))
+     +small*.34*(1.-smoothstep(2.,11.,stepSize))
+     +grit*.24*(1.-smoothstep(.6,3.,stepSize))
+     +speck*.22*(1.-smoothstep(.12,.75,stepSize));
+  float slope=1.-n.z;
+  float cold=h+4500.*pow(abs(p.y),3.)+215.*detail.x+93.*coarse.x;
+  float snow=smoothstep(2970.,3400.,min(5190.,cold)-6000.*slope+270.*n.y);
+  float bare=smoothstep(.052,.227,slope+detail.z*.063);
+  float edge=smoothstep(0.,6.,h);
+  float damp=wet+.093*detail.x+.043*coarse.x;
+  vec3 grass=mix(vec3(.77,.573,.352),vec3(.69,.647,.404),smoothstep(.00,.27,damp));
+  grass=mix(grass,vec3(.34,.50,.23),smoothstep(.18,.56,damp));
+  grass=mix(grass,vec3(.17,.356,.185),smoothstep(.55,1.,damp));
+  grass=mix(grass,vec3(.53,.473,.315),smoothstep(1570.,3040.,cold));
+  grass=mix(vec3(.855,.777,.53),grass,edge);
+  float grove=smoothstep(.43,.88,damp+.17*coarse.x+.14*detail.y)
+    *(1.-smoothstep(1730.,2760.,cold))*(1.-bare)*edge;
+  grass=mix(grass,vec3(.089,.223,.126)+detail.y*.15,grove);
+  grass+=.106*detail.y+.041*detail.x;
+  float bar=(1.-smoothstep(1000.,2600.,h))*smoothstep(.86,1.,props.a)*smoothstep(.06,.68,detail.y+.47*coarse.x+.22);
+  grass=mix(grass,vec3(.692,.587,.425)+detail.y*.18,bar*.84);
+  // Bedding shows through the talus on steep walls.
+  vec3 cliff=mix(vec3(.44,.398,.359),vec3(.663,.357,.199),rock.x);
+  cliff=mix(cliff,vec3(.559,.558,.511),rock.y);
+  cliff=mix(cliff,vec3(.267,.247,.233),rock.z);
+  float strata=h+dot(point,vec3(.04,.053,-.08))+coarse.x*4.+grainy.x;
+  vec2 layers=field(vec3(strata*.12,point.xy/146.)).xy;
+  cliff+=detail.z*.16+layers.x*(.045+.08*rock.x)*(1.-smoothstep(5.,40.,stepSize));
+  vec3 land=mix(grass,cliff,max(bare,.62*smoothstep(2560.,3200.,cold)));
+  land=mix(land,vec3(.90,.945,.995)+.047*detail.x,snow);
+  vec3 blockFace=vec3(point.xy+15.*coarse.xy,h);
+  vec3 cracks=field(blockFace/7.).xyz*(1.-smoothstep(3.,16.,stepSize));
+  land+=.082*cracks.x*bare;
+  n=normalize(n+vec3(detail.xy*(.07+.22*bare+.17*grove),0.)+.19*bare*cracks);
+  if(stepSize<.35){
+    // Offset from the camera tile keeps small stones and duff fixed underfoot.
+    vec3 fine=originTile+frame*vec3(local.xy,-dot(local.xy,local.xy)/(2.*R));
+    vec4 soil=field(fine*4.), pebble=field(fine*16.+soil.xyz*.42);
+    vec4 dust=field(fine*64.);
+    float stone=smoothstep(.22,.46,soil.y+.22*pebble.w+.1*dust.x);
+    float amount=(1.-smoothstep(.04,.31,stepSize))*(1.-snow*.8);
+    float grainScale=1.-smoothstep(.005,.028,stepSize);
+    float cover=smoothstep(-.36,.42,soil.z*.4+detail.x+grit.y*.18);
+    vec3 dirt=mix(vec3(.466,.336,.225),land,cover*.57+.38);
+    dirt=mix(dirt,vec3(.496,.436,.369),stone*(.4+bare*.45));
+    dirt+=.089*soil.x+.096*pebble.x+.16*dust.z*grainScale;
+    land=mix(land,dirt,amount);
+    n=normalize(n+amount*(.18*soil.xyz+.27*pebble.xyz+.21*dust.xyz*grainScale));
+  }
+  float diffuse=max(0.,dot(n,sun))*shade;
+  vec3 c=land*(vec3(.39,.443,.555)*(.60+.40*shade)+vec3(1.,.945,.84)*(.99*diffuse));
+  float depth=max(.0,h-bed);
+  vec3 blue=mix(vec3(.11,.54,.56),vec3(.046,.27,.374),smoothstep(0.,42.,depth));
+  blue=mix(blue,vec3(.025,.123,.23),smoothstep(65.,840.,depth));
+  blue=mix(blue,vec3(.19,.465,.485),.8*props.a);
+  vec3 ripples=vec3(point.xy,point.z*.54);
+  float glint=field(ripples*vec3(.39,.91,.72)).x*.065+field(ripples*vec3(1.,3.,1.)).y*.064;
+  blue+=detail.z*.035+glint*(1.-smoothstep(.32,3.,stepSize));
+  blue+=.23*vec3(.76,.87,.94)*(1.-smoothstep(.0,1.4,depth))*edge;
+  c=mix(c,blue*(.65+.35*shade),smoothstep(.1,.86,water));
+  if(elevation)c=elevationColor(mix(h,bed,water))*(.74+.37*diffuse);
+  if(grid||faults)c=lines(c,p,stepSize);
+  if(tilt>0.){
+    float haze=1.-exp(-distanceToEye/38500.);
+    c=mix(c,vec3(.553,.716,.896),haze);
+    c=mix(c,vec3(.81,.878,.929),smoothstep(.82,.995,max(abs(sampleNode.x-.5),abs(sampleNode.y-.5))*2.));
+    float d=length((selected-p)*R)/max(.1,distanceToEye/(.86*max(viewport.x,viewport.y)));
+    c=mix(c,vec3(.11,.088,.047),1.-smoothstep(2.,3.,abs(d-7.)));
+    c=mix(c,vec3(1.,.79,.27),1.-smoothstep(1.,2.,abs(d-7.)));
+  }
+  color=vec4(c,opacity);
+}`
+
+const sky = `#version 300 es
+${common}
+${cameraShader}
+out vec4 color;
+void main(){
+  float aim;
+  eye(aim);
+  vec3 look=viewDir(gl_FragCoord.xy*2./viewport-1.,aim);
+  float daylight=pow(max(0.,dot(look,normalize(vec3(-.8,.60,.81)))),12.);
+  vec3 atmosphere=mix(vec3(.81,.878,.929),vec3(.16,.42,.734),smoothstep(-.08,.44,look.z));
+  color=vec4(atmosphere+daylight*.23,1.);
+}`
+
+export type CloseView = {
+  span: number, tilt: number, bearing: number, opacity: number, moving: boolean, selected?: Vector
+}
+
+// A regular index buffer also serves the stretched grid at the horizon.
+// Restart the strip at each row to avoid diagonals across the patch.
+function strips(side: number) {
+  const elements = new Uint32Array((side * 2 + 1) * (side - 1))
+  let j = 0
+  for (let y = 0; y < side - 1; y++) {
+    for (let x = 0; x < side; x++) {
+      elements[j++] = y * side + x
+      elements[j++] = (y + 1) * side + x
+    }
+    elements[j++] = 0xffffffff
+  }
+  return elements
+}
+
+type Compiler = (gl: WebGL2RenderingContext, vs: string, fs: string) => WebGLProgram
+
+export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors: string) {
+  const bake = compile(gl, triangle, buildGround)
+  const render = compile(gl, mesh, paint(colors))
+  const air = compile(gl, triangle, sky)
+  const meadow = compile(gl, grass, straw)
+  const cover = groundCover(gl, compile, common + cameraShader)
+  for (const program of [bake, render, air, meadow, cover.program]) {
+    gl.useProgram(program)
+    const samplers = ['relief', 'geology', 'ids', 'processes', 'beds', 'rivers', 'grain', 'groundMap', 'materialMap']
+    samplers.forEach((name, unit) => gl.uniform1i(gl.getUniformLocation(program, name), unit))
+  }
+  function texture(unit: number, target: number, wrap: number = gl.CLAMP_TO_EDGE) {
+    gl.activeTexture(gl.TEXTURE0 + unit)
+    const tex = gl.createTexture()
+    gl.bindTexture(target, tex)
+    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    for (const dir of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(target, dir, wrap)
+    return tex
+  }
+  texture(4, gl.TEXTURE_CUBE_MAP)
+  texture(5, gl.TEXTURE_2D)
+  texture(6, gl.TEXTURE_3D, gl.REPEAT)
+  const field = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, field)
+  for (let j = 0; j < 2; j++) {
+    const tex = texture(7 + j, gl.TEXTURE_2D)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + j, gl.TEXTURE_2D, tex, 0)
+  }
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1])
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  const indices = gl.createBuffer()
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices)
+  let count = 0, side = 0, previous = ''
+  let map: ReturnType<typeof riverMap>
+  let channels = new Uint8Array(0)
+  let view: View, camera: CloseView
+
+  function use(program: WebGLProgram) {
+    gl.useProgram(program)
+    const loc = (name: string) => gl.getUniformLocation(program, name)
+    gl.uniformMatrix3fv(loc('frame'), false, view.frame)
+    gl.uniform2f(loc('viewport'), gl.drawingBufferWidth, gl.drawingBufferHeight)
+    gl.uniform1f(loc('span'), camera.span)
+    gl.uniform1f(loc('inner'), innerFraction(camera.span))
+    gl.uniform1f(loc('bearing'), camera.bearing)
+    gl.uniform1f(loc('tilt'), camera.tilt)
+    gl.uniform1i(loc('side'), side)
+    gl.uniform3fv(loc('originTile'), view.frame.slice(6).map(v => (v * R) % 128))
+    return loc
+  }
+
+  function build() {
+    // At rest use the finer mesh. Panning only regenerates the visible
+    // neighborhood. Orbiting, picking and toggling maps reuse its heights.
+    const size = camera.moving ? 257 : 769
+    const key = [camera.span, !!camera.tilt, ...view.frame].join()
+    if (previous === key && size <= side) return
+    if (size !== side) {
+      side = size
+      const data = strips(side)
+      count = data.length
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.STATIC_DRAW)
+      channels = new Uint8Array(4 * side * side)
+      for (const unit of [7, 8]) {
+        gl.activeTexture(gl.TEXTURE0 + unit)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      }
+    }
+    // Keep an entire valley in the map at ground level. Cutting it off
+    // at a tiny viewport edge would raise a wall across the stream.
+    const riverSpan = Math.max(3600, camera.span * (camera.tilt ? 3.4 : 1.01))
+    map(view.frame, riverSpan, side, channels)
+    gl.activeTexture(gl.TEXTURE5)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, channels)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, field)
+    gl.viewport(0, 0, side, side)
+    gl.uniform1f(use(bake)('riverSpan'), riverSpan)
+    gl.disable(gl.DITHER)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    previous = key
+  }
+
+  function draw(picking: boolean) {
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
+    if (camera.tilt) {
+      gl.enable(gl.DEPTH_TEST)
+      gl.clearDepth(1)
+      gl.clear(gl.DEPTH_BUFFER_BIT)
+      if (picking) {
+        gl.clearColor(1,1,1,1)
+        gl.clear(gl.COLOR_BUFFER_BIT)
+      } else {
+        use(air)
+        gl.depthMask(false)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        gl.depthMask(true)
+      }
+    }
+    if (!picking && camera.opacity < 1) {
+      gl.enable(gl.BLEND)
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    }
+    const l = use(render)
+    gl.uniform1i(l('picking'), Number(picking))
+    gl.uniform1i(l('elevation'), Number(view.layer === 1))
+    gl.uniform1i(l('faults'), Number(view.faults))
+    gl.uniform1i(l('grid'), Number(view.grid))
+    gl.uniform3fv(l('selected'), camera.selected ?? [0,0,0])
+    gl.uniform1f(l('opacity'), camera.opacity)
+    gl.enable(gl.CULL_FACE)
+    gl.frontFace(gl.CW)
+    gl.drawElements(gl.TRIANGLE_STRIP, count, gl.UNSIGNED_INT, 0)
+    gl.frontFace(gl.CCW)
+    gl.disable(gl.CULL_FACE)
+    if (!picking && view.layer === 0 && camera.span < 5000) {
+      use(cover.program)
+      cover.draw(camera.span, camera.tilt)
+      if (camera.tilt && camera.span < 160 && !camera.moving) {
+        use(meadow)
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 15, 132 * 132)
+      }
+    }
+    gl.disable(gl.DEPTH_TEST)
+    gl.disable(gl.BLEND)
+  }
+
+  return {
+    upload(world: Planet, main: Int32Array) {
+      previous = ''
+      map = riverMap(world, main)
+      const rand = random(world.seed)
+      const voxels = Uint8Array.from({ length: 64 ** 3 * 4 }, () => rand() * 256)
+      gl.activeTexture(gl.TEXTURE6)
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 64, 64, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, voxels)
+      const count = world.grid.size ** 2
+      const mask = new Uint8Array(count * 4)
+      const units: number[] = [rock.sandstone, rock.limestone, rock.volcanic, rock.folded]
+      gl.activeTexture(gl.TEXTURE4)
+      for (let f = 0; f < 6; f++) {
+        mask.fill(0)
+        for (let i = 0; i < count; i++) {
+          const unit = units.indexOf(world.bedrock[f * count + i])
+          if (world.bedrock[f * count + i] === rock.volcanic) {
+            const j = f * count + i
+            let peak = world.height[j] > 1200
+            for (let d = 0; d < 8 && peak; d++) peak = world.height[j] > world.height[world.grid.neighbors[j * 8 + d]]
+            mask[4 * i + unit] = peak ? 255 : 128
+          } else if (unit >= 0) mask[4 * i + unit] = 255
+        }
+        gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, gl.RGBA8, world.grid.size, world.grid.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, mask)
+      }
+    },
+    draw(next: View, close: CloseView) {
+      view = next
+      camera = close
+      build()
+      draw(false)
+    },
+    pick(x: number, y: number) {
+      const px = Math.floor(x), py = gl.drawingBufferHeight - 1 - Math.floor(y)
+      const value = new Uint8Array(4)
+      if (camera.tilt) {
+        gl.enable(gl.SCISSOR_TEST)
+        gl.scissor(px, py, 1, 1)
+        draw(true)
+        gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, value)
+        gl.disable(gl.SCISSOR_TEST)
+        if (value.every(v => v === 255)) return
+      }
+      const longest = Math.max(gl.drawingBufferWidth, gl.drawingBufferHeight)
+      const project = (v: number, size: number, axis: number) => camera.tilt ?
+        (256 * value[axis] + value[axis + 2]) / 65534 : .5 + (v - size / 2) / (1.01 * longest)
+      const u = project(x, gl.drawingBufferWidth, 0), v = project(gl.drawingBufferHeight - y, gl.drawingBufferHeight, 1)
+      const i = Math.min(side - 2, Math.floor(u * (side - 1))), j = Math.min(side - 2, Math.floor(v * (side - 1)))
+      const quad = new Uint8Array(16)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, field)
+      gl.readPixels(i, j, 2, 2, gl.RGBA, gl.UNSIGNED_BYTE, quad)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      // Interpolate on the actual triangle hit by the ray. A nearest
+      // vertex can be tens of metres away on a steep mountainside.
+      const fx = u * (side - 1) - i, fy = v * (side - 1) - j
+      const w = Math.max(0, fx + fy - 1)
+      const weights = [1 - fx - fy + w, fx - w, fy - w, w]
+      let height = 0, water = 0
+      for (let k = 0; k < 4; k++) {
+        const a = 4 * k
+        height += weights[k] * (256 * quad[a] + quad[a + 1] + quad[a + 2] / 256 - 32768)
+        water += weights[k] * quad[a + 3]
+      }
+      return { x: offsetAt(u, camera) / R, y: offsetAt(v, camera) / R, height, water: water >= 128 }
+    },
+  }
+}
+
+// Near the ground, spend more of the mesh on distant slopes.
+function innerFraction(span: number) {
+  return .30 + .40 * smooth(90, 260, span)
+}
+
+// Inverse picking returns mesh coordinates, even on an occluding ridge.
+function offsetAt(t: number, camera: Pick<CloseView, 'span' | 'tilt'>) {
+  const q = t * 2 - 1
+  if (!camera.tilt) return q * camera.span * .505
+  const inner = innerFraction(camera.span)
+  const u = Math.max(0, (Math.abs(q) - inner) / (1 - inner))
+  return (q * 1.35 + Math.sign(q) * ((1 + 60000 / camera.span) ** u - 1) * u) * camera.span
+}
