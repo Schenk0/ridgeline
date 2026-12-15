@@ -278,3 +278,50 @@ function cub(mesh: Airframe) {
     (i) => (i === 3 ? ivory : navy),
   )
 }
+
+// Pilot-relative geometry keeps the windshield and glare shield in place during free look.
+export function cockpit(kind: Kind) {
+  const mesh = new Airframe()
+  const trim: V = [0.19, 0.21, 0.23]
+  const frame = kind === 'cub' ? gold : kind === 'raptor' ? trim : navy
+  const brow = [
+    [0.14, -0.3],
+    [0.24, -0.32],
+    [0.3, -0.38],
+    [0.51, -0.42],
+    [0.51, -0.86],
+  ]
+  mesh.loft(
+    [-0.88, -0.64, -0.6].map((z) => section(z, brow)),
+    (i) => (i ? trim : navy),
+    black,
+    black,
+    false,
+  )
+  for (const s of sides) {
+    // Sweep the inner seal and outer post together around the windshield.
+    const arch = [
+      [0.46, -0.45, -0.74, 0],
+      [0.44, 0.14, -0.56, 0.12],
+      [0.42, 0.21, -0.53, 0.6],
+      [0.37, 0.27, -0.49, 0.95],
+      [0.26, 0.33, -0.45, 1.3],
+      [0, 0.36, -0.44, Math.PI / 2],
+    ]
+    mesh.loft(
+      arch.map(([x, y, z, angle]) =>
+        circle(12, (c, h) => [
+          s * (x + 0.029 * c * Math.cos(angle)),
+          y + 0.029 * c * Math.sin(angle),
+          z + 0.022 * h,
+        ]),
+      ),
+      (_, j) => (j >= 4 && j <= 7 ? black : frame),
+    )
+    mesh.tube([s * 0.46, -0.42, -0.74], [s * 0.46, -0.35, 0.8], 0.047, navy)
+    for (const [x, y] of [[0.11, -0.325], [0.23, -0.348], [0.33, -0.41]]) {
+      mesh.tube([s * x, y, -0.602], [s * x, y, -0.596], 0.006, steel)
+    }
+  }
+  return mesh.vertices
+}

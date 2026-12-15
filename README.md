@@ -34,8 +34,9 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 | Toggle jet landing gear | G |
 | Restart in a bush plane, SR-71 Blackbird or F-22 Raptor | 1, 2 or 3 |
 | Open the map, practice a landing | M, L |
-| Cycle cameras, toggle cinematic flybys | C, K |
-| Look around, zoom in chase view | Move the mouse, scroll |
+| Cycle chase, tail and pilot views | V |
+| Toggle cinematic flybys | K |
+| Look around, zoom in chase and tail views | Move the mouse, scroll |
 | Toggle force vectors in external views | I |
 | Hide instruments, toggle sound | H, T |
 | Pause, restart | Space, R |
@@ -56,9 +57,9 @@ Turn toward the cyan arrow until the diamond appears on the compass. Center it o
 
 ## Explore the terrain
 
-Press **V** to pause the flight and open **God view**. Try **Explore → River valley**, then choose the **Erosion & deposition** overlay. Switch between **Before** and **After** to see where water cut into the valley and where sediment collected. Press **O** to hide the overlay or **[** and **]** to cycle through layers.
+Press **C** to pause the flight and open **God view**. Try **Explore → River valley**, then choose the **Erosion & deposition** overlay. Switch between **Before** and **After** to see where water cut into the valley and where sediment collected. Press **O** to hide the overlay or **[** and **]** to cycle through layers.
 
-Drag to pan, scroll to zoom and right-drag to orbit. Press **V** again to resume. Generating terrain with a new seed or erosion setting restarts the flight.
+Drag to pan, scroll to zoom and right-drag to orbit. Press **C** again to resume. Generating terrain with a new seed or erosion setting restarts the flight.
 
 ## How it works
 

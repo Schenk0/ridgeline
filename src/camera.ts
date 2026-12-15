@@ -5,8 +5,15 @@ import { clamp, surface, type World } from './terrain.ts'
 const ahead = [0, 0, -1] as const
 const above = [0, 1, 0] as const
 const rest = 1.1
+const closest = 0.65
+const chaseAngle = (6 * Math.PI) / 180
+const pilotSeat = {
+  cub: [0, 0.65, -0.5],
+  raptor: [0, 1.15, -5.7],
+  blackbird: [0, 1.1, -12.7],
+} as const
 
-export type CameraMode = 'chase' | 'pilot' | 'cinematic'
+export type CameraMode = 'chase' | 'tail' | 'pilot' | 'cinematic'
 
 export class FlightCamera {
   readonly eye = vec3.create()
@@ -31,7 +38,7 @@ export class FlightCamera {
   flybyFov = 0
 
   zoom(factor: number) {
-    this.targetDistance = clamp(this.targetDistance * factor, 0.65, 6)
+    this.targetDistance = clamp(this.targetDistance * factor, closest, 6)
   }
 
   look(dx: number, dy: number) {
@@ -142,20 +149,21 @@ export class FlightCamera {
     // Mouse look stays relative to the airframe even when inverted or going vertical.
     quat.copy(view, f.orientation)
     if (pilot) {
-      vec3.transformQuat(eye, [0, jet ? 1.35 : 0.65, jet ? -4 : -1], view)
+      vec3.transformQuat(eye, pilotSeat[f.kind], view)
       quat.rotateY(view, view, -this.yaw)
       quat.rotateX(view, view, this.pitch - 0.075)
     } else {
-      const arm = this.distance * f.profile.chase * (0.95 + 0.08 * clamp(f.speed / f.profile.top))
+      const distance = f.status === 'crashed' ? this.distance : closest
+      const arm = distance * f.profile.chase * (0.95 + 0.08 * clamp(f.speed / f.profile.top))
       quat.rotateY(view, view, -this.yaw)
-      // Orbit down to the tail in flight, keeping the runway and wide zoom views elevated.
-      const zoom = clamp((this.distance - 1) / 5)
-      const raised = Math.max(this.groundView, zoom)
+      // Ease down from the runway view after liftoff. Zoom only changes the arm length.
+      const runway = mode === 'chase' ? this.groundView : 0
       const height = jet ? 0.39 : 0.3
-      const elevation = Math.atan(height) * raised
-      quat.rotateX(view, view, this.pitch - 0.48 * zoom - elevation)
+      const runwayAngle = Math.atan(height)
+      const elevation = mode === 'chase' ? chaseAngle + (runwayAngle - chaseAngle) * runway : 0
+      quat.rotateX(view, view, this.pitch - elevation)
       vec3.transformQuat(eye, [0, 0, arm * Math.hypot(1, height)], view)
-      quat.rotateX(view, view, elevation - raised * (jet ? 0.219 : 0.145))
+      quat.rotateX(view, view, runway * (runwayAngle - (jet ? 0.219 : 0.145)))
     }
     if (f.status === 'crashed') eye[1] += Math.sin(impactTime * 35) * Math.exp(-impactTime * 6) * 1.3
     const floor = this.clearance(f, world, eye[0], eye[2], 1.45)
@@ -168,6 +176,22 @@ export class FlightCamera {
         quat.rotationTo(delta, axis, forward)
         quat.multiply(view, delta, view)
       }
+    }
+    if (!pilot && f.status !== 'crashed') {
+      // Establish the angle at the closest distance, then stop zoom at intervening terrain.
+      const clear = (scale: number) =>
+        f.y + eye[1] * scale >= this.clearance(f, world, eye[0] * scale, eye[2] * scale, 1.45)
+      let scale = this.distance / closest
+      if (!clear(scale)) {
+        let near = 1
+        while (scale - near > 0.005) {
+          const mid = (near + scale) / 2
+          if (clear(mid)) near = mid
+          else scale = mid
+        }
+        scale = near
+      }
+      vec3.scale(eye, eye, scale)
     }
     vec3.add(eye, eye, [f.x, f.y, f.z])
     vec3.transformQuat(forward, ahead, view)

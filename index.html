@@ -30,7 +30,7 @@
           <div id="runways"></div>
         </div>
         <nav>
-          <button id="inspect" title="God view (V)" aria-label="God view">
+          <button id="inspect" title="God view (C)" aria-label="God view" aria-keyshortcuts="C">
             <svg viewBox="0 0 24 24">
               <path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5" />
             </svg>
@@ -47,7 +47,7 @@
               <path id="pauseIcon" fill="currentColor" stroke="none" d="M6 4h4v16H6zm8 0h4v16h-4z" />
             </svg>
           </button>
-          <button id="camera" title="Switch to pilot camera (C)" aria-label="Change camera" aria-keyshortcuts="C K">
+          <button id="camera" title="Switch to tail camera (V)" aria-label="Change camera" aria-keyshortcuts="V K">
             <svg viewBox="0 0 24 24">
               <path d="M3 7h3l2-3h8l2 3h3v13H3z" />
               <circle cx="12" cy="13" r="4" />
@@ -122,7 +122,7 @@
           <div id="hint">
             <span class="desktop"
               ><span id="flight-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to fly · <span id="mouse-hint"></span></span
-              ><span id="cinematic-hint" hidden>Cinematic · <kbd>H</kbd> hide instruments · <kbd>C</kbd> chase</span></span
+              ><span id="cinematic-hint" hidden>Cinematic · <kbd>H</kbd> hide instruments · <kbd>K</kbd> return</span></span
             ><span class="touch">Drag to fly</span>
           </div>
         </div>
@@ -160,8 +160,8 @@
     <aside id="inspector" hidden aria-label="Terrain settings">
       <div class="row" id="survey-head">
         <h2>God view</h2>
-        <button id="return" title="Return to flight (V)">
-          <svg viewBox="0 0 24 24"><path d="M20 12H4m6-6-6 6 6 6" /></svg>Flight <kbd>V</kbd>
+        <button id="return" title="Return to flight (C)">
+          <svg viewBox="0 0 24 24"><path d="M20 12H4m6-6-6 6 6 6" /></svg>Flight <kbd>C</kbd>
         </button>
       </div>
       <section>
@@ -303,12 +303,12 @@
         <dt>Terrain map</dt>
         <dd>M</dd>
         <dt>God view / flight</dt>
-        <dd>V</dd>
+        <dd>C</dd>
         <dt>Restart in another aircraft</dt>
         <dd>1 / 2 / 3</dd>
         <dt>Look around</dt>
         <dd>Move mouse</dd>
-        <dt>Chase camera zoom</dt>
+        <dt>Chase / tail zoom</dt>
         <dd>Scroll</dd>
         <dt>Pitch down / up</dt>
         <dd>W / S · ↑ / ↓ · Num 8 / 5</dd>
@@ -328,8 +328,8 @@
         <dd>L</dd>
         <dt>Mute / unmute</dt>
         <dd>T</dd>
-        <dt>Cycle cameras</dt>
-        <dd>C</dd>
+        <dt>Chase / tail / pilot</dt>
+        <dd>V</dd>
         <dt>Cinematic flybys</dt>
         <dd>K</dd>
         <dt>Full screen</dt>
