@@ -40,7 +40,7 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 | Hide instruments, toggle sound | H, T |
 | Pause, restart | Space, R |
 
-Press **V** once from chase to enter **Horizon**. The camera starts behind the plane and holds its compass direction as the plane turns, pitches and rolls. Move the mouse to orbit the plane. The view stays where you leave it until you switch cameras or restart.
+Press **V** once from chase to enter **Horizon**. The camera follows your flight path through turns and climbs while the horizon stays level. Look around with the mouse or the right stick. Let go and the camera eases back behind the plane.
 
 **Num** means the numeric keypad. Tap **Z** or **X** to set the throttle to 100% or 0% instantly. Engine power still takes time to respond.
 

@@ -1083,7 +1083,7 @@ scene.onlostpointercapture = (e) => {
   }
 }
 let canReadGamepads = !!navigator.getGamepads
-function readStick() {
+function readStick(dt: number) {
   if (!canReadGamepads) return input
   let pad: Gamepad | null | undefined
   try {
@@ -1095,6 +1095,11 @@ function readStick() {
   }
   if (!pad) return input
   const axis = (v: number) => Math.sign(v) * clamp((Math.abs(v) - 0.13) / 0.87)
+  if (cameraMode === 'horizon') {
+    const x = axis(pad.axes[2] ?? 0),
+      y = axis(pad.axes[3] ?? 0)
+    if (x || y) world.camera.look(x * Math.PI * dt, y * Math.PI * dt)
+  }
   const bank = axis(pad.axes[0]),
     pitch = axis(pad.axes[1])
   const yaw = pad.buttons[5].value - pad.buttons[4].value
@@ -1217,7 +1222,7 @@ function tick(now: number) {
     stream()
     advanceRain(delta)
     const steps = Math.ceil(delta * 120)
-    const stick = readStick()
+    const stick = readStick(delta)
     const dt = delta / steps
     for (let i = 0; i < steps; i++) {
       flight.advance(terrain, dt, stick)
