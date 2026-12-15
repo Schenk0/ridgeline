@@ -822,7 +822,7 @@ test('a flyby tracks the aircraft from one fixed point across an origin wrap, th
   assert.ok(vec3.distance(anchor, frame(6)) > 100)
 })
 
-test('chase settles above the tail after liftoff and tail view stays in line', () => {
+test('wheel contact leaves chase framing unchanged and tail view stays in line', () => {
   for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
     const f = new Flight(world, 'runway', kind)
     const camera = new FlightCamera()
@@ -831,20 +831,43 @@ test('chase settles above the tail after liftoff and tail view stays in line', (
       return vec3.subtract(vec3.create(), camera.eye, [f.x, f.y, f.z])
     }
     const runway = offset(0)
-    const rise = vec3.dot(runway, f.up)
-    assert.ok(Math.abs(rise / -vec3.dot(runway, f.forward) - (kind === 'cub' ? 0.3 : 0.39)) < 0.001)
+    const aim = vec3.clone(camera.forward)
+    // Isolate wheel contact from pitch and terrain clearance during rotation.
     f.status = 'flying'
+    for (const time of [1 / 60, 1]) {
+      assert.deepEqual(offset(time), runway, kind)
+      assert.deepEqual(camera.forward, aim, kind)
+    }
     f.y += 100
-    const lifting = vec3.dot(offset(1 / 60), f.up)
-    assert.ok(lifting > 0 && lifting < rise)
-    const airborne = offset(1)
+    const airborne = offset(2)
     const angle = Math.atan2(vec3.dot(airborne, f.up), -vec3.dot(airborne, f.forward))
     assert.ok(Math.abs((angle * 180) / Math.PI - 9) < 0.01)
     assert.ok(vec3.dot(vec3.normalize(airborne, airborne), camera.forward) < -0.99999)
-    camera.update(f, 'tail', 1, world, 0)
+    camera.update(f, 'tail', 2, world, 0)
     const tail = vec3.subtract(vec3.create(), camera.eye, [f.x, f.y, f.z])
     assert.ok(vec3.dot(vec3.normalize(tail, tail), f.forward) < -0.99999)
     assert.ok(vec3.dot(camera.forward, f.forward) > 0.99999)
+  }
+})
+
+test('pulling up off the runway keeps the aircraft centered without zooming in', () => {
+  for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+    const f = new Flight(world, 'runway', kind)
+    const camera = new FlightCamera()
+    const power = { ...input, throttle: 1 }
+    for (let i = 0; i < 25 * 120 && f.speed < f.takeoffSpeed; i++) f.advance(world, 1 / 120, power)
+    camera.update(f, 'chase', 0, world, 0)
+    const distance = vec3.distance(camera.eye, [f.x, f.y, f.z])
+    const pull = { ...input, pitch: 1 }
+    for (let i = 1; i <= 4 * 60; i++) {
+      f.advance(world, 1 / 60, pull)
+      camera.update(f, 'chase', i / 60, world, 0)
+      const target = vec3.transformMat4(vec3.create(), [f.x, f.y, f.z], camera.matrix)
+      assert.ok(Math.hypot(target[0], target[1]) < 0.001, kind)
+      assert.ok(-target[2] > 0.95 * distance, kind)
+      assert.ok(camera.eye[1] > surface(world, camera.eye[0], camera.eye[2]), kind)
+    }
+    assert.equal(f.status, 'flying')
   }
 })
 

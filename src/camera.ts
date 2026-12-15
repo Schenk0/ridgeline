@@ -34,7 +34,6 @@ export class FlightCamera {
   private targetYaw = 0
   private targetPitch = 0
   private idle = 0
-  private groundView = 0
   private distance = 1
   private targetDistance = 1
   private shot?: { x: number; y: number; z: number; cut: number }
@@ -156,16 +155,13 @@ export class FlightCamera {
   }
 
   update(f: Flight, mode: CameraMode, time: number, world: World, impactTime: number) {
-    const ground = Number(f.status !== 'flying')
     if (f !== this.lastFlight) {
-      this.groundView = ground
       this.center()
       this.distance = this.targetDistance = 1
     } else {
       if (mode !== this.mode) this.center()
       const dt = time - this.lastTime
       this.updateLook(dt)
-      this.groundView += (ground - this.groundView) * (1 - Math.exp(-10 * dt))
       this.distance += (this.targetDistance - this.distance) * (1 - Math.exp(-10 * dt))
     }
     if (mode === 'horizon') this.follow(f, time - this.lastTime)
@@ -186,21 +182,26 @@ export class FlightCamera {
       const distance = f.status === 'crashed' ? this.distance : closest
       const arm = distance * f.profile.chase * (0.95 + 0.08 * clamp(f.speed / f.profile.top))
       quat.rotateY(view, view, -this.yaw)
-      // Ease down from the runway view after liftoff. Zoom only changes the arm length.
-      const runway = mode === 'chase' ? this.groundView : 0
+      // Keep the same chase framing through wheel contact. Only a crash raises the view.
+      const crash = mode === 'chase' && f.status === 'crashed' ? 1 - Math.exp(-10 * impactTime) : 0
       const height = jet ? 0.39 : 0.3
-      const runwayAngle = Math.atan(height)
-      const elevation = mode === 'chase' ? chaseAngle + (runwayAngle - chaseAngle) * runway : 0
+      const crashAngle = Math.atan(height)
+      const elevation = mode === 'chase' ? chaseAngle + (crashAngle - chaseAngle) * crash : 0
       quat.rotateX(view, view, this.pitch - elevation)
       vec3.transformQuat(eye, [0, 0, arm * Math.hypot(1, height)], view)
-      quat.rotateX(view, view, runway * (runwayAngle - (jet ? 0.219 : 0.145)))
+      if (crash) quat.rotateX(view, view, crash * (crashAngle - (jet ? 0.219 : 0.145)))
     }
     if (f.status === 'crashed') eye[1] += Math.sin(impactTime * 35) * Math.exp(-impactTime * 6) * 1.3
-    const floor = this.clearance(f, world, eye[0], eye[2], 1.45)
-    if (eye[1] + f.y < floor) {
+    // Project clearance back along the zoom line. At rotation the default chase
+    // distance must clear the runway too, or zoom snaps in as the nose rises.
+    const floorAt = (scale: number) =>
+      (this.clearance(f, world, eye[0] * scale, eye[2] * scale, 1.45) - f.y) / scale
+    const chase = mode === 'chase' && f.status !== 'crashed'
+    const floor = chase ? Math.max(floorAt(1), floorAt(1 / closest)) : floorAt(1)
+    if (eye[1] < floor) {
       // Keep the plane framed when the orbit would put the eye underground.
       vec3.normalize(axis, eye)
-      eye[1] = floor - f.y
+      eye[1] = floor
       if (!pilot) {
         vec3.normalize(forward, eye)
         quat.rotationTo(delta, axis, forward)
@@ -208,15 +209,13 @@ export class FlightCamera {
       }
     }
     if (!pilot && f.status !== 'crashed') {
-      // Establish the angle at the closest distance, then stop zoom at intervening terrain.
-      const clear = (scale: number) =>
-        f.y + eye[1] * scale >= this.clearance(f, world, eye[0] * scale, eye[2] * scale, 1.45)
+      // Stop additional zoom at intervening terrain.
       let scale = this.distance / closest
-      if (!clear(scale)) {
+      if (!(chase && this.distance === 1) && eye[1] < floorAt(scale)) {
         let near = 1
         while (scale - near > 0.005) {
           const mid = (near + scale) / 2
-          if (clear(mid)) near = mid
+          if (eye[1] >= floorAt(mid)) near = mid
           else scale = mid
         }
         scale = near
