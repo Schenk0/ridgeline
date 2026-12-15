@@ -25,10 +25,13 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 
 | Action | Controls |
 | --- | --- |
-| Pitch down / up, roll left / right | W / S, A / D or arrow keys |
-| Rudder left / right | Q / E |
-| Increase / decrease throttle | Shift / Ctrl |
-| Brake, toggle jet landing gear | Hold B, press G |
+| Pitch down / up | W / S, ↑ / ↓ or Num 8 / 5 |
+| Roll left / right | A / D, ← / → or Num 4 / 6 |
+| Rudder left / right | Q / E or Num 7 / 9 |
+| Increase / decrease throttle | Shift / Ctrl, = / − or Num + / − |
+| Full throttle / cut throttle | Z / X |
+| Air or wheel brake | Hold B or Num 0 |
+| Toggle jet landing gear | G |
 | Restart in a bush plane, SR-71 Blackbird or F-22 Raptor | 1, 2 or 3 |
 | Open the map, practice a landing | M, L |
 | Cycle cameras, toggle cinematic flybys | C, K |
@@ -36,6 +39,8 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 | Toggle force vectors in external views | I |
 | Hide instruments, toggle sound | H, T |
 | Pause, restart | Space, R |
+
+**Num** means the numeric keypad. Tap **Z** or **X** to set the throttle to 100% or 0% instantly. Engine power still takes time to respond.
 
 On a touchscreen, drag to steer. With a gamepad, use the left stick to fly, the bumpers for rudder and the triggers for throttle.
 
