@@ -34,6 +34,7 @@ import { contours, instruments } from './instruments.ts'
 import { aboveGround, speedKmh, takeoffTarget, verticalSpeed } from './units.ts'
 
 const el = (id: string) => document.getElementById(id)!
+const randomSeed = () => 1 + Math.floor(Math.random() * 999999)
 const scene = document.querySelector('canvas')!
 const flightLabel = scene.getAttribute('aria-label')!
 const panel = document.querySelector<HTMLDialogElement>('#panel')!
@@ -54,7 +55,7 @@ let paused = false,
   time = 0
 let terrain: World
 let world: ReturnType<typeof renderer>
-let currentSeed = 458,
+let currentSeed = randomSeed(),
   currentDrops = 220000
 let rainfall = 1
 let streaming: Generator<void> | undefined
@@ -588,7 +589,7 @@ el('restart').onclick = () => {
   panel.close()
   restart()
 }
-el('random').onclick = () => (seed.valueAsNumber = 1 + Math.floor(Math.random() * 999999))
+el('random').onclick = () => (seed.valueAsNumber = randomSeed())
 function updateRainfall() {
   el('rainfall').textContent = drops.valueAsNumber.toLocaleString('en-US') + ' drops'
 }
