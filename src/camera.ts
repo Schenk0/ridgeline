@@ -23,6 +23,7 @@ export class FlightCamera {
   private targetYaw = 0
   private targetPitch = 0
   private idle = 0
+  private groundView = 0
   private distance = 1
   private targetDistance = 1
   private shot?: { x: number; y: number; z: number; cut: number }
@@ -110,12 +111,15 @@ export class FlightCamera {
   }
 
   update(f: Flight, mode: CameraMode, time: number, world: World, impactTime: number) {
+    const ground = Number(f.status !== 'flying')
     if (f !== this.lastFlight) {
+      this.groundView = ground
       this.center()
       this.distance = this.targetDistance = 1
     } else {
       const dt = time - this.lastTime
       this.updateLook(dt)
+      this.groundView += (ground - this.groundView) * (1 - Math.exp(-10 * dt))
       this.distance += (this.targetDistance - this.distance) * (1 - Math.exp(-10 * dt))
     }
     this.lastTime = time
@@ -133,9 +137,14 @@ export class FlightCamera {
     } else {
       const arm = this.distance * f.profile.chase * (0.95 + 0.08 * clamp(f.speed / f.profile.top))
       quat.rotateY(view, view, -this.yaw)
-      quat.rotateX(view, view, this.pitch - 0.48 * clamp((this.distance - 1) / 5))
-      vec3.transformQuat(eye, [0, arm * (jet ? 0.39 : 0.3), arm], view)
-      quat.rotateX(view, view, jet ? -0.219 : -0.145)
+      // Orbit down to the tail in flight, keeping the runway and wide zoom views elevated.
+      const zoom = clamp((this.distance - 1) / 5)
+      const raised = Math.max(this.groundView, zoom)
+      const height = jet ? 0.39 : 0.3
+      const elevation = Math.atan(height) * raised
+      quat.rotateX(view, view, this.pitch - 0.48 * zoom - elevation)
+      vec3.transformQuat(eye, [0, 0, arm * Math.hypot(1, height)], view)
+      quat.rotateX(view, view, elevation - raised * (jet ? 0.219 : 0.145))
     }
     if (f.status === 'crashed') eye[1] += Math.sin(impactTime * 35) * Math.exp(-impactTime * 6) * 1.3
     const floor = this.clearance(f, world, eye[0], eye[2], 1.45)
