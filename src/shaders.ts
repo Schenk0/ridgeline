@@ -284,6 +284,7 @@ vec4 strataAt(vec3 p,vec3 w,mat2 r){
 in vec3 reliefSlope;
 in float depth;
 uniform sampler2D reflection;
+uniform float elapsed;
 uniform vec2 viewport;
 uniform int overlayIndex;
 uniform float opacity;
@@ -769,9 +770,14 @@ void main(){
       c*=.56+.44*smoothstep(.42,1.65,length(shade));
     }
   }
-  // Project the wing and fuselage onto the receiving surface.
+  // The blast lights and scorches the ground where the aircraft shadow was.
   float gap=aircraftPos.y-pos.y;
-  if(gap>0. && gap<140.){
+  if(elapsed>=0.){
+    float d=distance(aircraftPos.xyz,pos);
+    float scorch=1.-smoothstep(2.,7.,d+2.5*noise(pos.xz));
+    c*=1.-.77*scorch;
+    c+=vec3(1.,.38,.055)*exp(-d*.14-elapsed*3.)*2.;
+  }else if(gap>0. && gap<140.){
     vec2 shadow=pos.xz-aircraftPos.xz+sun.xz*gap/sun.y;
     float a=aircraftPos.w;
     shadow=mat2(cos(a),-sin(a),sin(a),cos(a))*shadow;
@@ -1335,6 +1341,78 @@ in vec3 blade;
 out vec4 color;
 void main(){color=vec4(blade,1.);}
 `
+
+// Expanding fire and smoke, followed by ballistic sparks and tumbling fragments.
+export const blastVert =
+  common +
+  `
+uniform float elapsed;
+uniform vec2 projectionScale;
+out vec2 uvBlast;
+flat out vec4 particle;
+void main(){
+  float t=elapsed;
+  int i=gl_InstanceID;
+  vec4 u=scatter(vec2(i,17));
+  vec3 dir=normalize(u.xyz*2.-1.);
+  vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
+  uvBlast=q;
+  vec3 p;
+  if(i<64){
+    float expand=1.-exp(-5.*t);
+    p=dir*expand*(2.+u.w*4.);
+    p.y=abs(p.y)*.65+t*(2.+6.*u.y);
+    p.x+=t*t;
+    q*=.9+expand*(1.9+u.z*1.6)+t*1.4;
+    particle=vec4(u.xy,u.w,0.);
+  }else{
+    bool spark=i<224;
+    vec3 v=dir*(spark?40.:21.)*(.44+.56*u.w);
+    v.y=abs(v.y)*(spark?.73:.51);
+    float flight=spark?t:min(t,v.y/4.9);
+    p=v*flight;
+    p.y+=.18-4.9*flight*flight;
+    vec2 axis=normalize((vp*vec4(v-vec3(0.,9.8*t,0.),0.)).xy);
+    if(!spark){
+      float floorY=height(aircraftPos.xz+p.xz)-aircraftPos.y+.12;
+      p.y=mix(max(p.y,floorY),floorY,smoothstep(flight,flight+.2,t));
+      float angle=flight*17.+float(i);
+      axis=vec2(cos(angle),sin(angle));
+    }
+    q*=spark?vec2(.65,.058):vec2(.18+.65*u.w,.11+.22*u.x);
+    q=mat2(axis,vec2(-axis.y,axis.x))*q;
+    particle=vec4(u.xyz,spark?1.:2.);
+  }
+  gl_Position=vp*vec4(aircraftPos.xyz+p,1.);
+  gl_Position.xy+=q*projectionScale;
+}`
+export const blastFrag =
+  common +
+  `
+uniform float elapsed;
+in vec2 uvBlast;
+flat in vec4 particle;
+out vec4 color;
+void main(){
+  vec2 q=uvBlast;
+  float t=elapsed;
+  float r=length(q);
+  if(particle.w==0.){
+    vec2 p=q*4.+particle.xy*180.-vec2(0.,t*3.);
+    float billow=.54*noise(p)+.28*noise(2.6*p)+.13*noise(6.7*p)+.05*noise(16.*p);
+    float edge=r+.85*(billow-.5);
+    float heat=1.35+.48*particle.z-1.42*t-.72*edge-.53*billow;
+    vec3 smoke=vec3(.09,.08,.08)+vec3(.32,.31,.3)*billow;
+    vec3 flame=mix(vec3(1.,.22,.015),vec3(1.,.98,.65),smoothstep(.24,1.,heat));
+    vec3 c=mix(smoke,flame,smoothstep(-.1,.35,heat));
+    color=vec4(c,(1.-smoothstep(.38,1.,edge))*(1.-smoothstep(.85,2.4,t)));
+  }else if(particle.w==1.){
+    color=vec4(1.,.56+particle.x*.4,.15,(1.-smoothstep(.3,1.,r))*(1.-smoothstep(.25,1.1,t)));
+  }else{
+    if(abs(q.y+.27*q.x)>.67-.33*q.x)discard;
+    color=vec4(vec3(.08+.27*particle.y)+vec3(.94,.24,.02)*max(0.,1.-t*1.6),1.);
+  }
+}`
 
 export const impactVert =
   common +

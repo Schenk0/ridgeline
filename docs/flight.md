@@ -10,6 +10,12 @@ The handling reference was GTA V. The [Mammatus](https://gtacars.net/gta5/mammat
 
 At cruise the Cub requests about 29°/s of pitch and 87°/s of roll at full stick. The Raptor requests 32°/s and 120°/s, and the Blackbird requests 13°/s and 49°/s. These are gameplay targets. Near takeoff and landing, the target pitch rate falls from full strength at twice the density-adjusted clean stall speed to 60% at 1.2 times that speed. Pulling toward a stall softens the response further. Below 1.2 times stall speed the assist fades out entirely by stall speed. On the runway and in guided flight the controls drive surface deflection directly.
 
+## Landings and crashes
+
+Aim for the indicated approach speed, line up with your direction of travel and ease the descent. A fast, gentle touchdown can roll out or lift off again. A sideways skid or a rising hillside can overload the gear even with little vertical speed. The game checks points on the wheels, body, wings and tail against terrain, water, trees and airport buildings. A light tail scrape while rotating for takeoff can stop the pitch without ending the flight.
+
+The following thresholds are gameplay estimates. The wheels can absorb up to 5.5 m/s of combined impact speed, calculated from speed into the surface and half the sideways speed using the Pythagorean theorem. Airframe strikes also count a quarter of aircraft speed, and tree and building strikes use full speed. A crash at 12 m/s or more on this scale produces an explosion. Lighter crashes kick up dust. Water always produces a splash. Press **R** to restart immediately.
+
 ## Seeing the forces
 
 Press **I** or enable **Force vectors** in Flight settings in either external camera. Watch the white ground reaction shrink as lift builds during takeoff. In a turn, the cyan lift arrow tilts with the wings while yellow weight still points toward the ground. Orbit to the side to see thrust and drag along the flight path.

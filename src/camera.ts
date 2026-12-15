@@ -60,7 +60,7 @@ export class FlightCamera {
   }
 
   // Minimum camera elevation for the entire sight line to clear the terrain.
-  private clearance(f: Flight, world: World, dx: number, dz: number, margin = 32) {
+  private clearance(f: Pick<Flight, 'x' | 'y' | 'z'>, world: World, dx: number, dz: number, margin = 32) {
     const steps = Math.ceil(Math.hypot(dx, dz) / 32)
     let floor = surface(world, f.x + dx, f.z + dz) + margin
     for (let i = 1; i < steps; i++) {
@@ -69,6 +69,17 @@ export class FlightCamera {
       floor = Math.max(floor, f.y + (ground + Math.min(7, t * margin) - f.y) / t)
     }
     return floor
+  }
+
+  // Keep the horizon upright even if the plane hit nose first or inverted.
+  explosion(f: Flight, hit: NonNullable<Flight['impact']>, world: World, time: number) {
+    const radius = f.profile.chase + 10 * (1 - Math.exp(-3 * time))
+    const dx = -Math.sin(f.heading) * radius
+    const dz = Math.cos(f.heading) * radius
+    const shake = Math.sin(time * 43) * Math.exp(-time * 5)
+    const y = Math.max(hit.y + radius * 0.32 + shake, this.clearance(hit, world, dx, dz, 3))
+    vec3.set(this.eye, hit.x + dx, y, hit.z + dz)
+    mat4.lookAt(this.matrix, this.eye, [hit.x, hit.y + 3, hit.z], above)
   }
 
   private flyby(f: Flight, time: number, world: World) {

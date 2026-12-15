@@ -50,7 +50,7 @@ Drag to pan, scroll to zoom and right-drag to orbit. Press **V** again to resume
 - [Terrain](src/terrain.ts) generates nearby tiles from a seed and replaces them as you fly. Returning to the same coordinates recreates the same landscape.
 - [Watersheds](src/watershed.ts), [erosion](src/erosion.ts) and [climate](src/climate.ts) shape riverbeds, rain shadows and forests. [God view](src/overlays.ts) exposes the fields behind the scenery.
 - The [WebGL 2 renderer](src/renderer.ts) draws a detailed mesh near the camera and coarser terrain toward the horizon. The [shaders](src/shaders.ts) add rock, snow, vegetation and water.
-- The [flight model](docs/flight.md) uses moving control surfaces, airspeed and angle of attack to calculate how each aircraft turns, climbs and stalls. [Landing checks](src/landing.ts) sample the surface under the wheels.
+- The [flight model](docs/flight.md) uses moving control surfaces, airspeed and angle of attack to calculate how each aircraft turns, climbs and stalls. [Collision checks](src/landing.ts) track the wheels and airframe against the terrain and obstacles.
 - [Web Audio](src/audio.ts) synthesizes the engine, wind, alerts and music in the browser.
 
 ## Measure flight performance

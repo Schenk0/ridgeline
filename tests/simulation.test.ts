@@ -28,7 +28,7 @@ import {
   biome,
 } from '../src/terrain.ts'
 import { Flight, input, departure } from '../src/flight.ts'
-import { plant, hitsTree } from '../src/forest.ts'
+import { blockIndex, blockSize, plant, hitsTree } from '../src/forest.ts'
 const world = mountains(458)
 const strip = world.airports.nearest(0, 0)
 const range = world.h
@@ -383,6 +383,21 @@ test('runway starts stay parked with the wheels locked until a manual takeoff', 
   }
 })
 
+test('raising the Blackbird gear at liftoff still lets its tail clear the runway', () => {
+  const f = new Flight(world, 'runway', 'blackbird')
+  const stick = { ...input, throttle: 1 }
+  for (let i = 0; i < 25 * 120 && f.status === 'landed'; i++) {
+    if (f.speed >= f.takeoffSpeed) stick.pitch = 1
+    f.advance(world, 1 / 120, stick)
+  }
+  assert.equal(f.status, 'flying')
+  f.toggleGear()
+  fly(f, 2, stick)
+  assert.equal(f.gearExtension, 0)
+  assert.equal(f.status, 'flying')
+  assert.ok(f.agl > 1)
+})
+
 test('jets must finish extending the gear before runway contact', () => {
   for (const delay of [2, 6, 10]) {
     const f = new Flight(world, 'approach', 'raptor')
@@ -403,7 +418,7 @@ test('touchdown, rollout, braking and a second takeoff', () => {
   assert.equal(f.speed, 0)
   fly(f, 11, { throttle: 1, pitch: 1 })
   assert.equal(f.status, 'flying')
-  assert.ok(f.agl > 1)
+  assert.ok(f.y > contact(world, f).height && f.climb > 0)
 })
 test('a fast flare can lift back off the runway even with the throttle closed', () => {
   for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
@@ -412,7 +427,7 @@ test('a fast flare can lift back off the runway even with the throttle closed', 
     f.z = strip.z
     f.speed = 1.15 * f.landingSpeed
     // Start just above wheel contact so the extra lift cannot arrest the descent before touchdown.
-    f.y = contact(world, f, strip.y).height + 0.1
+    f.y = contact(world, f).height + 0.1
     for (let i = 0; i < 240 && f.status === 'flying'; i++) f.advance(world, 1 / 120)
     assert.equal(f.status, 'landed', kind)
     assert.ok(f.speed > f.landingSpeed)
@@ -444,30 +459,68 @@ test('the same approach settles onto a cross slope but strikes rising ground har
   assert.equal(hard.status, 'crashed')
   assert.equal(hard.reason, 'Hard impact')
   assert.match(hard.impactDetail, /^\d+\.\d m\/s into the ground$/)
-  assert.equal(arrive(0, 0.35).reason, 'Terrain too steep')
+  assert.equal(hard.impact?.effect, 'dust')
+  assert.equal(arrive(0, 0.35).reason, 'Wing strike')
 })
 
-test('a dive, excess speed, steep bank or water prevents a landing', () => {
-  for (const condition of [{ pitch: -1 }, { speed: 60 }, { bank: 0.7 }, { water: true }]) {
-    const f = new Flight(world, 'approach')
-    if (condition.pitch) fly(f, 8, { pitch: condition.pitch })
-    else {
-      if (condition.bank) fly(f, 1, { bank: 1 })
-      f.x = strip.x
-      f.z = strip.z
-      f.y = strip.y + 1.34
-      if (condition.speed) f.speed = condition.speed
+test('a dive explodes at the nose while a slower wing strike kicks up dust', () => {
+  const dive = new Flight(world, 'approach', 'raptor')
+  fly(dive, 3, { pitch: -1 })
+  assert.equal(dive.reason, 'Nose strike')
+  assert.equal(dive.impact?.effect, 'explosion')
+  assert.ok(dive.impact && dive.impact.y < dive.y - 3)
 
-      if (condition.water) {
-        f.x = river(0, 458)
-        f.z = 0
-        f.y = 1.34
-      }
-      fly(f, 0.2)
-      if (condition.bank) assert.equal(f.reason, 'Uneven touchdown')
-    }
-    assert.equal(f.status, 'crashed', JSON.stringify(condition))
+  const banked = new Flight(world, 'approach')
+  fly(banked, 1, { bank: 1 })
+  banked.x = strip.x
+  banked.z = strip.z
+  banked.y = strip.y + 2.4
+  fly(banked, 0.2)
+  assert.equal(banked.reason, 'Wing strike')
+  assert.equal(banked.impact?.effect, 'dust')
+  assert.ok(banked.agl > 0)
+})
+
+test('wheels roll through excess forward speed but sideways drift can collapse them', () => {
+  for (const drift of [0, 14]) {
+    const f = new Flight(world, 'approach')
+    f.x = strip.x
+    f.z = strip.z
+    f.y = contact(world, f).height + 0.01
+    f.speed = 60
+    vec3.scaleAndAdd(f.track, f.track, f.right, drift / f.speed)
+    vec3.normalize(f.track, f.track)
+    f.advance(world, 1 / 120)
+    if (drift) assert.equal(f.reason, 'Sideways impact')
+    else assert.equal(f.status, 'landed')
   }
+})
+
+test('water impacts splash even at jet speed', () => {
+  const f = new Flight(world, 'approach', 'raptor')
+  f.x = river(0, 458)
+  f.z = 0
+  f.y = 1.34
+  fly(f, 0.2)
+  assert.equal(f.reason, 'Water impact')
+  assert.equal(f.impact?.effect, 'splash')
+})
+
+test('a fast wingtip clips a tree between ticks even when the fuselage clears it', () => {
+  const f = new Flight(world, 'approach', 'raptor')
+  f.x = strip.x
+  f.z = strip.z
+  f.y = strip.y + 10
+  f.speed = 600
+  const x = f.x + 7 * f.right[0] + 2 * f.forward[0]
+  const z = f.z + 7 * f.right[2] + 2 * f.forward[2]
+  const forest = world.forest.slice()
+  forest[blockIndex(Math.floor(x / blockSize), Math.floor(z / blockSize))] =
+    new Float32Array([x, z, 16, 0])
+  f.advance({ ...world, forest }, 1 / 60)
+  assert.equal(f.reason, 'Tree strike')
+  assert.equal(f.impact?.effect, 'explosion')
+  assert.ok(Math.hypot(f.x - x, f.z - z) > 6)
 })
 
 test('scenic starts find each climate and clear their immediate flight path', () => {
