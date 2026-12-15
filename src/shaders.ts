@@ -787,9 +787,12 @@ void main(){
     float body=max(abs(shadow.x)-.56+.4*smoothstep(.72,4.,shadow.y),abs(shadow.y-.65)-3.22);
     float tail=max(abs(shadow.x)-1.61,abs(shadow.y-4.)-.5);
     if(jet>1.){
-      wing=max(x-8.46,max(1.78*x-5.31-z,z-12.86+.205*x));
+      float sweep=1.87*x-5.22;
+      float flare=6.14-.027*pow(max(0.,6.15-z),2.);
+      float shoulder=max(max(x-flare,4.27-x),.54-z);
+      wing=max(x-8.46,max(min(sweep-z,shoulder),z-12.92+.207*x));
       body=max(x-1.84+1.71*smoothstep(9.,16.8,abs(z+1.)),abs(z+1.35)-15.99);
-      tail=max(abs(x-4.27)-.94,abs(z-5.6)-5.9);
+      tail=max(abs(x-4.27)-.94,abs(z-5.95)-5.78);
     }else if(jet>0.){
       wing=max(max(x-6.796,.9*x-3.55-z),max(z-6.32+.315*x,z-9.852+.9*x));
       body=max(x-2.04+1.91*smoothstep(1.9,10.,-z),abs(z+.85)-9.16);
@@ -1087,6 +1090,104 @@ vec3 raptorPaint(vec3 base,vec3 q,float aa){
   body*=1.-.175*(1.-smoothstep(-aa,aa,min(hatch,centre)));
   return mix(body,ink,1.-smoothstep(-aa,aa,stencil));
 }
+// The same narrow stencil appears in full on the fins and as 972
+// on the forward nacelles. Coordinates read left to right on both sides.
+float serial(vec2 p,float aa){
+  vec2 q=vec2(mod(p.x+.5,1.)-.5,p.y);
+  float digit=floor(p.x+.5);
+  float bar=box(vec2(q.x,q.y-.53),vec2(.34,.075));
+  float upright=box(q-vec2(.265,.265),vec2(.075,.27));
+  float mark;
+  if(digit==0.){
+    mark=min(box(q,vec2(.075,.605)),box(q+vec2(.097,-.453),vec2(.15,.077)));
+  }else if(digit==1. || digit==3.){
+    mark=min(bar,max(abs(q.x-.47*q.y)-.083,abs(q.y)-.6));
+  }else{
+    mark=min(bar,min(upright,box(q,vec2(.34,.071))));
+    float side=digit==2.?1.:-1.;
+    mark=min(mark,box(q-vec2(.265*side,-.27),vec2(.075,.31)));
+    if(digit==2.)mark=min(mark,box(q+vec2(.265,-.27),vec2(.075,.27)));
+    else mark=min(mark,box(q+vec2(0.,.53),vec2(.34,.075)));
+  }
+  return 1.-smoothstep(-aa,aa,mark);
+}
+vec3 blackbirdPaint(vec3 base,vec3 q,float aa){
+  float x=abs(q.x), y=q.y, z=q.z;
+  vec3 red=vec3(.69,.112,.063), ink=vec3(.59,.58,.54);
+  float side=sign(q.x), up=dot(n,model[1].xyz);
+  if(y>1.41 && x>3.){
+    float edge=min(z-6.04-.87*y,12.13-.2*y-z);
+    base*=1.-.33*band(min(edge-.18,y-1.59),.014,aa);
+    if(dot(n,model[0].xyz)*side>0.){
+      vec2 t=vec2((10.03-z)*side,y-2.27)/.361;
+      t.x+=2.;
+      if(t.x>-.5 && t.x<4.5 && abs(t.y)<.8)
+        base=mix(base,ink,serial(t,aa/.361));
+    }
+    return base;
+  }
+  // Wrap the panel breaks and banks of louvres around the cylinders.
+  if(abs(x-4.27)<1.001 && z> -1.33){
+    if(z<.24 || z>10.49 || base.r<.05)return base;
+    float angle=atan(x-4.27,y-min(.326,.09+.025*z));
+    float arc=abs(angle);
+    float joint=min(min(abs(z-1.21),abs(z-4.85)),min(abs(z-8.42),abs(z-10.22)));
+    float vent=box(vec2(arc-.82,z-2.05),vec2(.56,.155));
+    vent=min(vent,box(vec2(arc-.79,z-3.19),vec2(.164,.486)));
+    if(arc<.231)vent=min(vent,abs(z-3.19)-.486);
+    float port=box(vec2(arc-.56,z-9.31),vec2(.22,.279));
+    joint=min(joint,min(abs(port),abs(vent)-.025));
+    base*=1.-.47*band(joint,.016,aa);
+    float slat=.24+.36*smoothstep(.011,.026,abs(mod(z,.068)-.034))*(1.-smoothstep(.012,.04,aa));
+    base*=mix(slat,1.,smoothstep(-aa,aa,min(vent,port)));
+    vec2 t=vec2((.81-z)*side,1.42-angle)/.202;
+    t.x+=3.;
+    if(x>5.04 && t.x>1.5 && t.x<4.5 && abs(t.y)<.8)base=mix(base,ink,serial(t,aa/.202));
+    return base;
+  }
+  if(y<-.69)return base;
+  if(z< -1.72){
+    float seam=min(abs(z+14.13),abs(z+9.16));
+    if(x>.79)seam=min(seam,abs(mod(z+.3,1.42)-.71));
+    base*=1.-.38*band(seam,.012,aa);
+    if(y>.86 && z> -9.){
+      float hatch=box(vec2(x,z+6.78),vec2(.283,.516));
+      float lens=length(vec2(x,z+8.23))-.131;
+      base*=1.-.68*(1.-smoothstep(-aa,aa,hatch));
+      base=mix(base,ink,band(lens,.039,aa));
+      base=mix(base,red,band(hatch,.027,aa));
+    }
+    if(y>.18 && z< -10.){
+      float stencil=box(vec2(x-.688,z+12.624),vec2(.061,.201));
+      base=mix(base,red,band(stencil,.014,aa));
+      base=mix(base,vec3(.96,.65,.14),1.-smoothstep(.053-aa,.053+aa,length(vec2(x-.697,z+13.))));
+    }
+    return base;
+  }
+  if(x<1.04){
+    float hatch=box(vec2(x,z-7.03),vec2(.281,.568));
+    base*=1.-.41*band(min(abs(hatch),abs(z-10.45)),.017,aa);
+    return base;
+  }
+  bool outer=x>5.;
+  float lead=z-(outer?1.875*x-5.37:1.86*x-5.2);
+  float aft=outer?10.86:10.55;
+  float seam=min(abs(z-aft),abs(z-aft+.495));
+  if(lead>0. && lead<1.48 && (!outer || x>6.14)){
+    float tooth=abs(fract(x*2.09)-.5);
+    seam=min(seam,min(abs(lead-1.23),abs(tooth-.43*(lead-.073))));
+  }
+  if(z>aft)seam=min(seam,abs(mod(x,.91)-.455));
+  base*=1.-.38*band(seam,.016,aa);
+  if(up<0.)return base;
+  // Red walk boundaries enclose the longitudinal corrugations. Fade
+  // the ridges before they become narrower than a pixel.
+  float field=outer?min(x-5.43,min(lead-1.29,10.38-z)):
+    min(min(x-1.39,3.124-x),min(min(z+.8,z-1.57*x+3.26),9.67-z));
+  float ribs=smoothstep(.0,.11,field)*(1.-smoothstep(.012,.053,aa));
+  base+=ribs*(.014+.022*cos(73.*x));
+  return outer?base:mix(base,red,band(field,.029,aa));
+}
 vec3 livery(vec3 base){
   float x=abs(local.x),y=local.y,z=local.z;
   float aa=clamp(.5*length(fwidth(local)),.002,.1);
@@ -1102,30 +1203,7 @@ vec3 livery(vec3 base){
     return base;
   }
   if(jet==1.)return raptorPaint(base,local,aa);
-  if(y>1.48 && x>3.){
-    // Red dart on each tail.
-    vec2 t=vec2(z-9.69,y-2.46);
-    float dart=max(abs(t.y+.32*t.x)-.185+.115*t.x,abs(t.x)-.87);
-    float flash=max(abs(t.y-.39*t.x)-.102,abs(t.x+.19)-.534);
-    return mix(base,vec3(.86,.114,.057),1.-smoothstep(-aa,aa,min(dart,flash)));
-  }
-  if(x<1.6 && y>.68 && z> -8.){
-    float hatch=box(vec2(x,z+6.46),vec2(.249,.494));
-    base*=1.-.47*band(hatch,.021,aa);
-    base*=1.-.29*band(z-8.06,.022,aa);
-  }
-  if(x>1.86 && y>-.1 && y<.39 && (x<3.32||x>5.225)){
-    float lead=z-1.78*x+5.33;
-    if(lead<.66)base*=1.-.24*band(abs(fract(x*2.7)-.5)-lead*.73,.049,aa*2.7);
-    float line=z-(x>5.? .94*x+1.4 : 1.01*x-.86);
-    base=mix(base,vec3(.79,.135,.071),band(line,.036,aa));
-  }
-  if(local.x<0. && y>-.13 && y<.33 && dot(n,model[1].xyz)>0.){
-    vec2 p=(local.xz-(vec2(-6.37,9.221)))/.41;
-    if(abs(p.x)<2.1 && abs(p.y)<1.1)
-      base=mix(base,vec3(.49,.51,.525),roundel(p,aa/.41));
-  }
-  return base;
+  return blackbirdPaint(base,local,aa);
 }
 void main(){
   vec3 r=normalize(p-eye);
@@ -1140,6 +1218,7 @@ void main(){
   if(glass>0.){
     lit=c*(.55+.33*k)+sky*(.36+.5*rim);
     lit+=vec3(.34,.32,.28)*exp(-abs(reflected.y)*16.);
+    if(jet>1.)lit+=sky*.17;
     if(jet==1.){
       float crown=dot(normal,model[1].xyz);
       lit=mix(vec3(.057,.053,.058),vec3(.303,.149,.054),pow(rim,.62));
@@ -1154,6 +1233,11 @@ void main(){
       float sheen=pow(max(0.,dot(normal,normalize(sun-r))),7.);
       lit+=vec3(.182,.176,.17)*sheen;
       lit*=.94+.08*reflected.y;
+    }
+    if(jet>1. && c.r<.2){
+      float sheen=max(0.,dot(normal,normalize(sun-r)));
+      lit+=vec3(.224,.211,.193)*pow(sheen,12.);
+      lit+=vec3(.064,.073,.089)*smoothstep(.21,.93,reflected.y);
     }
     if(c.r>1.3)lit=mix(vec3(.64,.225,.07),c,smoothstep(.15,.88,power));
   }
@@ -1505,7 +1589,7 @@ void main(){
   const int strip[14]=int[14](1,0,3,2,6,0,4,1,5,3,7,6,5,4);
   int id=strip[gl_VertexID];
   local=vec3(float(id&1)*2.-1.,float(id&2)-1.,float(id>>2));
-  vec3 start=fast?vec3(4.27*side,.17,11.32):vec3(.933*side,.061,7.36);
+  vec3 start=fast?vec3(4.27*side,.326,11.52):vec3(.933*side,.061,7.36);
   float len=.55+2.6*power+(fast?7.4:4.7)*smoothstep(.53,1.04,power);
   vec3 size=vec3(fast?vec2(1.05):vec2(.88,.52),len);
   camera=(transpose(mat3(model))*(eye-model[3].xyz)-start)/size;

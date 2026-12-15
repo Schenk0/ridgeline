@@ -256,7 +256,7 @@ export function renderer(gl: WebGL2RenderingContext) {
           lo[j] = Math.min(lo[j], mesh[i + j])
           hi[j] = Math.max(hi[j], mesh[i + j])
         }
-    // A canted fin sweeps upward at full rudder (up to 0.189 m on the Blackbird).
+    // A canted fin sweeps upward at full rudder (about 0.13 m on the Blackbird).
     hi[1] += 0.2
     const corners = Array.from({ length: 8 }, (_, i) =>
       vec3.fromValues(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]),
