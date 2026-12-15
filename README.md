@@ -48,6 +48,10 @@ On a touchscreen, drag to steer. With a gamepad, use the left stick to fly, the 
 
 The yellow wings stay fixed as the horizon moves. Blue is sky and brown is ground. Each ladder mark represents 5° of pitch. Positive pitch means nose up, positive roll means right wing down, and positive yaw rate means the nose is swinging right relative to the aircraft. The compass shows heading. The yellow arc shows the throttle setting.
 
+Read airspeed and adjust throttle on the left of the dial. On the right, **Above ground** shows ground clearance and **V/S** shows vertical speed in metres per second. Click the gear status or press **G** to raise or lower the landing gear on a jet.
+
+**Load** shows signed G along the aircraft’s up axis. Expect about +1 G in level flight, 0 G in free fall and negative G when a push-over lifts you out of the seat.
+
 ## Navigate to a waypoint
 
 Press **M** and drag the map until the white circle is over your destination, or select an airport by its name or runway. Choose **Set waypoint** and press **M** to return to flight. Set another waypoint to replace it, or choose **Clear waypoint** on the map.

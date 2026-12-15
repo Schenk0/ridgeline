@@ -31,7 +31,7 @@ import { drawForces } from './vectors.ts'
 import { Flight, departure, input, type Start, type Kind } from './flight.ts'
 import { renderer } from './renderer.ts'
 import { contours, instruments, readout } from './instruments.ts'
-import { aboveGround, speedKmh, takeoffTarget, verticalSpeed } from './units.ts'
+import { speedKmh, takeoffTarget } from './units.ts'
 
 const el = (id: string) => document.getElementById(id)!
 const randomSeed = () => 1 + Math.floor(Math.random() * 999999)
@@ -419,32 +419,10 @@ function render() {
   updateForces()
   if (survey) return surveyReadings(survey)
   updateAudio()
-  readout('speed', String(speedKmh(flight.speed)))
-  readout('alt', aboveGround(flight.agl))
-  readout('vertical-speed', verticalSpeed.format(flight.climb))
   const route = waypoint && navigation(flight, waypoint)
   instruments(flight, terrain, route?.turn)
   readout('destination', route?.label ?? '')
   readout('runways', route?.runways ?? '')
-  readout('region', biome(terrain, flight.x + flight.originX, flight.z + flight.originZ))
-  const power = Math.round(100 * flight.throttle)
-  if (throttle.valueAsNumber !== power) throttle.valueAsNumber = power
-  readout('power', throttle.value + '%')
-  const gear = el('gear')
-  const locked = flight.status !== 'flying' || flight.kind === 'cub'
-  gear.toggleAttribute('disabled', locked)
-  readout(
-    'gear',
-    flight.kind === 'cub'
-      ? 'Gear fixed'
-      : flight.gearExtension === 1
-        ? 'Gear down'
-        : flight.gearExtension === 0
-          ? 'Gear up'
-          : flight.gearDown
-            ? 'Gear extending'
-            : 'Gear retracting',
-  )
   el('takeoff').hidden = flight.status !== 'landed'
   el('brake').hidden = flight.status !== 'landed' || (flight.speed < 1 && !input.brake)
   el('auto').hidden = flight.status === 'landed'

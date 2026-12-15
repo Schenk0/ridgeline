@@ -24,6 +24,7 @@
             /></svg
           >Ridgeline
         </h1>
+        <button id="airframe" title="Change aircraft (1 / 2 / 3)"></button>
         <div id="compass">
           <canvas id="tape" width="680" height="120" aria-label="Heading"></canvas>
           <div id="destination"></div>
@@ -86,28 +87,28 @@
         <div id="ramp"></div>
         <div id="labels"></div>
       </section>
-      <section id="telemetry">
-        <div class="biome"><span>Biome</span> <strong id="region"></strong></div>
-        <button id="airframe" title="Change aircraft (1 / 2 / 3)"></button>
-        <div><label for="throttle">Throttle</label> <output id="power"></output></div>
-        <input type="range" min="0" max="100" step="1" id="throttle" />
-        <div>Vertical speed <span id="vertical-speed"></span> m/s</div>
-        <button id="gear" title="Toggle landing gear (G)" aria-keyshortcuts="G"></button>
-      </section>
       <footer>
-        <section id="instruments">
-          <div><span>Airspeed</span><strong id="speed"></strong> <small>km/h</small></div>
-          <div><span>Above ground</span><strong id="alt"></strong> <small>m</small></div>
-        </section>
-        <section id="attitude" aria-label="Aircraft attitude and throttle">
-          <div>
-            <span>Pitch</span><b id="pitch"></b>
-            <span>Roll</span><b id="roll"></b>
+        <section id="attitude" aria-label="Flight instruments">
+          <div class="airspeed">
+            <span>Airspeed</span>
+            <div><strong id="speed"></strong> <small>km/h</small></div>
+            <label for="throttle">Throttle <output id="power"></output></label>
+            <input type="range" min="0" max="100" step="1" id="throttle" />
+          </div>
+          <div class="angles">
+            <div><span>Pitch</span><b id="pitch"></b></div>
+            <div><span>Roll</span><b id="roll"></b></div>
           </div>
           <canvas width="360" height="360" aria-label="Artificial horizon"></canvas>
-          <div>
-            <span>Yaw rate</span><b id="yaw-rate"></b>
-            <span>Throttle</span><b id="dial-throttle"></b>
+          <div class="rates">
+            <div><span>Yaw rate</span><b id="yaw-rate"></b></div>
+            <div><span>Load</span><b id="g-load"></b></div>
+          </div>
+          <div class="height">
+            <span>Above ground</span>
+            <div><strong id="alt"></strong> <small>m</small></div>
+            <div class="climb" title="Vertical speed">V/S <b id="vertical-speed"></b> m/s</div>
+            <button id="gear" title="Toggle landing gear (G)" aria-keyshortcuts="G"></button>
           </div>
         </section>
         <div id="guide">

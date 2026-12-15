@@ -36,6 +36,12 @@ The game checks the wheels, body, wings and tail against terrain, water, trees a
 
 The following thresholds are gameplay estimates. The wheels can absorb up to 5.5 m/s of combined impact speed, calculated from speed into the surface and half the sideways speed using the Pythagorean theorem. Airframe strikes also count a quarter of aircraft speed, and tree and building strikes use full speed. A crash at 12 m/s or more on this scale produces an explosion. Lighter crashes kick up dust. Water always produces a splash. Press **R** to restart immediately.
 
+## Reading the G meter
+
+The meter simulates a normal accelerometer at the aircraft’s centre of mass. It adds lift, drag, side force, thrust, wheel support and tire friction per unit mass, projects them onto the aircraft’s up axis at the same point in the physics step, and divides by 9.81 m/s². Gravity acts on both the aircraft and the sensor, so the reading excludes weight. See [NASA’s normal acceleration equation (30)](https://ntrs.nasa.gov/api/citations/19720012356/downloads/19720012356.pdf#page=27).
+
+The display rounds the latest sample to tenths of a G. A pull into a turn can register positive G even with the wings vertical. The reading does not include extra acceleration from a seat offset from the centre of mass.
+
 ## Seeing the forces
 
 Press **I** or enable **Force vectors** in Flight settings in either external camera. Watch the white ground reaction shrink as lift builds during takeoff. In a turn, the cyan lift arrow tilts with the wings while yellow weight still points toward the ground. Orbit to the side to see thrust and drag along the flight path.

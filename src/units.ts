@@ -1,7 +1,7 @@
 const wholeMetres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 export const aboveGround = (agl: number) => wholeMetres.format(Math.max(0, agl))
 
-export const verticalSpeed = new Intl.NumberFormat('en-US', {
+export const signedTenths = new Intl.NumberFormat('en-US', {
   signDisplay: 'exceptZero',
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
