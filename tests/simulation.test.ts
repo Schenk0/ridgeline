@@ -2,6 +2,7 @@ import { airportNetwork, approachStart, localPoint, runwayNumber, sectorSize } f
 import { relief } from '../src/relief.ts'
 import { smooth } from '../src/noise.ts'
 import { mat4, vec3 } from 'gl-matrix'
+import { contact } from '../src/landing.ts'
 import { FlightCamera } from '../src/camera.ts'
 import { layers } from '../src/overlays.ts'
 import { test } from 'node:test'
@@ -237,6 +238,40 @@ test('elevator and throttle change forces without instant attitude or velocity c
   fly(f, 1.5, { pitch: 1 })
   assert.ok(f.climb > 0)
 })
+
+test('releasing pitch stops the turn without springing back toward the old flight path', () => {
+  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+    for (const pitch of [-1, 1]) {
+      const f = new Flight(world, 'valley', kind)
+      const start = f.pitch
+      fly(f, 0.4, { pitch })
+      const release = f.pitch
+      assert.ok((release - start) * pitch > 0.025, kind)
+      let peak = 0
+      for (let i = 0; i < 240; i++) {
+        fly(f, 1 / 120)
+        const change = (f.pitch - release) * pitch
+        peak = Math.max(peak, change)
+        assert.ok(peak - change < 0.008, kind + ' pitch reversed')
+      }
+      assert.ok(peak < 0.07, kind + ' kept rotating')
+      assert.ok(f.path * pitch > 0.02, kind)
+    }
+  }
+})
+
+test('a rudder correction changes course without swinging back on release', () => {
+  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+    const f = new Flight(world, 'valley', kind)
+    const start = f.heading
+    fly(f, 0.5, { yaw: 1 })
+    const release = f.heading
+    fly(f, 2)
+    assert.ok(release - start > 0.01 && f.heading >= release, kind)
+    assert.ok(Math.abs(vec3.dot(f.track, f.right)) < 0.01, kind)
+  }
+})
+
 test('a short tap gives fine control and a reversal has to unwind the roll', () => {
   for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
     const f = new Flight(world, 'valley', kind)
@@ -375,7 +410,8 @@ test('a fast flare can lift back off the runway even with the throttle closed', 
     f.x = strip.x
     f.z = strip.z
     f.speed = 1.15 * f.landingSpeed
-    f.y = strip.y + f.profile.gear + 0.6
+    // Start just above wheel contact so the extra lift cannot arrest the descent before touchdown.
+    f.y = contact(world, f, strip.y).height + 0.1
     for (let i = 0; i < 240 && f.status === 'flying'; i++) f.advance(world, 1 / 120)
     assert.equal(f.status, 'landed', kind)
     assert.ok(f.speed > f.landingSpeed)

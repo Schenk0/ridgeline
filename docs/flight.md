@@ -2,6 +2,14 @@
 
 A pull on the stick raises the elevator or the corresponding trailing edges. The resulting pitching moment turns the nose. The velocity takes longer to change, so the angle between the wing and the airflow increases. Beyond the wing's critical angle, flow separates, lift falls and drag increases. You can stall in a fast pull or descend with the nose above the horizon.
 
+## Manual handling
+
+Tap **W** or **S** to make a small correction. Hold the key to keep rotating. On release the controls counter the remaining rotation and balance the airflow at the current angle of attack. The flight path catches up as lift changes. A bank still turns the plane, and a climb can still cost enough speed to stall.
+
+The handling reference was GTA V. The [Mammatus](https://gtacars.net/gta5/mammatus) and [Lazer](https://gtacars.net/gta5/lazer) have separate settings for rotation, stabilization and lift. They share a pitch multiplier while the Lazer has a stronger roll setting. Those public settings leave the control equations unspecified. Ridgeline uses its own tuning and the [target angular velocity approach described by Vazgriz](https://vazgriz.com/346/flight-simulator-in-unity3d-part-1/), using the available control surfaces to reach each rate.
+
+At cruise the Cub requests about 29°/s of pitch and 87°/s of roll at full stick. The Raptor requests 32°/s and 120°/s, and the Blackbird requests 13°/s and 49°/s. These are gameplay targets. Near takeoff and landing, the target pitch rate falls from full strength at twice the density-adjusted clean stall speed to 60% at 1.2 times that speed. Pulling toward a stall softens the response further. Below 1.2 times stall speed the assist fades out entirely by stall speed. On the runway and in guided flight the controls drive surface deflection directly.
+
 ## Seeing the forces
 
 Press **I** or enable **Force vectors** in Flight settings in either external camera. Watch the white ground reaction shrink as lift builds during takeoff. In a turn, the cyan lift arrow tilts with the wings while yellow weight still points toward the ground. Orbit to the side to see thrust and drag along the flight path.
@@ -22,7 +30,7 @@ The jet masses, stall references, critical angles, drag, damping and control eff
 
 ## Tuning and checks
 
-- The renderer and force calculation share the same hinge angles. Automatic trim supplies a neutral elevator setting for steady flight and runs out before the wing stalls. The guide steers through the same aerodynamic model.
+- The renderer and force calculation share the same hinge angles. Tune `pitchSpeed` and `rollSpeed` in radians per second for manual flight. The guide supplies its own steering corrections.
 - Dynamic pressure times wing area divided by mass scales the accelerations. Calibrate the lift slope with the clean 1 g stall speed. Change the critical angle to move the stall break. Separation builds and decays over time.
 - Lift acts across the velocity vector, drag opposes it and thrust follows the nose. Gravity always points down. A steep bank therefore costs altitude unless the pilot pulls to generate more lift.
 - On the runway, wheel loading supplies a restoring moment and tire friction. Steering and braking share a grip limit estimated at 72% of the ground reaction. Liftoff occurs when lift and upward thrust unload the wheels. **B** applies wheel braking on the ground and adds aerodynamic drag in the air on all three planes, including the Cub, to preserve the existing controls.
