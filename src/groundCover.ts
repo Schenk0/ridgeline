@@ -1,12 +1,12 @@
 type Compiler = (gl: WebGL2RenderingContext, vertex: string, fragment: string) => WebGLProgram
 
-// Each latitude ring has its own longitude count to keep sample spacing
-// near eight metres. A site keeps its jitter and species when the view moves.
+// Each 128 m latitude band tiles its longitude in blocks of 16 × 16 sites.
+// The sites keep their positions and species as the camera moves.
 export function groundCover(gl: WebGL2RenderingContext, compile: Compiler, shared: string) {
   const program = compile(gl, `#version 300 es
 ${shared}
 uniform int columns, stride;
-out vec3 localPoint, tint, crown;
+out vec3 localPoint, tint, crown, toEye;
 out vec2 shadow;
 flat out int kind;
 
@@ -17,6 +17,9 @@ uint hash(uint x){
 }
 vec4 traits(uint key){
   return vec4(uvec4(hash(key))>>uvec4(0,8,16,24)&255u)/255.;
+}
+uint address(ivec2 cell){
+  return uint(cell.x)+uint(cell.y)*0x9e3779b1u;
 }
 
 // Near eye level, extend the treeline beyond the central, evenly spaced
@@ -55,29 +58,33 @@ void main(){
   ivec2 index=ivec2(gl_InstanceID%columns,gl_InstanceID/columns)-columns/2;
   float stepAngle=8./R;
   float lat0=atan(frame[2].y,length(frame[2].xz));
-  // Nearby candidates are grouped in powers of two. At distance, retain
-  // one jittered site in each group instead of an obvious regular grid.
-  int rowGroup=(int(round(lat0/(stepAngle*float(stride))))+index.y)*stride;
-  int rowPick=int(hash(uint(rowGroup>>4)));
-  int row=rowGroup+(rowPick&(stride-1));
-  float lat=float(row)*stepAngle;
-  if(abs(lat)>1.570796)return;
-  int count=max(1,int(round(tau*cos(lat)/stepAngle)));
+  int row=(int(floor(lat0/(stepAngle*float(stride))))+index.y)*stride;
+  float bandLat=float((row&-16)+8)*stepAngle;
+  int count=16*max(1,int(round(tau*cos(bandLat)/(16.*stepAngle))));
   float center=atan(frame[2].x,frame[2].z)*float(count)/tau;
-  int col=(int(round(center/float(stride)))+index.x)*stride;
-  int colPick=int(hash(uint(col>>4)+uint(row)*0x9e3779b1u));
-  col+=colPick&(stride-1);
-  bool thin=(((row^rowPick)|(col^colPick))&stride)!=0;
+  int col=(int(floor(center/float(stride)))+index.x)*stride;
   if(abs(float(col)-center)>=.5*float(count))return;
-  col=(col+count)%count;
-  uint key=hash(uint(row)*0x9e3779b1u+uint(col));
+  // Follow one random child of each square down to an eight-metre site.
+  // A coarser view keeps a subset of the same trees. Choosing the child
+  // in both dimensions avoids retaining entire rows when thinning.
+  ivec2 cell=ivec2((col+count)%count,row);
+  bool thin=false;
+  for(int s=stride;s>0;s>>=1){
+    uint pick=hash(address(cell&(-2*s))^uint(s));
+    ivec2 child=ivec2(pick,pick>>8u)&s;
+    if(s==stride)thin=any(notEqual(cell&s,child));
+    else cell|=child;
+  }
+  uint key=hash(address(cell));
   vec4 a=traits(key), b=traits(key+1u);
-  lat+=(a.x-.5)*stepAngle*.92;
-  float lon=tau*(float(col)+(a.y-.5)*.92)/float(count);
+  vec2 spot=vec2(cell)+.5+(a.xy-.5)*1.22;
+  float lat=spot.y*stepAngle;
+  if(abs(lat)>1.570796)return;
+  float lon=tau*spot.x/float(count);
   vec3 p=vec3(sin(lon)*cos(lat),sin(lat),cos(lon)*cos(lat));
   vec2 xy=(p*frame).xy*R;
   float reach=tilt>0.?max(.94*span,210.):.50*span;
-  float range=max(abs(xy.x),abs(xy.y))/reach;
+  float range=(tilt>0.?length(xy):max(abs(xy.x),abs(xy.y)))/reach;
   if(range>1.)return;
   vec2 node=nodeAt(xy);
   vec2 uv=(node+.5)/float(side);
@@ -88,27 +95,25 @@ void main(){
   vec4 site=textureLod(materialMap,uv,0.);
   vec4 grove=field(twist*(R*p)/64.);
   float cold=h+4500.*pow(abs(p.y),3.);
-  float rain=site.b+grove.x*.25+grove.y*.13;
+  float rain=site.b+grove.x*.26+grove.y*.15;
   float cover=.8*smoothstep(.39,.84,rain)*(1.-smoothstep(1850.,2800.,cold))
     *(1.-smoothstep(.28,.72,grade))*smoothstep(.35,5.,h);
   bool tree=a.z<cover;
   if(!tree && (cold>3350. || a.w>.053+.21*grade+.11*site.a || span>950.))return;
   bool broad=cold<1050.+540.*grove.w+340.*b.x;
-  float size=tree ? (5.+b.z*11.+cover*3.) : .32+1.65*b.z*b.z;
+  float size=tree ? (5.+b.z*10.+cover*3.)*(1.+.23*grove.z) : .32+1.65*b.z*b.z;
   if(!tree)size*=1.-smoothstep(510.,950.,span);
-  if(tilt>0.)size*=1.-smoothstep(.72,1.,range);
+  if(tilt>0.)size*=1.-smoothstep(.46+.22*b.x,.90+.10*grove.y,range);
   size*=1.-smoothstep(2400.,5000.,span);
-  // Decimate nested sample rings as the projected canopy gets smaller.
-  if(thin)size*=1.-smoothstep(330.,460.,span/float(stride));
+  if(thin)size*=1.-smoothstep(270.+80.*a.w,460.,span/float(stride));
   if(size<.14)return;
   float aim;
   vec3 origin=eye(aim);
   if(tilt>0. && length(origin.xy-xy)<size*.42)return;
   int id=gl_VertexID;
-  if(id<6){
+  if(id<4){
     // Ground shadow under the crown, shifted away from the sun.
-    int v=clamp(id-1,0,3);
-    shadow=vec2(v%2,v/2)*2.-1.;
+    shadow=vec2(id%2,id/2)*2.-1.;
     vec2 shift=vec2(.8,-.6);
     vec2 base=xy+size*(shift*(.38+.77*shadow.x)+vec2(.6,.8)*shadow.y*(tree?.33:.85));
     localPoint=position(base,floorAt(nodeAt(base)).z+.085);
@@ -117,13 +122,14 @@ void main(){
   }else{
     // Five joined strips shape a narrow trunk and a faceted crown.
     // Repeated endpoints separate strips without additional draw calls.
-    int band=(id-6)/14, v=clamp((id-6)%14-1,0,11);
+    int band=(id-4)/14, v=clamp((id-4)%14-1,0,11);
     if(band>=5 && !tree)return;
     int ring=band+v%2, edge=(v/2)%5;
     float angle=tau*(.2*float(edge)+b.w);
     vec4 shape=traits(key+uint(edge)+3u);
-    vec3 foliage=broad ? mix(vec3(.10,.255,.119),vec3(.36,.477,.139),b.y) :
-      mix(vec3(.056,.178,.133),vec3(.194,.339,.20),b.y);
+    vec3 foliage=broad ? mix(vec3(.12,.25,.13),vec3(.34,.45,.17),b.y) :
+      mix(vec3(.068,.20,.156),vec3(.21,.34,.19),b.y);
+    float middle=broad?.65:.36;
     float z,r;
     if(!tree){
       z=float[6](-.65,.03,.38,.63,.78,.85)[ring];
@@ -131,8 +137,8 @@ void main(){
       kind=3;
       tint=mix(vec3(.29,.26,.23),vec3(.57,.53,.44),b.y);
     }else if(band<5){
-      z=broad ? float[6](-.08,.38,.31,.60,.85,1.)[ring] : float[6](-.08,.30,.19,.59,.49,1.)[ring];
-      r=broad ? float[6](.019,.012,.20,.31,.199,0.)[ring] : float[6](.018,.012,.195,.093,.149,0.)[ring];
+      z=broad ? float[6](-.08,.42,.33,.60,.85,.96)[ring] : float[6](-.08,.30,.15,.54,.42,1.)[ring];
+      r=broad ? float[6](.019,.012,.165,.29,.232,0.)[ring] : float[6](.018,.012,.215,.067,.165,0.)[ring];
       kind=band==0 ? 1 : 2;
       tint=kind==1 ? vec3(.225,.151,.093) : foliage;
       tint*=.68+.46*z;
@@ -144,20 +150,21 @@ void main(){
       vec4 shoot=traits(key+uint(branch)+11u);
       float scale=1.-smoothstep(205.,315.,span);
       float azimuth=2.0944*(float(branch)+shoot.x*.45)+tau*b.w;
-      float extent=broad?.22:.125;
+      float extent=(broad?.190:.103)*(.86+.31*shoot.w);
       vec2 outwards=vec2(cos(azimuth),sin(azimuth))*extent*scale;
-      z=(broad?.38:.22)+.13*float(branch)+.12*shoot.y;
-      z+=(float(ring)-1.)*scale*(broad?.19:.14);
-      r=ring==1?extent*.75*scale:0.;
+      middle=(broad?.49:.27)+.14*float(branch)+.09*shoot.y;
+      z=middle+(float(ring)-1.)*scale*(broad?.22:.18);
+      r=ring==1?extent*.92*scale:0.;
       kind=2;
       tint=foliage*(.81+.27*shoot.z);
       xy+=size*outwards*(ring==1?1.:.60);
     }
-    vec2 radial=vec2(cos(angle),sin(angle))*r*(.78+.45*shape.x);
+    vec2 radial=vec2(cos(angle),sin(angle))*r*(.84+.37*shape.x);
     vec2 lean=(b.xy-.5)*z*(tree?.13:.45);
-    z+=(shape.y-.5)*r*.53;
-    crown=vec3(radial,z-.58)*size;
+    z+=(shape.y-.5)*r*.59;
+    crown=vec3(radial,z-middle)*size;
     localPoint=position(xy+size*(radial+lean),h+size*z);
+    toEye=tilt>0.?origin-localPoint:vec3(0,0,1);
     shadow=vec2(0.);
   }
   gl_Position=project(localPoint,origin,aim);
@@ -167,7 +174,7 @@ precision highp float;
 precision highp int;
 precision highp sampler3D;
 uniform sampler3D grain;
-in vec3 localPoint, tint, crown;
+in vec3 localPoint, tint, crown, toEye;
 in vec2 shadow;
 flat in int kind;
 out vec4 color;
@@ -181,14 +188,17 @@ void main(){
   vec3 n=normalize(cross(dFdx(localPoint),dFdy(localPoint)));
   vec3 albedo=tint;
   if(kind==2){
-    // Sample in crown space so clusters of foliage stay fixed to the
-    // branches when panning. A thin canopy breaks up the silhouette.
+    // Thin the canopy near its silhouette. Keep the gaps between sprays
+    // of leaves fixed to each branch, fading them out below pixel size.
     vec3 q=crown/64.+tint;
-    vec3 leaves=textureLod(grain,q*1.6,0.).xyz+textureLod(grain,q*5.7,0.).xyz-1.;
-    vec3 facing=normalize(vec3(crown.xy,crown.z*.58));
-    if(leaves.z<-.63 || (leaves.z<-.15 && dot(n,facing)<.67)) discard;
-    n=normalize(mix(n,facing,.65)+leaves*.52);
-    albedo*=1.+.37*leaves.y+.18*leaves.z;
+    vec3 bunch=textureLod(grain,q*1.72,0.).xyz-.5;
+    vec3 leaves=textureLod(grain,q*8.+bunch*.035,0.).xyz-.5;
+    vec3 facing=normalize(vec3(crown.xy,crown.z*.43));
+    float thickness=max(abs(dot(facing,normalize(toEye))),.68*smoothstep(.70,1.,facing.z));
+    float detail=1.-smoothstep(.27,1.66,length(fwidth(crown)));
+    if(thickness+1.9*bunch.z+1.38*leaves.x < mix(-1.,.43,detail))discard;
+    n=normalize(mix(n,facing,.79)+detail*(bunch*.95+leaves*1.13));
+    albedo*=1.+detail*(.53*bunch.y+.52*leaves.y+.30*bunch.z);
   }else{
     vec3 q=kind==1 ? vec3(crown.xy*32.,crown.z*2.) : crown*9.;
     vec3 fleck=textureLod(grain,q/64.,0.).xyz-.5;
@@ -215,8 +225,12 @@ void main(){
       gl.enable(gl.BLEND)
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       // One shadow quad, five strips and six optional branch strips.
-      const vertices = 6 + 14 * (span < 315 ? 11 : 5)
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, vertices, width * width)
+      const vertices = 14 * (span < 315 ? 11 : 5)
+      // Overlapping soft shadows must never hide grass or other shadows.
+      gl.depthMask(false)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, width * width)
+      gl.depthMask(true)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 4, vertices, width * width)
       gl.disable(gl.BLEND)
       if (!tilt) gl.disable(gl.DEPTH_TEST)
     },

@@ -1,6 +1,7 @@
 import { channelProjection } from './riverSurface.ts'
 import { contact, generatePlanet, rock, rockTypes, velocity, type Planet, type Vector } from './geology.ts'
 import { globe, orientation, unproject } from './globe.ts'
+import { closest, orbitalSpan, pitchFor, pointerOffset, rad, viewingAngles } from './planetCamera.ts'
 import { clamp, smooth } from './noise.ts'
 import { cellAt, radius } from './sphere.ts'
 
@@ -24,6 +25,7 @@ const stages = [
   'Ice deepens valleys. Seawater floods the cuts it can reach. Rivers and lakes come next.',
 ]
 const terrain = document.querySelector<HTMLButtonElement>('#tilt')!
+const map = document.querySelector<HTMLButtonElement>('#map')!
 const orbit = document.getElementById('orbit')!
 const ground = document.querySelector<HTMLButtonElement>('#ground')!
 const scaleBar = document.getElementById('scale')!
@@ -81,10 +83,11 @@ const loads = [['#efaf52', '0.1 km³+'], ['#ff7848', '1 km³+'], ['#fff0ac', '10
 const boundaries = [['#ff5440', 'Converging'], ['#38f0ff', 'Diverging'], ['#ffd138', 'Sliding']]
 const format = (n: number) => (Math.round(n) || 0).toLocaleString('en-US')
 const metres = (h: number) => format(h) + ' m'
-const degrees = (a: number) => (Math.abs(a) * 180 / Math.PI).toFixed(picked ? 4 : 1) + '°'
+const degrees = (a: number) => (Math.abs(a) * 180 / Math.PI).toFixed(sample ? 4 : picked ? 2 : 1) + '°'
 const home = { lon: 2.45, lat: 0.055, zoom: 1 }
 const camera = { ...home }
-let tilt = 0, bearing = 0
+let overhead = false, pitchOffset = 0, heading = 0
+let tilt = 0, bearing = 0, displacement = 0
 let picked: Vector | undefined
 let sample: { height: number, water: boolean } | undefined
 let world: Planet
@@ -313,7 +316,7 @@ function inspect(i: number) {
   }
   if (sediment.checked) description = 'Sediment carried by rivers draining at least 100 km² during erosion. Some rivers changed course afterward.'
   document.getElementById('title')!.textContent = step ? stage.selectedOptions[0].text
-    : tilt && layer === 0 && destination >= 0 ? names[destination]
+    : in3D() && layer === 0 && destination >= 0 ? names[destination]
     : buttons[layer].querySelector('span')!.textContent
   document.getElementById('description')!.textContent = step ? stages[step - 1] : description
   document.getElementById('values')!.replaceChildren(...values.flatMap(([label, value]) => {
@@ -330,12 +333,13 @@ function visibleLayer() {
   return before.checked && layer !== 1 ? 0 : layer
 }
 
+function in3D() {
+  return !overhead && !before.checked && layer <= 1 && !sediment.checked && !arrows.checked
+}
+
 function updateLayers() {
-  if (before.checked || layer > 1 || sediment.checked || arrows.checked) tilt = bearing = 0
-  terrain.setAttribute('aria-pressed', String(!!tilt))
-  marks.hidden = !!tilt
-  orbit.hidden = !tilt
-  hint.textContent = tilt ? 'Drag to move  ·  Shift-drag to look around' : 'Drag to rotate  ·  Scroll to zoom  ·  Click to inspect'
+  terrain.setAttribute('aria-pressed', String(in3D()))
+  map.setAttribute('aria-pressed', String(!in3D()))
   buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === visibleLayer())))
   stage.hidden = !before.checked
   sediment.disabled = before.checked
@@ -412,7 +416,7 @@ function drawChannels({ groups, main, receiver }: Network, width: number, height
   const directions = new Path2D()
   const position = channelProjection(world, main, receiver, frame)
   function coordinate(i: number, axis: number) {
-    return (axis ? height : width) / 2 + (axis ? -scale : scale) * position(i, axis)
+    return (axis ? height : width) / 2 + (axis ? -scale : scale) * elevationScale(i) * position(i, axis)
   }
   for (const [group, reaches] of groups.entries()) {
     ctx.beginPath()
@@ -454,11 +458,26 @@ function drawChannels({ groups, main, receiver }: Network, width: number, height
   }
 }
 
-const rad = Math.PI / 180
 const unitScale = () => Math.min(canvas.clientWidth * .466, canvas.clientHeight * .416)
 const zoomForSpan = (metres: number) => radius * 1000 * Math.max(canvas.clientWidth, canvas.clientHeight) / (metres * unitScale())
-const closest = 80
 let local = false, settle = 0, queued = 0
+
+function elevationScale(i: number) {
+  return 1 + Math.max(0, world.height[i] + world.lakeDepth[i]) * displacement
+}
+
+function pose(span: number) {
+  const angles = viewingAngles(span, in3D(), pitchOffset, heading)
+  tilt = angles.tilt
+  bearing = angles.bearing
+  marks.hidden = !!tilt
+  orbit.hidden = !tilt
+  const message = tilt && span <= closest + .1 ? 'Drag to look around  ·  Arrow keys to move'
+    : tilt ? 'Drag to move  ·  Shift-drag to look around'
+    : in3D() ? 'Drag to rotate  ·  Scroll to descend  ·  Double-click to zoom in'
+    : 'Drag to move  ·  Scroll to zoom  ·  Click to inspect'
+  if (hint.textContent !== message) hint.textContent = message
+}
 
 function draw(moving = false) {
   if (!world || !canvas.clientWidth) return
@@ -467,13 +486,15 @@ function draw(moving = false) {
   scale = unitScale() * camera.zoom
   frame = orientation(camera.lon, camera.lat)
   const span = Math.max(width, height) * radius * 1000 / scale
-  const opacity = !before.checked && layer <= 1 ? smooth(128000, 70000, span) : 0
+  pose(span)
+  const opacity = !before.checked && layer <= 1 ? smooth(128000, orbitalSpan, span) : 0
+  displacement = in3D() ? (1 - opacity) / (radius * 1000) : 0
   local = opacity > 0
   const point: Vector | undefined = selected < 0 ? undefined : picked ?? [world.grid.x[selected], world.grid.y[selected], world.grid.z[selected]]
-  renderer.draw({ frame, scale: scale * ratio, layer: visibleLayer(), faults: faults.checked,
+  renderer.draw({ frame, scale: scale * ratio, layer: visibleLayer(), displacement, moving, faults: faults.checked,
     stage: before.checked ? Number(stage.value) : 0, grid: grid.checked },
-    local ? { span, tilt, bearing, opacity, moving, selected: picked } : undefined)
-  scaleBar.hidden = !!tilt || camera.zoom < 2
+    local ? { span, tilt, bearing, opacity, selected: picked } : undefined)
+  scaleBar.hidden = camera.zoom < 2 || (!!tilt && span < 300)
   if (!scaleBar.hidden) {
     const metresPerPixel = span / Math.max(width, height)
     const limit = Math.min(115, width / 4) * metresPerPixel
@@ -484,7 +505,7 @@ function draw(moving = false) {
   }
   if (tilt) {
     ground.setAttribute('aria-pressed', String(span < closest + 1))
-    document.getElementById('north')!.textContent = Math.round(((bearing / rad % 360) + 360) % 360) + '°'
+    document.getElementById('north')!.textContent = (Math.round(bearing / rad) % 360 + 360) % 360 + '°'
     return
   }
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
@@ -499,7 +520,8 @@ function draw(moving = false) {
     const dot = (offset: number) => frame[offset] * point[0] + frame[offset+1] * point[1] + frame[offset+2] * point[2]
     if (dot(6) <= 0) return
     ctx.beginPath()
-    ctx.arc(width / 2 + scale * dot(0), height / 2 - scale * dot(3), 7, 0, Math.PI * 2)
+    const distance = scale * elevationScale(selected)
+    ctx.arc(width / 2 + distance * dot(0), height / 2 - distance * dot(3), 7, 0, Math.PI * 2)
     ctx.lineWidth = 5
     ctx.strokeStyle = '#0a0d13ce'
     ctx.stroke()
@@ -515,7 +537,7 @@ function movedCamera() {
   queued = requestAnimationFrame(() => {
     queued = 0
     draw(true)
-    if (local) settle = window.setTimeout(draw, 140)
+    if (local || displacement) settle = window.setTimeout(draw, 140)
   })
 }
 
@@ -524,7 +546,6 @@ function resize() {
   canvas.width = marks.width = Math.round(canvas.clientWidth * ratio)
   canvas.height = marks.height = Math.round(canvas.clientHeight * ratio)
   camera.zoom = Math.min(camera.zoom, zoomForSpan(closest))
-  if (tilt) camera.zoom = Math.max(camera.zoom, zoomForSpan(56000))
   draw()
 }
 
@@ -536,33 +557,38 @@ function turn(dx: number, dy: number) {
   movedCamera()
 }
 function look(yaw: number, pitch: number) {
-  bearing += yaw * rad
-  tilt = clamp(tilt + pitch * rad, 12 * rad, (camera.zoom >= zoomForSpan(closest) ? 118 : 88) * rad)
+  heading += yaw * rad
+  const span = zoomForSpan(1) / camera.zoom
+  const base = pitchFor(span)
+  pitchOffset = clamp(base + pitchOffset + pitch, 10, span <= closest + .1 ? 118 : 88) - base
   movedCamera()
 }
 function zoom(factor: number, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
   const nextZoom = clamp(camera.zoom * factor, .78, zoomForSpan(closest))
-  if (tilt && nextZoom === zoomForSpan(closest) && camera.zoom < nextZoom) tilt = 87 * rad
-  if (nextZoom < camera.zoom) tilt = Math.min(tilt, 88 * rad)
-  const next = unitScale() * nextZoom
-  const p = at(x, y)
-  const u = (x - canvas.clientWidth / 2) / next
-  const v = (canvas.clientHeight / 2 - y) / next
-  if (!tilt && p && u*u+v*v < 1 && (factor > 1 || camera.zoom >= 3)) {
+  if (camera.zoom === nextZoom) return
+  const { clientWidth: width, clientHeight: height } = canvas
+  const size = Math.max(width, height)
+  const offset = (span: number) => pointerOffset((x - width / 2) / size, (height / 2 - y) / size,
+    span, viewingAngles(span, in3D(), pitchOffset, heading))
+  // Use the live camera even if several wheel events arrive in one frame.
+  const unit = zoomForSpan(1)
+  const p = unproject(orientation(camera.lon, camera.lat), ...offset(unit / camera.zoom))
+  const [u, v] = offset(unit / nextZoom)
+  if (p && u*u+v*v < 1 && (factor > 1 || camera.zoom >= 3)) {
     const w = Math.sqrt(1 - u*u - v*v)
     const lat = Math.asin(clamp(p[1] / Math.hypot(v, w), -1, 1)) - Math.atan2(v, w)
     camera.lat = clamp(lat, -Math.PI / 2, Math.PI / 2)
     camera.lon = Math.atan2(p[0], p[2]) - Math.atan2(u, w * Math.cos(camera.lat) - v * Math.sin(camera.lat))
   }
+  if (nextZoom > camera.zoom) pitchOffset *= smooth(closest, 290, unit / nextZoom)
+  if (nextZoom <= zoomForSpan(orbitalSpan)) pitchOffset = heading = 0
   camera.zoom = nextZoom
-  if (tilt && camera.zoom < zoomForSpan(56000)) {
-    tilt = bearing = 0
-    updateLayers()
-  } else movedCamera()
+  movedCamera()
 }
 function reset() {
   Object.assign(camera, home)
-  tilt = bearing = 0
+  pitchOffset = heading = 0
+  overhead = false
   selected = -1
   updateLayers()
 }
@@ -572,31 +598,31 @@ function centerSelection() {
   camera.lon = Math.atan2(x, z)
   camera.lat = Math.asin(y)
 }
+map.onclick = () => {
+  overhead = true
+  updateLayers()
+}
 terrain.onclick = () => {
   if (!world) return
-  bearing = 0
-  if (tilt) {
-    tilt = 0
-    updateLayers()
-    return
+  if (camera.zoom <= zoomForSpan(orbitalSpan)) {
+    centerSelection()
+    camera.zoom = zoomForSpan(10200)
   }
-  centerSelection()
-  camera.zoom = Math.max(camera.zoom, zoomForSpan(12500))
+  overhead = false
   arrows.checked = sediment.checked = false
   overlays = { faults: false, arrows: false }
-  tilt = (camera.zoom >= zoomForSpan(closest) ? 87 : 62) * rad
   choose(layer === 1 ? 1 : 0, false)
 }
 ground.onclick = () => {
   const down = camera.zoom < zoomForSpan(closest + 1)
   if (down && picked) centerSelection()
   camera.zoom = zoomForSpan(down ? closest : 3400)
-  tilt = (down ? 87 : 62) * rad
+  pitchOffset = 0
   draw()
 }
 document.getElementById('west')!.onclick = () => look(-20, 0)
 document.getElementById('east')!.onclick = () => look(20, 0)
-document.getElementById('north')!.onclick = () => look(-bearing/rad, 0)
+document.getElementById('north')!.onclick = () => look(-heading/rad, 0)
 document.getElementById('rise')!.onclick = () => look(0, -8)
 document.getElementById('lower')!.onclick = () => look(0, 8)
 const pointers = new Map<number, { x: number, y: number }>()
@@ -614,7 +640,7 @@ canvas.onpointermove = e => {
   const dx = e.offsetX - p.x, dy = e.offsetY - p.y
   moved += Math.hypot(dx, dy)
   if (pointers.size === 1) {
-    if (tilt && (e.shiftKey || e.buttons === 2)) look(dx*.32,-dy*.25)
+    if (tilt && (e.shiftKey || e.buttons === 2 || camera.zoom >= zoomForSpan(closest))) look(dx*.32,-dy*.25)
     else turn(dx, dy)
   } else {
     const q = [...pointers.values()].find(r => r !== p)!
@@ -628,11 +654,21 @@ canvas.onpointerup = e => {
   if (!pointers.delete(e.pointerId) || moved > 5) return
   const ratio = canvas.width / canvas.clientWidth
   const hit = local ? renderer.pick(e.offsetX*ratio, e.offsetY*ratio) : undefined
-  const p = hit ? unproject(frame, hit.x, hit.y) : tilt ? undefined : at(e.offsetX, e.offsetY)
+  const p = hit ? unproject(frame, hit.x, hit.y) : tilt ? undefined
+    : displacement ? renderer.pickGlobe(e.offsetX*ratio, e.offsetY*ratio) : at(e.offsetX, e.offsetY)
   destination = -1
   sample = hit
   picked = p
   inspect(p ? cellAt(world.grid.size, ...p) : -1)
+}
+canvas.ondblclick = () => {
+  if (selected < 0) return
+  centerSelection()
+  const span = zoomForSpan(1) / camera.zoom
+  const descend = span > 18000 ? 10200 : span > 1800 ? 1250 : closest
+  camera.zoom = zoomForSpan(in3D() ? descend : Math.max(closest, span / 4))
+  pitchOffset = 0
+  draw()
 }
 canvas.onpointercancel = e => pointers.delete(e.pointerId)
 canvas.onwheel = e => {
@@ -649,14 +685,15 @@ features.onchange = () => {
   const { x, y, z } = world.grid
   camera.lon = Math.atan2(x[i], z[i])
   camera.lat = Math.asin(y[i])
-  tilt = bearing = 0
+  pitchOffset = heading = 0
   picked = sample = undefined
   if (close) {
     const [span, pitch] = index === meander ? [3600, 41]
       : index === alpine || index === fjord ? [10200, 76]
       : index === summit ? [9650, 68]
       : index === contact.arc ? [7400, 50] : [5400, 59]
-    tilt = pitch * rad
+    overhead = false
+    pitchOffset = pitch - pitchFor(span)
     camera.zoom = zoomForSpan(span)
     arrows.checked = false
     overlays = { faults: false, arrows: false }
@@ -679,7 +716,7 @@ document.onkeydown = e => {
   const key = e.key
   if (e.altKey || e.ctrlKey || e.metaKey) return
   if (/^[1-9]$/.test(key)) choose(Number(key) - 1)
-  else if (key.toLowerCase() === 't') terrain.click()
+  else if (key.toLowerCase() === 't') (in3D() ? map : terrain).click()
   else if (tilt && key.toLowerCase() === 'g') ground.click()
   else if (tilt && ['q', 'w', 'e', 's'].includes(key.toLowerCase())) {
     const k = key.toLowerCase()
@@ -709,7 +746,12 @@ function generate(value: number) {
       world = generatePlanet(value, world?.grid)
       summarize()
       renderer.upload(world, streams.main)
-      tilt = bearing = 0
+      pitchOffset = heading = 0
+      const start = sites[alpine] >= 0 ? sites[alpine] : sites[summit]
+      if (start >= 0) {
+        home.lon = Math.atan2(world.grid.x[start], world.grid.z[start])
+        home.lat = Math.asin(world.grid.y[start])
+      }
       selected = -1
       Object.assign(camera, home)
       updateLayers()

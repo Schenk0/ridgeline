@@ -21,7 +21,7 @@ Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **
 
 Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. This separate offline experiment shows how rock, plate motion, ice and rivers shape a 320 km radius globe. Flight still uses the existing terrain.
 
-On seed **458**, choose **Explore → Alpine valley**. Scroll toward the valley floor or press **G** for eye level. Drag to move and Shift-drag to look around. Press **T** for the overhead map and **R** for the whole planet. Select **3D** anywhere to explore the local terrain. [Read about the controls, model and sources](docs/planet.md).
+On seed **458**, scroll into the center of the globe to descend into an alpine valley. The camera tilts as you approach. Double-click anywhere on the globe to see the terrain there. Press **G** in the valley for eye level and drag to look around. Choose **Map** to stay overhead or **R** to return to orbit. [Read about the controls, model and sources](docs/planet.md).
 
 ## First flight
 

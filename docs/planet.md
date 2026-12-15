@@ -4,7 +4,7 @@ Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` on the local
 
 ## Explore seed 458
 
-- Under **3D terrain**, start with **Alpine valley**. Look north along the glacial trough, then use **Ground** to descend to the valley floor. Compare **Highest summit** with **Island arc** to see how ridges and volcanic vents shape the skyline.
+- Scroll into the center of the globe or choose **Explore → Alpine valley**. Look north along the glacial trough, then use **Ground** to descend to the valley floor. Compare **Highest summit** with **Island arc** to see how ridges and volcanic vents shape the skyline.
 - Choose **Explore → Meandering river**. Turn on **Sediment paths** to see how much material crossed each reach during erosion. At close zoom, arrows point downstream. Select **Erosion** to see where material settled.
 - At **Fjord coast**, check **Show earlier terrain** and compare **After weathering** with **After ice**. Watch the sea enter the valley. Uncheck the box to see rivers and lakes.
 - Try **Dissected plateau**, **Limestone hills** and **Folded ridges**. Switch between **Bedrock** and **Roughness** to compare the underlying rock with the shape of the land.
@@ -13,7 +13,9 @@ Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` on the local
 
 Drag or use the arrow keys to move. Scroll, pinch or press **+** and **−** to zoom. Click or tap to inspect a point, press **Esc** to clear it and use **1–9** to switch layers. **R** returns to the whole globe. The Explore menu finds examples in the generated data, so its choices vary with the seed.
 
-**3D** or **T** tilts the camera around the selected point or the center of the map. Shift-drag or right-drag to look around. The bottom controls also turn left and right (**Q/E**), face north and look up or down (**W/S**). **Ground** or **G** switches between an aerial view and an eye about 2 m above the surface. Click the ground in the distance before descending to move there. Over water the camera stays above the waterline.
+**3D** is the default. Double-click a location to descend directly over it, or scroll to tilt gradually from orbit to the ground. **Map** keeps the camera overhead at every zoom level. **T** switches modes. From orbit, choosing **3D** takes you to the selected point or the center of the globe.
+
+In the air, Shift-drag or right-drag to look around. The bottom controls turn left and right (**Q/E**), face north and look up or down (**W/S**). **Ground** or **G** switches between an aerial view and an eye about 2 m above the surface. Click the ground in the distance before descending to move there. At eye level, drag to look around and use the arrow keys to move. Over water the camera stays above the waterline.
 
 **Surface** and **Elevation** show the same detailed geometry. The process maps, arrows, sediment paths and earlier stages return to an overhead view of the regional simulation. The inspector separates the local ground or water surface at a picked point from the height of the regional cell. The planet statistics refer to the regional grid.
 
@@ -64,10 +66,12 @@ The four earlier terrain stages reconstruct heights from the same fields used in
 
 ## From orbit to the ground
 
-The radius is roughly one twentieth of Earth's. Heights are in metres and keep their mountain-scale relief. The global cells are roughly 1–2 km across. As the overhead map narrows from 128 to 70 km across its longer side, the renderer blends in a [local mesh](../src/landscape.ts). It rebuilds only the visible neighborhood. The seed and 3D position on the sphere determine the fine features, including at the edges of the six faces.
+The radius is roughly one twentieth of Earth's. Heights are in metres and keep their mountain-scale relief. In orbit the [globe](../src/globe.ts) draws a spherical mesh raised by terrain and lake heights. It uses depth to show the nearest slope even at the edge of the planet. The global cells are roughly 1–2 km across.
+
+As the view narrows from 128 to 70 km across its longer side, the renderer blends in a [local mesh](../src/landscape.ts). It rebuilds only the visible neighborhood. The [camera](../src/planetCamera.ts) then tilts as you zoom closer. Scroll targets use an approximate ground plane, so a steep slope can move under the pointer. Double-clicking uses the visible terrain itself. The seed and 3D position on the sphere determine the fine features, including at the edges of the six faces.
 
 The mesh samples 769 × 769 points at rest and 257 × 257 while moving. In perspective the outer rows spread out toward the horizon. At maximum zoom the overhead map covers 80 m along its longer side, about 11 cm per sample. The center of the tilted mesh then samples roughly every 28 cm. These are rendering choices for the offline viewer. They describe sampling density, not the accuracy of the geological model.
 
 Slope steers successive bands of erosion detail. Narrow divides survive above the snowline. Exposed sandstone forms ledges, dissolution leaves limestone pinnacles and high volcanic summits can develop a vent. Roughness, ice and rock type control the strength of the detail, so open plains keep gentle grades. The [river surface](../src/riverSurface.ts) follows the regional network and its displaced bends. Estimated widths, smaller bends and interpolated water levels shape the channel and banks. Lakes and rivers still drain according to the regional grid. Local detail does not rerun flow, ice or sediment transport.
 
-The finest views add grass, stones and [trees](../src/groundCover.ts) according to local moisture, slope, elevation and temperature. They are visual scenery. The planet explorer remains separate from the flight and collision models.
+At close range the shader interpolates heights at high precision before measuring the slope. This keeps small rounding steps in graphics hardware from appearing as parallel cliffs. The finest views add grass, stones and [trees](../src/groundCover.ts) according to local moisture, slope, elevation and temperature. Distant groves keep a scattered subset of those trees. They are visual scenery. The planet explorer remains separate from the flight and collision models.

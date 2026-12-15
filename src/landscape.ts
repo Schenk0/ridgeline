@@ -55,6 +55,44 @@ uniform sampler2D rivers;
 uniform float riverSpan;
 layout(location=0) out vec4 surface;
 layout(location=1) out vec4 material;
+// Fixed-function texture filtering can quantize weights and intermediate
+// results. Multiplying even a tiny step by a kilometre of relief gives
+// false cliffs. Interpolate heights in highp before taking differences.
+// Even at the horizon, one axis of the stretched grid may stay fine.
+float minSpacing(){
+  return span*(tilt==0.?1.01:2.7)/float(side-1);
+}
+vec4 landform(vec3 q){
+  if(minSpacing()>24.)return field(q);
+  ivec3 cell=ivec3(floor(q));
+  vec3 t=fract(q),w=t*t*(3.-2.*t);
+  vec4 value=vec4(0.);
+  for(int i=0;i<8;i++){
+    ivec3 dx=(ivec3(i)>>ivec3(0,1,2))&1;
+    vec3 k=mix(1.-w,w,vec3(dx));
+    value+=k.x*k.y*k.z*texelFetch(grain,(cell+dx)&63,0);
+  }
+  return value*2.-1.;
+}
+vec4 regional(samplerCube data,vec3 p){
+  if(minSpacing()>8.)return textureLod(data,p,0.);
+  float edge=float(textureSize(data,0).x)*.5;
+  vec3 a=abs(p);
+  float major=max(a.x,max(a.y,a.z));
+  vec3 du=a.x==major?vec3(0,0,1):vec3(1,0,0);
+  vec3 dv=a.y==major&&a.x!=major?vec3(0,0,1):vec3(0,1,0);
+  // Use the seamless face edge as a shared sample half a texel away.
+  vec3 q=p*(edge/major);
+  vec2 uv=vec2(dot(q,du),dot(q,dv));
+  vec2 start=floor(uv-.5)+.5;
+  vec2 lo=max(vec2(-edge),start),hi=min(vec2(edge),start+1.);
+  vec2 f=(uv-lo)/(hi-lo);
+  vec3 base=q+du*(lo.x-uv.x)+dv*(lo.y-uv.y);
+  du*=hi.x-lo.x;
+  dv*=hi.y-lo.y;
+  return mix(mix(textureLod(data,base,0.),textureLod(data,base+du,0.),f.x),
+             mix(textureLod(data,base+dv,0.),textureLod(data,base+du+dv,0.),f.x),f.y);
+}
 // Short wavelets aligned across the gradient. Interpolating phases from
 // all eight lattice corners lets a gully bend without sliding over the
 // ground. The gradient from each band steers the smaller tributaries.
@@ -75,8 +113,8 @@ float incision(vec3 p,vec3 pt,float stepSize,float strength){
   vec3 east=normalize(cross(abs(p.y)<.98?vec3(0,1,0):vec3(1,0,0),p));
   vec3 north=cross(p,east);
   vec3 dx=east*(460./R),dy=north*(460./R);
-  vec3 rise=east*(textureLod(relief,p+dx,0.).x-textureLod(relief,p-dx,0.).x)
-           +north*(textureLod(relief,p+dy,0.).x-textureLod(relief,p-dy,0.).x);
+  vec3 rise=east*(regional(relief,p+dx).x-regional(relief,p-dx).x)
+           +north*(regional(relief,p+dy).x-regional(relief,p-dy).x);
   vec3 grad=twist*(rise/920.),up=twist*p;
   float amplitude=.63*strength*smoothstep(.02,.38,length(grad));
   float width=1320.,cut=0.;
@@ -102,30 +140,30 @@ void main(){
   vec2 xy=offset(node);
   float stepSize=max(.15,length(offset(node+1.)-xy)*.707);
   vec3 p=direction(xy), point=twist*(R*p);
-  vec4 rock=texture(beds,p);
+  vec4 rock=regional(beds,p);
   rock.z=min(1.,rock.z*2.);
-  vec4 changes=texture(processes,p);
+  vec4 changes=regional(processes,p);
   float rough=smoothstep(35.,950.,changes.x);
   float alpine=smoothstep(500.,2500.,changes.x);
   float ice=smoothstep(15.,370.,changes.y);
   float carved=smoothstep(30.,415.,changes.z);
   // Displace contacts in world space before interpolation. A fjord can
   // have little headlands and side inlets even between two regional cells.
-  vec4 hill=field(point/1100.);
-  vec4 spur=field(twist*point/390.+hill.xyz*.33);
-  vec4 ledge=field(point/132.+spur.xyz*.47);
+  vec4 hill=landform(point/1100.);
+  vec4 spur=landform(twist*point/390.+hill.xyz*.33);
+  vec4 ledge=landform(point/132.+spur.xyz*.47);
   vec3 warp=(hill.xyz*152.+spur.xyz*57.+ledge.xyz*15.)*(1.-.7*alpine);
   vec3 site=normalize(p+warp/R);
-  vec4 base=texture(relief,site);
+  vec4 base=regional(relief,site);
   float h=base.x;
-  vec4 geo=texture(geology,site);
+  vec4 geo=regional(geology,site);
   // Round the joins between adjacent regional cells. Use the same
   // axes on both sides of a cube edge, even at the poles.
   float softened=0.;
   for(int i=0;i<3;i++){
     vec3 d=vec3(0.);
     d[i]=325./R;
-    softened+=texture(relief,site+d).x+texture(relief,site-d).x;
+    softened+=regional(relief,site+d).x+regional(relief,site-d).x;
   }
   h=mix(h,softened/6.,.89*smoothstep(40.,430.,h)*(1.-smoothstep(-230.,0.,geo.y)));
   float wet=base.w;
@@ -137,7 +175,7 @@ void main(){
   float dry=(1.-smoothstep(.07,.27,wet))*(1.-rough);
   // Hard crests emerge where tilted beds intersect the surface. In
   // limestone the residuals stand above depressions along intersecting joints.
-  float rib=field(vec3(point.xz/1280.,dot(point,vec3(.32,.54,-.22))/245.+hill.z*.64)).x;
+  float rib=landform(vec3(point.xz/1280.,dot(point,vec3(.32,.54,-.22))/245.+hill.z*.64)).x;
   float joint=min(abs(spur.x+.18*ledge.y),abs(spur.z-.21*ledge.x));
   float block=smoothstep(.08,.50,joint+hill.y*.22+.067*ledge.z);
   h+=rock.w*rough*91.*(.45-abs(rib));
@@ -159,7 +197,7 @@ void main(){
   // mountains much sharper crests than grassy foothills, with hanging
   // cirques cut into the flanks rather than noise on the valley floor.
   float massif=smoothstep(2300.,5300.,base.x)*smoothstep(250.,1500.,changes.x);
-  vec4 ridge=field(point/2260.+.14*hill.xyz+.037*spur.xyz);
+  vec4 ridge=landform(point/2260.+.14*hill.xyz+.037*spur.xyz);
   float spine=abs(ridge.y+.28*hill.z+.135*spur.y+.033*ledge.w);
   float saddle=abs(ridge.w-.22*hill.w+.085*spur.z);
   float headwall=1.-smoothstep(.0,.48,spine);
@@ -167,7 +205,7 @@ void main(){
   // A local summit in volcanic rock marks a possible vent. Scour the
   // center and build an irregular lip into its existing volcanic cone.
   if(rock.z>.5){
-    float vent=texture(beds,site).z+.046*ledge.x+.073*spur.y;
+    float vent=regional(beds,site).z+.046*ledge.x+.073*spur.y;
     h+=smoothstep(.54,.72,vent)*123.-smoothstep(.70,.905,vent)*426.;
   }
   // Nearly level, arid basins support asymmetric wind ripples.
@@ -178,7 +216,7 @@ void main(){
   float scar=0., amp=1., lengthScale=205.;
   for(int j=0;j<8;j++){
     if(lengthScale<stepSize*.52)break;
-    vec4 n=field(q);
+    vec4 n=minSpacing()>1.?field(q):landform(q);
     float band=mix(n.y*.62, .32-abs(n.x),ridges);
     scar+=band*amp*smoothstep(.52,1.8,lengthScale/stepSize);
     amp*=.49-.10*abs(n.y);
@@ -216,8 +254,13 @@ float heightAt(ivec2 node){
   return unpackHeight(texelFetch(groundMap,clamp(node,ivec2(0),ivec2(side-1)),0).rgb);
 }
 vec2 forward(){ return vec2(sin(bearing),cos(bearing)); }
+// Exact drop below the tangent plane without subtracting two planet-sized
+// distances. The same radial displacement applies to the ground and trees.
 vec3 position(vec2 xy, float h){
-  return vec3(xy,h-dot(xy,xy)/(2.*R));
+  if(tilt==0.)return vec3(xy,h);
+  float rr=dot(xy,xy);
+  float drop=rr/(R+sqrt(max(0.,R*R-rr)));
+  return vec3(xy*(1.+h/R),h-drop*(1.+h/R));
 }
 // Orbit the central sample. Raise the eye on steep slopes so zooming
 // into an escarpment cannot put it inside the rock.
@@ -229,9 +272,19 @@ vec3 eye(out float aim){
   vec2 node=(foot/(1.35*span)+1.)*.5*float(side-1);
   ivec2 ij=ivec2(floor(node));
   float floorH=max(max(heightAt(ij),heightAt(ij+ivec2(1,0))),
-    max(heightAt(ij+ivec2(0,1)),heightAt(ij+1)))-dot(foot,foot)/(2.*R);
-  float z=max(focus+.86*span*cos(tilt)*approach,floorH+2.);
+    max(heightAt(ij+ivec2(0,1)),heightAt(ij+1)));
+  vec3 surface=position(foot,floorH);
+  float z=max(focus+.86*span*cos(tilt)*approach,surface.z+2.);
+  foot=surface.xy;
+  back=length(foot);
   aim=mix(tilt,atan(back,z-focus),approach);
+  if(approach<1.){
+    // At eye level look along a steep slope, avoiding a frame filled
+    // entirely by the ground or by sky on the other side of a crest.
+    ivec2 ahead=ivec2(round(forward()*(16.*float(side-1)/(2.7*span))));
+    float grade=atan(heightAt(ivec2(side/2)+ahead)-focus,16.);
+    aim=clamp(aim+(1.-approach)*clamp(grade,-.83,.83),.09,2.77);
+  }
   return vec3(foot,z);
 }
 vec3 viewDir(vec2 ndc, float aim){
@@ -322,23 +375,27 @@ void main(){
   gl_Position=project(pos,origin,aim);
   distanceToEye=length(pos-origin);
   vec2 spacing=offset(node+.5)-offset(node-.5);
-  vec2 rise=vec2(heightAt(ij+ivec2(1,0))-heightAt(ij-ivec2(1,0)),
-    heightAt(ij+ivec2(0,1))-heightAt(ij-ivec2(0,1)));
-  vec2 slope=.5*rise/spacing;
+  // Measure slope over at least a metre even on a centimetre mesh.
+  ivec2 reach=ivec2(max(vec2(1.),round(1./spacing)));
+  ivec2 dx=ivec2(reach.x,0),dy=ivec2(0,reach.y);
+  vec2 rise=vec2(heightAt(ij+dx)-heightAt(ij-dx),heightAt(ij+dy)-heightAt(ij-dy));
+  vec2 baseline=spacing*vec2(reach);
+  vec2 slope=.5*rise/baseline;
   normal=normalize(vec3(-slope+xy/R,1.));
   // Local horizon toward the sun plus a short ambient occlusion baseline.
+  vec2 ray=lightDir*max(baseline.x,baseline.y)/spacing;
   float horizon=0.,r=1.6;
   for(int i=0;i<13;i++){
-    ivec2 near=ij+ivec2(round(r*lightDir));
-    vec2 delta=offset(vec2(near))-xy;
+    ivec2 near=ij+ivec2(round(r*ray));
     if(any(lessThan(near,ivec2(0)))||any(greaterThanEqual(near,ivec2(side))))break;
+    vec2 delta=offset(vec2(near))-xy;
     float dist=length(delta);
     horizon=max(horizon,(heightAt(near)-h)/dist-dist/(2.*R));
     r*=1.53;
   }
-  float cavity=heightAt(ij+ivec2(5,0))+heightAt(ij-ivec2(5,0))
-              +heightAt(ij+ivec2(0,5))+heightAt(ij-ivec2(0,5))-4.*h;
-  shade=(1.-.86*smoothstep(.57,.98,horizon))*(1.-.33*smoothstep(.1,2.4,cavity/(5.*spacing.x)));
+  float cavity=(heightAt(ij+5*dx)+heightAt(ij-5*dx)-2.*h)/(5.*baseline.x)
+              +(heightAt(ij+5*dy)+heightAt(ij-5*dy)-2.*h)/(5.*baseline.y);
+  shade=(1.-.75*smoothstep(.52,1.08,horizon))*(1.-.29*smoothstep(.1,2.4,cavity));
 }`
 
 const paint = (colors: string) => `#version 300 es
@@ -390,11 +447,11 @@ void main(){
   grass=mix(grass,vec3(.17,.356,.185),smoothstep(.55,1.,damp));
   grass=mix(grass,vec3(.53,.473,.315),smoothstep(1570.,3040.,cold));
   grass=mix(vec3(.855,.777,.53),grass,edge);
-  float grove=smoothstep(.43,.88,damp+.17*coarse.x+.14*detail.y)
+  float grove=smoothstep(.41,.90,damp+.08*coarse.x+.061*detail.y+.12*field(point/330.+coarse.xyz*.16).x)
     *(1.-smoothstep(1730.,2760.,cold))*(1.-bare)*edge;
-  grass=mix(grass,vec3(.089,.223,.126)+detail.y*.15,grove);
-  grass+=.106*detail.y+.041*detail.x;
-  float bar=(1.-smoothstep(1000.,2600.,h))*smoothstep(.86,1.,props.a)*smoothstep(.06,.68,detail.y+.47*coarse.x+.22);
+  grass=mix(grass,vec3(.092,.239,.138)+detail.y*.076,grove);
+  grass+=.074*detail.y+.033*detail.x;
+  float bar=(1.-smoothstep(1000.,2600.,h))*smoothstep(.95,1.,props.a)*smoothstep(-.36,.63,.52*detail.y+.37*coarse.x+.22);
   grass=mix(grass,vec3(.692,.587,.425)+detail.y*.18,bar*.84);
   // Bedding shows through the talus on steep walls.
   vec3 cliff=mix(vec3(.44,.398,.359),vec3(.663,.357,.199),rock.x);
@@ -420,12 +477,15 @@ void main(){
     float cover=smoothstep(-.36,.42,soil.z*.4+detail.x+grit.y*.18);
     vec3 dirt=mix(vec3(.466,.336,.225),land,cover*.57+.38);
     dirt=mix(dirt,vec3(.496,.436,.369),stone*(.4+bare*.45));
-    dirt+=.089*soil.x+.096*pebble.x+.16*dust.z*grainScale;
+    dirt+=.074*soil.x+.062*pebble.x+.11*dust.z*grainScale;
     land=mix(land,dirt,amount);
-    n=normalize(n+amount*(.18*soil.xyz+.27*pebble.xyz+.21*dust.xyz*grainScale));
+    n=normalize(n+amount*(.14*soil.xyz+.14*pebble.xyz+.18*dust.xyz*grainScale));
   }
   float diffuse=max(0.,dot(n,sun))*shade;
-  vec3 c=land*(vec3(.39,.443,.555)*(.60+.40*shade)+vec3(1.,.945,.84)*(.99*diffuse));
+  vec3 c=land*(vec3(.43,.48,.56)*(.65+.35*shade)+vec3(1.,.945,.84)*(.99*diffuse));
+  // Roll off sunlit snow without losing the contours of a ridge.
+  vec3 excess=max(vec3(0.),c-.78);
+  c-=excess*excess/(excess+.22);
   float depth=max(.0,h-bed);
   vec3 blue=mix(vec3(.11,.54,.56),vec3(.046,.27,.374),smoothstep(0.,42.,depth));
   blue=mix(blue,vec3(.025,.123,.23),smoothstep(65.,840.,depth));
@@ -438,7 +498,8 @@ void main(){
   if(elevation)c=elevationColor(mix(h,bed,water))*(.74+.37*diffuse);
   if(grid||faults)c=lines(c,p,stepSize);
   if(tilt>0.){
-    float haze=1.-exp(-distanceToEye/38500.);
+    // Only the low part of a long orbital sight line lies in dense air.
+    float haze=(1.-exp(-distanceToEye/38500.))*smoothstep(.15,1.28,tilt);
     c=mix(c,vec3(.553,.716,.896),haze);
     c=mix(c,vec3(.81,.878,.929),smoothstep(.82,.995,max(abs(sampleNode.x-.5),abs(sampleNode.y-.5))*2.));
     float d=length((selected-p)*R)/max(.1,distanceToEye/(.86*max(viewport.x,viewport.y)));
@@ -462,7 +523,7 @@ void main(){
 }`
 
 export type CloseView = {
-  span: number, tilt: number, bearing: number, opacity: number, moving: boolean, selected?: Vector
+  span: number, tilt: number, bearing: number, opacity: number, selected?: Vector
 }
 
 // A regular index buffer also serves the stretched grid at the horizon.
@@ -537,7 +598,7 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
   function build() {
     // At rest use the finer mesh. Panning only regenerates the visible
     // neighborhood. Orbiting, picking and toggling maps reuse its heights.
-    const size = camera.moving ? 257 : 769
+    const size = view.moving ? 257 : 769
     const key = [camera.span, !!camera.tilt, ...view.frame].join()
     if (previous === key && size <= side) return
     if (size !== side) {
@@ -601,7 +662,7 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     if (!picking && view.layer === 0 && camera.span < 5000) {
       use(cover.program)
       cover.draw(camera.span, camera.tilt)
-      if (camera.tilt && camera.span < 160 && !camera.moving) {
+      if (camera.tilt && camera.span < 160 && !view.moving) {
         use(meadow)
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 15, 132 * 132)
       }

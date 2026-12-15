@@ -91,7 +91,6 @@ h2 { font-size: 22px; letter-spacing: -.7px; line-height: 1.2; font-weight: 600 
 select { appearance: none; height: 100%; padding: 0 0 0 36px; width: 119px }
 option { color: white; background: var(--panel) }
 #hint, #legend { position: absolute; bottom: 20px; inset-inline: 16px; display: flex; align-items: center; justify-content: center; color: var(--mute); font-size: 12px; text-shadow: 0 1px 4px black }
-#hint span::before, #hint span::after { content: '·'; margin: 0 10px }
 #legend { bottom: 50px; color: #e2e7ed; gap: 5px 16px; flex-wrap: wrap; text-shadow: 0 1px 3px #000, 0 0 8px #000 }
 #legend span { display: flex; align-items: center; gap: 6px }
 #legend i { width: 15px; height: 3px; border-radius: 1px }
@@ -154,8 +153,10 @@ option { color: white; background: var(--panel) }
 @media (max-width: 355px) {
   #seed-tools label { display: none }
 }
-#tilt { font-weight: 650 }
-#tools #tilt[aria-pressed=true] { color: #141615; background: var(--sun); box-shadow: none }
+#mode { display: flex; margin-right: 5px }
+#mode button { font-weight: 650; font-size: 13px; width: 42px; border-radius: 5px 0 0 5px }
+#mode #map { width: 48px; border-radius: 0 5px 5px 0 }
+#mode button[aria-pressed=true] { color: #141615; background: var(--sun); box-shadow: none }
 #scale, #orbit { position: absolute; z-index: 2; bottom: 17px }
 #scale {
   left: 22px; color: white; text-shadow: 0 1px 3px #000; text-align: center;
@@ -172,11 +173,14 @@ option { color: white; background: var(--panel) }
 #ground[aria-pressed=true] { color: var(--sun) }
 #hint { color: #ebedf0; text-shadow: 0 0 4px #000, 0 1px 4px #000 }
 main:has(#orbit:not([hidden])) #legend { bottom: 64px }
-@media (min-width: 761px) and (max-width: 1100px) {
-  #guide { width: calc(100% - 340px) }
+@media (min-width: 761px) and (max-width: 1160px) {
+  #guide { width: min(320px, 100% - 400px) }
   main:has(#orbit:not([hidden])) #hint { display: none }
 }
 @media (max-width: 760px) {
+  #mode { flex-direction: column; margin: 0 }
+  #mode button, #mode #map { width: 36px; border-radius: 4px; font-size: 12px }
   #orbit { bottom: 12px; right: 10px }
-  #scale { left: 12px; bottom: 42px }
+  #scale { left: 12px; bottom: 62px }
+  main:has(#orbit:not([hidden])) #legend { bottom: 94px }
 }

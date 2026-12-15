@@ -29,13 +29,33 @@ vec3 lines(vec3 c,vec3 p,float px){
   return c;
 }`
 
+// The six faces share edge vertices. Each row is a strip, so the GPU
+// generates the sphere directly from the same cubemaps used by the maps.
 const vertex = `#version 300 es
+precision highp samplerCube;
+uniform samplerCube relief, geology;
+uniform mat3 frame;
+uniform vec2 viewport, pixelShift;
+uniform float scale, displacement;
+uniform int n;
+uniform bool globe;
+out vec3 direction;
 void main(){
-  gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
+  if(!globe){
+    gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
+    return;
+  }
+  int face=gl_InstanceID/n;
+  float u=float(gl_VertexID/2)*2./float(n)-1.;
+  float v=float(gl_InstanceID%n+(gl_VertexID%2))*2./float(n)-1.;
+  direction=normalize(face==0?vec3(1,-v,-u):face==1?vec3(-1,-v,u):
+    face==2?vec3(u,1,v):face==3?vec3(u,-1,-v):
+    face==4?vec3(u,-v,1):vec3(-u,-v,-1));
+  float height=textureLod(relief,direction,0.).x+max(0.,textureLod(geology,direction,0.).y);
+  vec3 pos=(direction*frame)*(1.+max(0.,height)*displacement);
+  gl_Position=vec4((pos.xy*scale+pixelShift)*2./viewport,-pos.z*.9,1.);
 }`
 
-// An orthographic ray points straight into the screen. Lookup and picking
-// use the identical unit vector, including at the limb and over either pole.
 const fragment = `#version 300 es
 precision highp float;
 precision highp samplerCube;
@@ -44,7 +64,8 @@ uniform mat3 frame;
 uniform vec2 viewport;
 uniform float scale;
 uniform int layer, stage;
-uniform bool faults, grid;
+uniform bool faults, grid, globe, halo, picking;
+in vec3 direction;
 out vec4 color;
 
 float hash(vec3 p){
@@ -93,13 +114,21 @@ void main(){
   vec3 sun=normalize(vec3(-.57,.58,.77));
   float light=dot(sun.xy,uv);
   float aa=.8/scale;
-  if(r>1.+aa){
-    float halo=exp((1.-r)*65.)*.55+exp((1.-r)*13.)*.07;
-    color=vec4(vec3(.2,.52,.9),halo*(.71+.49*light));
+  if(halo || (!globe && r>1.+aa)){
+    float d=min(0.,1.-r);
+    float glow=exp(d*65.)*.55+exp(d*13.)*.07;
+    color=vec4(vec3(.2,.52,.9),glow*(.71+.49*light));
     return;
   }
-  float z=sqrt(max(0.,1.-r*r));
-  vec3 normal=vec3(uv,z),p=frame*normal;
+  vec3 normal=globe ? normalize(direction)*frame : vec3(uv,sqrt(max(0.,1.-r*r)));
+  vec3 p=frame*normal;
+  float z=max(0.,normal.z);
+  if(picking){
+    vec2 angles=vec2(atan(p.x,p.z),asin(clamp(p.y,-1.,1.))*2.);
+    vec2 encoded=floor((angles/6.28318530718+.5)*65534.+.5);
+    color=vec4(floor(encoded/256.),mod(encoded,256.))/255.;
+    return;
+  }
   vec4 terrain=texture(relief,p);
   vec4 geo=texture(geology,p);
   vec4 id=texture(ids,p);
@@ -178,7 +207,7 @@ void main(){
   vec3 air=vec3(.33,.64,.98)*(.75+.33*light);
   c=mix(c,air,pow(1.-z,3.)*(layer==0?.93:.5));
   c+=vec3(.10,.19,.28)*pow(1.-z,1.8);
-  color=vec4(c,1.-.6*smoothstep(1.-aa,1.+aa,r));
+  color=vec4(c,globe?1.:1.-.6*smoothstep(1.-aa,1.+aa,r));
 }`
 
 function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
@@ -195,7 +224,10 @@ function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
   return program
 }
 
-export type View = { frame: number[], scale: number, layer: number, faults: boolean, stage: number, grid: boolean }
+export type View = {
+  frame: number[], scale: number, layer: number, faults: boolean, stage: number, grid: boolean,
+  displacement: number, moving: boolean
+}
 
 export function globe(canvas: HTMLCanvasElement) {
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: false })
@@ -216,6 +248,16 @@ export function globe(canvas: HTMLCanvasElement) {
   let local: ReturnType<typeof landscape> | undefined
   let planet: Planet
   let streams: Int32Array
+  const sphere = (n = planet.grid.size) => {
+    gl.enable(gl.DEPTH_TEST)
+    gl.enable(gl.CULL_FACE)
+    gl.clear(gl.DEPTH_BUFFER_BIT)
+    gl.uniform1i(uniform('n'), n)
+    gl.uniform1i(uniform('globe'), 1)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (n + 1) * 2, n * 6)
+    gl.disable(gl.CULL_FACE)
+    gl.disable(gl.DEPTH_TEST)
+  }
   return {
     upload(world: Planet, main: Int32Array) {
       planet = world
@@ -270,6 +312,30 @@ export function globe(canvas: HTMLCanvasElement) {
     pick(x: number, y: number) {
       return local?.pick(x, y)
     },
+    // At the limb a mountain may hide an entire valley. Read the direction
+    // from the frontmost triangle, including peaks above the sea-level disc.
+    pickGlobe(x: number, y: number): Vector | undefined {
+      const px = Math.floor(x), py = gl.drawingBufferHeight - 1 - Math.floor(y)
+      const pixel = new Uint8Array(4)
+      gl.useProgram(program)
+      gl.enable(gl.SCISSOR_TEST)
+      gl.scissor(px, py, 1, 1)
+      gl.clearColor(1,1,1,1)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      gl.disable(gl.DITHER)
+      // Sample at the exact pointer, independent of pixel density.
+      gl.uniform2f(uniform('pixelShift'), px + .5 - x, py + .5 - (gl.drawingBufferHeight - y))
+      gl.uniform1i(uniform('picking'), 1)
+      sphere()
+      gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+      gl.uniform2f(uniform('pixelShift'), 0, 0)
+      gl.uniform1i(uniform('picking'), 0)
+      gl.disable(gl.SCISSOR_TEST)
+      if (pixel.every(v => v === 255)) return
+      const angle = (axis: number) => ((256 * pixel[axis] + pixel[axis + 2]) / 65534 - .5) * Math.PI
+      const lon = 2 * angle(0), lat = angle(1)
+      return [Math.sin(lon) * Math.cos(lat), Math.sin(lat), Math.cos(lon) * Math.cos(lat)]
+    },
     draw(view: View, close?: CloseView) {
       if (close) {
         if (!local) {
@@ -287,7 +353,16 @@ export function globe(canvas: HTMLCanvasElement) {
       gl.uniform1i(uniform('faults'), Number(view.faults))
       gl.uniform1i(uniform('grid'), Number(view.grid))
       gl.uniform1i(uniform('stage'), view.stage)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      gl.uniform1f(uniform('displacement'), view.displacement)
+      gl.uniform1i(uniform('globe'), 0)
+      if (view.displacement) {
+        if (view.scale < Math.hypot(canvas.width, canvas.height) / 2) {
+          gl.uniform1i(uniform('halo'), 1)
+          gl.drawArrays(gl.TRIANGLES, 0, 3)
+          gl.uniform1i(uniform('halo'), 0)
+        }
+        sphere(view.moving ? 96 : planet.grid.size)
+      } else gl.drawArrays(gl.TRIANGLES, 0, 3)
       if (close) local!.draw(view, close)
     },
   }

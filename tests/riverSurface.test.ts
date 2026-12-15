@@ -23,23 +23,30 @@ test('a stream crosses the cube seam downhill with both ends outside the detail 
   const size = 128, map = new Uint8Array(size * size * 4)
   riverMap(w, w.main)(orientation(Math.PI / 4, 0), 1024, size, map)
   const level = (k: number) => 64 * map[k + 2] + 0.25 * map[k + 3]
-  let upstream = Infinity
+  let upstream = Infinity, south = size, north = 0, widest = 0
   for (let x = 0; x < size; x++) {
-    let water = 0, sum = 0
+    let water = 0, sum = 0, moment = 0
     for (let y = 0; y < size; y++) {
       const k = 4 * (y * size + x)
       water += map[k]
       sum += map[k] * level(k)
+      moment += map[k] * y
       if (map[k + 1]) {
         // Filtering across a bank must not pull the level toward sea level.
         assert.ok(level(k - size * 4) >= 110 && level(k + size * 4) >= 110)
       }
     }
     assert.ok(water >= 255)
+    south = Math.min(south, moment / water)
+    north = Math.max(north, moment / water)
+    widest = Math.max(widest, water / 255)
     assert.ok(sum / water <= upstream)
     upstream = sum / water
     if (x === size / 2) assert.ok(Math.abs(upstream - 190) < 1)
   }
+  // The regional reach points due east, but this stream should bend
+  // far enough for the centerline to leave the straight channel.
+  assert.ok(north - south > widest / 2)
 })
 
 test('a stream meets the lake surface and resumes at its outlet without cutting across the lake', () => {

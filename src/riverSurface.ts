@@ -53,8 +53,8 @@ export function riverMap(world: Rivers, main: Int32Array) {
     // Clip each scanline to the segment's normal planes. At a bend the
     // two strips leave a gap on the outside, covered by the new start cap.
     let prevX = 0, prevY = 0, apron = 0
-    function segment(x0: number, y0: number, r0: number, h0: number,
-      x1: number, y1: number, r1: number, h1: number, last: boolean) {
+    function segment(x0: number, y0: number, r0: number, h0: number, bend0: number,
+      x1: number, y1: number, r1: number, h1: number, bend1: number, last: boolean) {
       const length = Math.hypot(x1 - x0, y1 - y0)
       if (!length) return
       const ex = (x1 - x0) / length, ey = (y1 - y0) / length
@@ -62,17 +62,18 @@ export function riverMap(world: Rivers, main: Int32Array) {
       prevX = ex
       prevY = ey
       const transpose = Math.abs(ey) > Math.abs(ex)
+      const nx = transpose ? ex : -ey, ny = transpose ? -ey : ex
       if (transpose) {
         ;[x0, y0] = [y0, x0]
         ;[x1, y1] = [y1, x1]
       }
       const dx = x1 - x0, dy = y1 - y0, inverse = 1 / (length * length)
-      const pad = Math.max(r0, r1) + apron + 2.5
+      const pad = Math.max(r0, r1) + Math.max(Math.abs(bend0), Math.abs(bend1)) + apron + 2.5
       const left = Math.max(0, Math.ceil(Math.min(x0, x1) - pad))
       const right = Math.min(size - 1, Math.floor(Math.max(x0, x1) + pad))
       const bottom = Math.max(0, Math.ceil(Math.min(y0, y1) - pad))
       const top = Math.min(size - 1, Math.floor(Math.max(y0, y1) + pad))
-      const head = -(pad * turn + 1) * length / dx, tail = (length + (last ? pad : 1)) * length / dx
+      const head = -pad * turn * length / dx, tail = (length + (last ? pad : 0)) * length / dx
       const lo = Math.min(head, tail), hi = Math.max(head, tail)
       for (let row = bottom; row <= top; row++) {
         const v = row - y0
@@ -81,7 +82,10 @@ export function riverMap(world: Rivers, main: Int32Array) {
         for (let col = Math.max(left, Math.ceil(origin + lo)); col <= limit; col++) {
           const u = col - x0, k = transpose ? col * size + row : row * size + col
           const t = clamp((u * dx + v * dy) * inverse)
-          const a = u - dx * t, b = v - dy * t, r = mix(r0, r1, t)
+          // Shift the channel across the valley, keeping the downhill grade
+          // on the valley axis. Tight bends cannot fold the hillsides over.
+          const bend = mix(bend0, bend1, t), r = mix(r0, r1, t)
+          const a = u - dx * t - nx * bend, b = v - dy * t - ny * bend
           const d = Math.sqrt(a * a + b * b) - r
           // Extend the level beyond the banks so filtered samples cannot
           // interpolate between the channel height and an empty texel.
@@ -112,33 +116,44 @@ export function riverMap(world: Rivers, main: Int32Array) {
       const joins = junctions.has(j), leaves = junctions.has(i)
       const source = main[i] < 0 && !leaves && lakeDepth[i] < 1
       const width = halfWidth(i), next = Math.min(1.3 * width, halfWidth(j))
-      const steps = Math.max(4, Math.ceil(length * metres / Math.max(25, 1.5 * pixel)))
-      // The cubic tangents match the globe's Bézier controls. Short lateral
-      // bends favor gentle slopes and decay to zero at both junctions.
+      const steps = Math.max(4, Math.ceil(length * metres / Math.max(16, 1.5 * pixel)))
+      // The cubic tangents match the globe's Bézier controls.
       const ax = 0.5 * (u - project(a, 0) - dx), ay = 0.5 * (v - project(a, 3) - dy)
       const bx = dx - 0.5 * (project(b, 0) - u), by = dy - 0.5 * (project(b, 3) - v)
-      const amplitude = 6 + 31 * smooth(40, 2, (start - end) / (length * radius))
+      const slope = (start - end) / (length * radius)
+      const run = finish * length * metres, reachSeed = seed ^ i
+      const wavelength = clamp(9 * width, 110, 285)
+      const pin = joins || leaves || lakeDepth[i] >= 1 ? run * 0.25 : Math.min(run * 0.3, wavelength)
+      const amplitude = Math.min(run * 0.06, wavelength * (0.28 + 0.2 * smooth(75, 4, slope)))
+      const narrow = 0.32 * smooth(25, 180, slope)
+      // Slow the descent near confluences. At a free end the Bézier
+      // tangent is half length, so halve the grade there as well.
+      const entry = leaves ? 0.85 : source ? 0.5 : 0
+      const exit = joins ? 0.85 : b === j ? 0.5 : 0
       let x0 = center + u * scale, y0 = center + v * scale
-      let r0 = source ? 0 : width / pixel, h0 = start
+      let r0 = source ? 0 : width / pixel, h0 = start, bend0 = 0
       prevX = prevY = 0
-      apron = (115 + 2.4 * width + 365 * smooth(10, 112, (start - end) / (length * radius))) / pixel
+      apron = (115 + 2.4 * width + 365 * smooth(10, 112, slope)) / pixel
       for (let k = 1; k <= Math.ceil(steps * finish); k++) {
         const t = Math.min(finish, k / steps), q = t * (1 - t), distance = t * length * metres
-        const bend = 16 * q * q * amplitude * noise(distance, i, 210, seed) / (length * metres)
-        const x1 = center + scale * (u + dx * t + q * mix(ax, bx, t) - dy * bend)
-        const y1 = center + scale * (v + dy * t + q * mix(ay, by, t) + dx * bend)
-        const variation = 1 + 0.6 * q * noise(distance, i, 137, seed + 1)
+        const x1 = center + scale * (u + dx * t + q * mix(ax, bx, t))
+        const y1 = center + scale * (v + dy * t + q * mix(ay, by, t))
+        // Broader channels sweep around longer bends. Pin only the ends
+        // near junctions so even the headwater trickle follows small bends.
+        const free = smooth(0, pin, Math.min(distance, run - distance))
+        const bend = free * amplitude * (noise(distance, 73, wavelength, reachSeed)
+          + 0.18 * noise(distance, 17, wavelength * 0.39, reachSeed)) / pixel
+        const variation = 1 + free * (0.35 * noise(distance, 41, wavelength * 0.63, reachSeed + 1) - narrow)
         const s = t / finish
-        const r1 = mix(width, next, t) * variation * (source ? smooth(0, 0.25, s) : 1) / pixel
-        // Ease the grade at confluences. The tributaries meet the trunk
-        // at the same elevation even where their upstream slopes differ.
-        const grade = (joins ? s : 0) - (leaves ? 1 - s : 0)
-        const h1 = mix(start, end, s + 0.85 * s * (1 - s) * grade)
-        segment(x0, y0, r0, h0, x1, y1, r1, h1, t === finish)
+        const taper = source ? 0.4 * smooth(0, 0.13, s) + 0.6 * smooth(0, 0.58, s) : 1
+        const r1 = mix(width, next, t) * variation * taper / pixel
+        const h1 = mix(start, end, s + s * (1 - s) * mix(-entry, exit, s))
+        segment(x0, y0, r0, h0, bend0, x1, y1, r1, h1, bend, t === finish)
         x0 = x1
         y0 = y1
         h0 = h1
         r0 = r1
+        bend0 = bend
       }
     }
   }
