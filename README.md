@@ -17,6 +17,12 @@ pnpm dev
 
 Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **`dist/Ridgeline.html`** directly in your browser. The file includes the simulator, shaders and sound. It needs no server, map downloads or API keys.
 
+## Explore a tectonic planet
+
+Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. This separate offline experiment shows how plate motion and drainage shape a 320 km radius globe. Flight still uses the existing terrain.
+
+On seed **458**, choose **Explore → Island arc** and toggle **Show initial terrain** to see the seafloor beneath the islands. Switch layers with **1–6** or select a point to inspect its elevation. [Read about the model and its sources](docs/planet.md).
+
 ## First flight
 
 You start on the runway in an F-22 Raptor. Hold **Shift** to add power. When the prompt changes to **Pull back to take off**, hold **S** to lift the nose. Press **G** to retract the gear once airborne.

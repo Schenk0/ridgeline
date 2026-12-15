@@ -1,0 +1,211 @@
+import { type Planet, type Vector } from './geology.ts'
+import { radius } from './sphere.ts'
+
+const vertex = `#version 300 es
+void main(){
+  gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
+}`
+
+// An orthographic ray points straight into the screen. Lookup and picking
+// use the identical unit vector, including at the limb and over either pole.
+const fragment = `#version 300 es
+precision highp float;
+precision highp samplerCube;
+uniform samplerCube relief, geology, ids;
+uniform mat3 frame;
+uniform vec2 viewport;
+uniform float scale;
+uniform int layer;
+uniform bool faults, before, grid;
+out vec4 color;
+
+float hash(vec3 p){
+  p=fract(p*vec3(.1031,.1030,.0973));
+  p+=dot(p,p.yxz+33.33);
+  return fract((p.x+p.y)*p.z);
+}
+float noise(vec3 p){
+  vec3 q=floor(p),u=fract(p);
+  u=u*u*(3.-2.*u);
+  vec2 a=vec2(0.,1.);
+  return mix(mix(mix(hash(q),hash(q+a.yxx),u.x),mix(hash(q+a.xyx),hash(q+a.yyx),u.x),u.y),
+    mix(mix(hash(q+a.xxy),hash(q+a.yxy),u.x),mix(hash(q+a.xyy),hash(q+1.),u.x),u.y),u.z)-.5;
+}
+vec3 surface(float h, float wet, float lat, float grain) {
+  if(h<0.){
+    vec3 deep=mix(vec3(.015,.046,.106),vec3(.035,.18,.32),smoothstep(-6600.,-1800.,h));
+    vec3 shelf=mix(vec3(.04,.275,.42),vec3(.23,.66,.68),smoothstep(-700.,0.,h));
+    return mix(deep,shelf,smoothstep(-1700.,-15.,h))+.018*grain;
+  }
+  float m=wet+grain*.19;
+  vec3 dry=mix(vec3(.82,.62,.39),vec3(.72,.67,.43),smoothstep(.0,.28,m));
+  vec3 humid=mix(vec3(.32,.49,.26),vec3(.058,.258,.174),smoothstep(.4,.96,m));
+  vec3 land=mix(dry,humid,smoothstep(.15,.55,m));
+  float cold=h+4500.*pow(lat,3.)+430.*grain;
+  land=mix(land,vec3(.56,.51,.39),smoothstep(1450.,3100.,cold));
+  land=mix(land,vec3(.40,.37,.352),smoothstep(2000.,3400.,cold));
+  land=mix(land,vec3(.94,.965,.985),smoothstep(3210.,3830.,cold));
+  return mix(vec3(.78,.765,.535),land,smoothstep(0.,55.,h))+.088*grain;
+}
+vec3 elevation(float h){
+  if(h<0.)return mix(vec3(.055,.105,.27),vec3(.28,.74,.85),smoothstep(-5600.,0.,h));
+  vec3 low=mix(vec3(.15,.39,.255),vec3(.855,.786,.45),smoothstep(0.,1200.,h));
+  vec3 high=mix(vec3(.69,.35,.187),vec3(1.),smoothstep(2550.,5300.,h));
+  return mix(low,high,smoothstep(1150.,2600.,h));
+}
+void main(){
+  vec2 uv=(gl_FragCoord.xy-viewport*.5)/scale;
+  float r=length(uv);
+  vec3 sun=normalize(vec3(-.57,.58,.77));
+  float light=dot(sun.xy,uv);
+  float aa=.8/scale;
+  if(r>1.+aa){
+    float halo=exp((1.-r)*65.)*.55+exp((1.-r)*13.)*.07;
+    color=vec4(vec3(.2,.52,.9),halo*(.71+.49*light));
+    return;
+  }
+  float z=sqrt(max(0.,1.-r*r));
+  vec3 normal=vec3(uv,z),p=frame*normal;
+  vec4 terrain=texture(relief,p);
+  vec4 geo=texture(geology,p);
+  vec3 id=texture(ids,p).xyz;
+  float h=before?terrain.y:terrain.x;
+  float fine=noise(197.*p)+.54*noise(457.*p)+.30*noise(1109.*p);
+  // Shading detail only. No extra mountains or changes to the waterline.
+  float textured=h+fine*(h<0.?48.:min(465.,61.+h*.19));
+  float px=${radius}.0/scale;
+  vec2 slope=vec2(dFdx(textured),dFdy(textured)) / (1000.*px);
+  float contrast=layer==0?1.:.6;
+  float reliefLight=dot(normalize(vec3(-slope*(h<0.?.86:3.3),1.)),sun);
+  float shade=1.+contrast*(reliefLight-sun.z)*(.39+.40*z);
+  float sunlit=dot(normal,sun);
+  vec3 c;
+  if(layer==0){
+    c=surface(h,terrain.w,abs(p.y),fine);
+    if(!before && h>0.)c=mix(c,vec3(.046,.28,.40)+.07*(1.-geo.y),smoothstep(.0,.79,geo.y)*(1.-smoothstep(.86,.95,abs(p.y))));
+    if(h<0.)c+=vec3(.07,.1,.125)*pow(max(0.,dot(normal,normalize(sun+vec3(0,0,1)))),29.);
+  }else if(layer==1){
+    c=elevation(h);
+  }else if(layer==2){
+    float hue=id.x*2.399963;
+    c=.56+.32*cos(hue+vec3(0.,2.0944,4.1888));
+    c*=h>0.?1.13:.77;
+  }else if(layer==3){
+    c=mix(vec3(.094,.29,.45),vec3(.89,.638,.35),terrain.z);
+  }else if(layer==4){
+    vec3 idle=h<0.?vec3(.10,.15,.22):vec3(.275,.31,.32);
+    vec3 rise=mix(vec3(.9,.273,.14),vec3(1.,.925,.57),smoothstep(750.,4300.,geo.x));
+    c=mix(idle,geo.x>0.?rise:vec3(.17,.79,1.),smoothstep(0.,geo.x>0.?1700.:1350.,abs(geo.x)));
+  }else{
+    c=h>0.?mix(vec3(.23,.30,.31),vec3(.84,.72,.47),smoothstep(0.,2400.,h)):vec3(.034,.091,.147);
+    if(h>0.)c=mix(c,vec3(.23,.85,1.),.78*smoothstep(0.,5.,id.z));
+    c=mix(c,vec3(.19,.48,.81),smoothstep(.001,.08,geo.y));
+  }
+  c*=shade*mix(.84+.29*sunlit,.94+.15*sunlit,layer==0?0.:1.);
+  if(layer>0){
+    float shore=1.-smoothstep(0.,1.1,abs(h)/max(1.,fwidth(h)));
+    c=mix(c,vec3(.95,.99,.96),.55*shore);
+  }
+  if(grid){
+    vec2 gridPos=vec2(atan(p.x,p.z),asin(clamp(p.y,-1.,1.)))*(6./3.14159265);
+    vec2 line=abs(fract(gridPos+.5)-.5)/max(fwidth(gridPos),vec2(.0001));
+    c=mix(c,vec3(.78,.91,1.),.31*(1.-smoothstep(.0,1.1,min(line.x,line.y))));
+  }
+  if(faults){
+    // Interpolate signed distances only in the contact band. Farther away,
+    // a change of nearest neighbor can also flip the sign.
+    float dist=geo.z <= 1.65 ? abs(geo.w) : geo.z;
+    dist/=max(px,.29);
+    vec3 stroke=id.y<3.5?vec3(1.,.33,.23):id.y<5.5?vec3(.20,.95,1.):vec3(1.,.82,.22);
+    c=mix(c,vec3(.025,.038,.06),.84*(1.-smoothstep(1.3,2.7,dist)));
+    c=mix(c,stroke,1.-smoothstep(.73,1.61,dist));
+  }
+  vec3 air=vec3(.33,.64,.98)*(.75+.33*light);
+  c=mix(c,air,pow(1.-z,3.)*(layer==0?.93:.5));
+  c+=vec3(.10,.19,.28)*pow(1.-z,1.8);
+  color=vec4(c,1.-.6*smoothstep(1.-aa,1.+aa,r));
+}`
+
+export type View = { frame: number[], scale: number, layer: number, faults: boolean, before: boolean, grid: boolean }
+
+export function globe(canvas: HTMLCanvasElement) {
+  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: false })
+  if (!gl) throw Error('Enable WebGL 2 to explore the planet.')
+  const program = gl.createProgram()!
+  for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
+    const shader = gl.createShader(type)!
+    gl.shaderSource(shader, source)
+    gl.compileShader(shader)
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader)!)
+    gl.attachShader(program, shader)
+  }
+  gl.linkProgram(program)
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program)!)
+  gl.useProgram(program)
+  const uniform = (name: string) => gl.getUniformLocation(program, name)
+  const maps = ['relief', 'geology', 'ids'].map((name, unit) => {
+    const texture = gl.createTexture()
+    gl.activeTexture(gl.TEXTURE0 + unit)
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture)
+    const filter = name === 'ids' ? gl.NEAREST : gl.LINEAR
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, filter)
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, filter)
+    gl.uniform1i(uniform(name), unit)
+    return texture
+  })
+  return {
+    upload(world: Planet) {
+      const { grid: { size }, height, base, crust, moisture, distance, uplift, flow, plate, kind } = world
+      const count = size * size
+      const data = new Float32Array(count * 4)
+      for (let unit = 0; unit < maps.length; unit++) {
+        gl.activeTexture(gl.TEXTURE0 + unit)
+        for (let face = 0; face < 6; face++) {
+          for (let j = 0; j < count; j++) {
+            const i = face * count + j, k = 4 * j
+            if (unit === 0) {
+              data[k] = height[i]
+              data[k + 1] = base[i]
+              data[k + 2] = crust[i]
+              data[k + 3] = moisture[i]
+            } else if (unit === 1) {
+              data[k] = uplift[i]
+              data[k + 1] = Math.min(1, world.lakeDepth[i] / 77)
+              data[k + 2] = Math.min(60, distance[i])
+              data[k + 3] = (plate[i] < world.other[i] ? 1 : -1) * Math.min(6, distance[i])
+            } else {
+              data[k] = plate[i]
+              data[k + 1] = kind[i]
+              data[k + 2] = Math.log2(Math.max(1, flow[i] / 10))
+            }
+          }
+          gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RGBA16F, size, size, 0, gl.RGBA, gl.FLOAT, data)
+        }
+      }
+    },
+    draw(view: View) {
+      gl.viewport(0, 0, canvas.width, canvas.height)
+      gl.uniform2f(uniform('viewport'), canvas.width, canvas.height)
+      gl.uniform1f(uniform('scale'), view.scale)
+      gl.uniformMatrix3fv(uniform('frame'), false, view.frame)
+      gl.uniform1i(uniform('layer'), view.layer)
+      gl.uniform1i(uniform('faults'), Number(view.faults))
+      gl.uniform1i(uniform('grid'), Number(view.grid))
+      gl.uniform1i(uniform('before'), Number(view.before))
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    },
+  }
+}
+
+export function orientation(longitude: number, latitude: number) {
+  const s = Math.sin(longitude), c = Math.cos(longitude), a = Math.sin(latitude), b = Math.cos(latitude)
+  return [c, 0, -s, -s * a, b, -c * a, s * b, a, c * b]
+}
+
+export function unproject(frame: number[], u: number, v: number): Vector | undefined {
+  const w = 1 - u * u - v * v
+  if (w < 0) return
+  const depth = Math.sqrt(w)
+  const project = (i: number) => frame[i] * u + frame[i + 3] * v + frame[i + 6] * depth
+  return [project(0), project(1), project(2)]
+}

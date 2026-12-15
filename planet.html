@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Ridgeline • Planet explorer</title>
+    <link rel="stylesheet" href="/src/planet.css" />
+  </head>
+  <body>
+    <header>
+      <h1>
+        <svg viewBox="0 0 52 32" width="36" fill="currentColor" aria-hidden="true">
+          <circle cx="7" cy="6" r="4.3" fill="#ffca44"/>
+          <path d="M0 26 19 5l5 6-4 5-1-2-10 12zm15 0L34 2l18 24H30l-5-6h14l-5-7-11 13z"/>
+        </svg>
+        Ridgeline <span>Planet explorer</span>
+      </h1>
+      <div id="seed-tools">
+        <label for="seed">Seed</label>
+        <input id="seed" inputmode="numeric" value="458" aria-label="World seed" maxlength="9" />
+        <button id="generate" title="Generate a new seed" aria-label="Generate a new seed">
+          <svg viewBox="0 0 24 24"><path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3q2 0 4-3m4-6q2-3 4-3h3m-3-3 3 3-3 3"/></svg>
+        </button>
+      </div>
+    </header>
+    <main>
+      <canvas id="planet" tabindex="0" aria-label="Interactive globe. Drag or use arrow keys to rotate, plus and minus to zoom. Select a location to inspect it."></canvas>
+      <canvas id="marks" aria-hidden="true"></canvas>
+      <div id="guide">
+        <h2 id="title">Surface</h2>
+        <p id="description">Plates push up mountain belts and pull apart valleys. Runoff cuts through the rock.</p>
+      </div>
+      <div id="tools">
+        <label id="find">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg>
+          <select id="features" aria-label="Explore a geological feature">
+            <option value="">Explore</option>
+          </select>
+          <svg viewBox="0 0 24 24"><path d="m6 10 6 6 6-6"/></svg>
+        </label>
+        <button id="fit" title="Reset view (R)" aria-label="Reset view">
+          <svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg>
+        </button>
+        <button id="in" title="Zoom in (+)" aria-label="Zoom in">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button id="out" title="Zoom out (-)" aria-label="Zoom out">
+          <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+        </button>
+      </div>
+      <div id="legend"></div>
+      <p id="hint">Drag to rotate<span>Scroll to zoom</span>Click to inspect</p>
+      <div id="status" role="status" hidden></div>
+      <noscript>Enable JavaScript and WebGL 2 to inspect this 320 km radius globe.</noscript>
+    </main>
+    <aside>
+      <section id="layers" aria-label="Map layers">
+        <button aria-pressed="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m4 8 6 1 1 4-3 1 2 6m5-16-2 5 5 2 2-1m-2 8-3-3 1-2 5 1"/></svg>
+          <span>Surface</span><kbd>1</kbd>
+        </button>
+        <button aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="m2 19 6-10 3 4 4-8 7 14Zm10-9 3 2 3-2"/></svg>
+          <span>Elevation</span><kbd>2</kbd>
+        </button>
+        <button aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="m4 5 6-2 3 6-5 5-5-3zm10-2 7 3v7l-4 1-2-5zM3 15l4 2 1 4-5-2zm7 1 4-4 2 5 5-1-1 4-9 1z"/></svg>
+          <span>Plates</span><kbd>3</kbd>
+        </button>
+        <button aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+          <span>Crust</span><kbd>4</kbd>
+        </button>
+        <button aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M2 17h4l4-6 4 2 3-6h5M3 9l4-4 4 4M7 5v7m8 5 3 3 3-3m-3 3v-7"/></svg>
+          <span>Uplift &amp; sinking</span><kbd>5</kbd>
+        </button>
+        <button aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M8 3c0 5 5 5 5 10s-3 6-3 9m11-17c0 3-7 4-8 8M3 9c0 5 8 4 9 8"/></svg>
+          <span>Drainage</span><kbd>6</kbd>
+        </button>
+      </section>
+      <section id="switches">
+        <label><input id="faults" type="checkbox" />Plate boundaries</label>
+        <label><input id="arrows" type="checkbox" />Motion arrows</label>
+        <label><input id="grid" type="checkbox" />Coordinate grid</label>
+        <label id="compare"><input id="before" type="checkbox" />Show initial terrain</label>
+      </section>
+      <section id="inspect" aria-live="polite">
+        <div><h3 id="site">Planet</h3><button hidden id="clear" aria-label="Clear selection" title="Clear selection (Esc)">×</button></div>
+        <p id="location"></p>
+        <dl id="values"></dl>
+      </section>
+    </aside>
+    <script type="module" src="/src/planet.ts"></script>
+  </body>
+</html>
