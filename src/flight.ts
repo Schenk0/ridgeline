@@ -38,9 +38,10 @@ const command = (v: number) => v * (0.65 + 0.35 * v * v)
 export type Start = 'runway' | 'valley' | 'approach' | 'forest' | 'desert' | 'grassland'
 
 // Survey unbounded, un-eroded terrain before choosing which pages to load.
-export function departure(world: World, start: Start) {
+export function departure(world: World, start: Start, kind: Kind) {
   if (start === 'runway') {
-    const a = world.airports.nearest(0, 0)
+    // Allow room for the Blackbird's takeoff roll and a delayed pull at high fields.
+    const a = world.airports.nearest(0, 0, kind === 'blackbird' ? 1600 : 0)
     const d = a.halfLength - 115
     return { x: a.x - d * a.sin, z: a.z + d * a.cos, y: a.y, heading: a.heading }
   }
@@ -108,7 +109,6 @@ export class Flight {
   private rudder = 0
   private separation = 0
   private stalled = false
-  private rotating = false
   private warning = 0
   surfaces: ReturnType<typeof deflections>
   pitch = 0
@@ -135,6 +135,7 @@ export class Flight {
   gearExtension: number
   alpha = 0
   guided = true
+  rotating = false
   agl = 0
   status: 'flying' | 'landed' | 'crashed' = 'flying'
   reason = ''
@@ -199,7 +200,7 @@ export class Flight {
     world: World,
     start: Start = 'runway',
     kind: Kind = 'cub',
-    site = departure(world, start),
+    site = departure(world, start, kind),
   ) {
     this.kind = kind
     const p = (this.profile = profiles[kind])
@@ -455,10 +456,11 @@ export class Flight {
       return
     }
     if (support.water) return this.crash(support, 'Water impact', this.speed)
-    // A light tail scrape during rotation arrests the pitch before it digs in.
-    if (this.rotating && this.pitchRate > 0 && this.path > support.pitch && support.sink > 0) {
+    // Rotation can put a wheel back on the strip for a step even when
+    // it's already moving away. Resolve the overlap without landing again.
+    if (this.rotating && this.pitchRate > 0 && this.path > support.pitch) {
       if (support.part === 'Tail' && support.sink <= 5.5) {
-        this.pitchRate = 0
+        if (support.sink > 0) this.pitchRate = 0
         this.y = support.height
         return
       }
@@ -479,7 +481,6 @@ export class Flight {
       this.stalled = false
       this.warning = 0
       this.guided = false
-      this.throttle = 0
       this.pitchRate = this.rollRate = 0
       this.alpha = this.pitch - support.pitch
     }

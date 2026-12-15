@@ -8,5 +8,5 @@ export const verticalSpeed = new Intl.NumberFormat('en-US', {
 })
 
 export const speedKmh = (metresPerSecond: number) => Math.round(metresPerSecond * 3.6)
-// Round up so the indicated takeoff speed is always enough to lift off.
+// Round up so the displayed speed reaches the cue to start raising the nose.
 export const takeoffTarget = (metresPerSecond: number) => Math.ceil(metresPerSecond * 3.6) + ' km/h'

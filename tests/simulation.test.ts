@@ -28,7 +28,8 @@ import {
   sample,
   biome,
 } from '../src/terrain.ts'
-import { Flight, input, departure } from '../src/flight.ts'
+import { Flight, input, departure, type Kind } from '../src/flight.ts'
+import { densityRatio } from '../src/aerodynamics.ts'
 import { blockIndex, blockSize, plant, hitsTree } from '../src/forest.ts'
 const world = mountains(458)
 const strip = world.airports.nearest(0, 0)
@@ -155,7 +156,7 @@ test('an airport across the floating origin stays dry, clear and usable from bot
     const f = new Flight(w, 'approach', 'raptor', approachStart(end))
     for (let i = 0; i < 10 * 120 && f.status === 'flying'; i++) f.advance(w, 1 / 120)
     assert.equal(f.status, 'landed', f.reason)
-    for (let i = 0; i < 14 * 120; i++) f.advance(w, 1 / 120, { ...input, brake: true })
+    for (let i = 0; i < 14 * 120; i++) f.advance(w, 1 / 120, { ...input, throttle: -1, brake: true })
     assert.equal(f.speed, 0)
     const { across, aft } = localPoint(a, f.x + f.originX, f.z + f.originZ)
     assert.ok(Math.abs(aft) < a.halfLength && Math.abs(across) < a.halfWidth)
@@ -393,6 +394,20 @@ test('parked controls move the surfaces without moving the airframe', () => {
   }
 })
 
+test('Blackbird runway starts skip short strips without moving the other aircraft', () => {
+  const field = createWorld(10)
+  const start = (kind: Kind) => {
+    const { x, z } = departure(field, 'runway', kind)
+    return field.airports.at(x, z)
+  }
+  const nearest = field.airports.nearest(0, 0)
+  assert.equal(nearest.halfLength * 2, 1200)
+  assert.equal(start('cub'), nearest)
+  assert.equal(start('raptor'), nearest)
+  const jet = start('blackbird')
+  assert.ok(jet && jet.halfLength * 2 >= 1600)
+})
+
 test('runway starts stay parked with the wheels locked until a manual takeoff', () => {
   for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
     const f = new Flight(world, 'runway', kind)
@@ -408,10 +423,16 @@ test('runway starts stay parked with the wheels locked until a manual takeoff', 
     for (let i = 0; i < 25 * 120 && f.speed < f.takeoffSpeed; i++) f.advance(world, 1 / 120, power)
     assert.equal(f.status, 'landed')
     assert.ok(f.speed >= f.takeoffSpeed, kind)
-    fly(f, 1.6, { throttle: 1, pitch: 1 })
+    const pull = { ...input, pitch: 1 }
+    for (let i = 0; i < 3 * 120 && f.status === 'landed'; i++) f.advance(world, 1 / 120, pull)
     assert.equal(f.throttle, 1)
     assert.ok(Math.abs(localPoint(strip, f.x + f.originX, f.z + f.originZ).aft) < strip.halfLength)
     assert.equal(f.status, 'flying')
+    if (kind === 'blackbird') {
+      const knots = (f.speed * Math.sqrt(densityRatio(f.y)) * 3600) / 1852
+      assert.ok(Math.abs(knots - 210) < 5, String(knots))
+    }
+    fly(f, 0.5, pull)
     assert.ok(f.agl > 0)
     f.toggleGear()
     fly(f, 2)
@@ -419,19 +440,32 @@ test('runway starts stay parked with the wheels locked until a manual takeoff', 
   }
 })
 
-test('raising the Blackbird gear at liftoff still lets its tail clear the runway', () => {
-  const f = new Flight(world, 'runway', 'blackbird')
-  const stick = { ...input, throttle: 1 }
-  for (let i = 0; i < 25 * 120 && f.status === 'landed'; i++) {
-    if (f.speed >= f.takeoffSpeed) stick.pitch = 1
-    f.advance(world, 1 / 120, stick)
+test('holding S through liftoff keeps the tail clear without a second touchdown or power cut', () => {
+  // Early, on cue with immediate gear retraction, and late pulls that used to skim the wheels.
+  for (const [kind, offset, retract] of [
+    ['blackbird', -10, false],
+    ['blackbird', 0, true],
+    ['blackbird', 8, false],
+    ['cub', 2, false],
+  ] as const) {
+    const f = new Flight(world, 'runway', kind)
+    fly(f, 3, { throttle: 1 })
+    const rotate = f.takeoffSpeed + offset
+    const stick = { ...input, pitch: 1 }
+    for (let i = 0; i < 22 * 120 && f.status === 'landed'; i++)
+      f.advance(world, 1 / 120, f.speed >= rotate ? stick : input)
+    assert.equal(f.status, 'flying')
+    if (retract) f.toggleGear()
+    for (let i = 0; i < 2 * 120; i++) {
+      f.advance(world, 1 / 120, stick)
+      assert.equal(f.throttle, 1)
+      assert.equal(f.status, 'flying')
+      const hit = contact(world, f)
+      if (hit.part === 'Tail') assert.ok(f.y > hit.height, 'tail scraped the runway')
+    }
+    assert.equal(f.gearExtension, retract ? 0 : 1)
+    assert.ok(f.agl > 1)
   }
-  assert.equal(f.status, 'flying')
-  f.toggleGear()
-  fly(f, 2, stick)
-  assert.equal(f.gearExtension, 0)
-  assert.equal(f.status, 'flying')
-  assert.ok(f.agl > 1)
 })
 
 test('jets must finish extending the gear before runway contact', () => {
@@ -448,9 +482,11 @@ test('jets must finish extending the gear before runway contact', () => {
 
 test('touchdown, rollout, braking and a second takeoff', () => {
   const f = new Flight(world, 'approach')
+  const throttle = f.throttle
   fly(f, 18)
   assert.equal(f.status, 'landed')
-  fly(f, 6, { brake: true })
+  assert.equal(f.throttle, throttle)
+  fly(f, 6, { throttle: -1, brake: true })
   assert.equal(f.speed, 0)
   fly(f, 11, { throttle: 1, pitch: 1 })
   assert.equal(f.status, 'flying')
@@ -462,6 +498,7 @@ test('a fast flare can lift back off the runway even with the throttle closed', 
     f.x = strip.x
     f.z = strip.z
     f.speed = 1.15 * f.landingSpeed
+    f.throttle = 0
     // Start just above wheel contact so the extra lift cannot arrest the descent before touchdown.
     f.y = contact(world, f).height + 0.1
     for (let i = 0; i < 240 && f.status === 'flying'; i++) f.advance(world, 1 / 120)
@@ -566,7 +603,7 @@ test('scenic starts find each climate and clear their immediate flight path', ()
     ['grassland', /Grassland/],
   ] as const) {
     const scene = createWorld(458)
-    const site = departure(scene, start)
+    const site = departure(scene, start, 'cub')
     for (const page of pendingPages(scene, site.x, site.z)) {
       if (
         Math.hypot((page.x + 0.5) * tile * cell - site.x, (page.z + 0.5) * tile * cell - site.z) > 3700
@@ -849,7 +886,7 @@ test('both jets can touch down and brake on the practice strip', () => {
     const f = new Flight(world, 'approach', kind)
     fly(f, 8)
     assert.equal(f.status, 'landed')
-    fly(f, 14, { brake: true })
+    fly(f, 14, { throttle: -1, brake: true })
     assert.equal(f.speed, 0)
     const { across, aft } = localPoint(strip, f.x + f.originX, f.z + f.originZ)
     assert.ok(Math.abs(aft) < strip.halfLength && Math.abs(across) < strip.halfWidth)
