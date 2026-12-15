@@ -521,15 +521,23 @@ void main(){
   vec3 excess=max(vec3(0.),c-.78);
   c-=excess*excess/(excess+.22);
   float depth=rootDepth*rootDepth;
-  vec3 blue=mix(vec3(.11,.54,.56),vec3(.046,.27,.374),smoothstep(0.,42.,depth));
-  blue=mix(blue,vec3(.025,.123,.23),smoothstep(65.,840.,depth));
-  blue=mix(blue,vec3(.19,.465,.485),.8*props.a);
-  vec3 ripples=vec3(point.xy,point.z*.54);
-  float glint=field(ripples*vec3(.39,.91,.72)).x*.065+field(ripples*vec3(1.,3.,1.)).y*.064;
-  blue+=detail.z*.035+glint*(1.-smoothstep(.32,3.,stepSize));
-  blue+=.23*vec3(.76,.87,.94)*(1.-smoothstep(.0,1.4,depth))*edge;
-  c=mix(c,blue*(.65+.35*shade),smoothstep(.1,.86,water));
   if(elevation)c=elevationColor(h-depth*water)*(.74+.37*diffuse);
+  else if(water>.1){
+    float cover=iceCover(p,h);
+    vec3 blue;
+    if(cover>=.5){
+      blue=iceColor(p,cover)*(.83+.23*max(0.,dot(normalize(normal),sun)))+.024*detail.x;
+    }else{
+      blue=mix(vec3(.11,.54,.56),vec3(.046,.27,.374),smoothstep(0.,42.,depth));
+      blue=mix(blue,vec3(.025,.123,.23),smoothstep(65.,840.,depth));
+      blue=mix(blue,vec3(.19,.465,.485),.8*props.a);
+      vec3 ripples=vec3(point.xy,point.z*.54);
+      float glint=field(ripples*vec3(.39,.91,.72)).x*.065+field(ripples*vec3(1.,3.,1.)).y*.064;
+      blue+=detail.z*.035+glint*(1.-smoothstep(.32,3.,stepSize));
+      blue+=.23*vec3(.76,.87,.94)*(1.-smoothstep(.0,1.4,depth))*edge;
+    }
+    c=mix(c,blue*(.65+.35*shade),smoothstep(.1,.86,water));
+  }
   if(grid||faults)c=lines(c,p,stepSize);
   if(tilt>0.){
     // Only the low part of a long orbital sight line lies in dense air.
@@ -709,6 +717,8 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     upload(world: Planet, main: Int32Array) {
       previous = ''
       map = riverMap(world, main)
+      gl.useProgram(render)
+      gl.uniform1ui(gl.getUniformLocation(render, 'terrainSeed'), world.seed)
       const rand = random(world.seed)
       const voxels = Uint8Array.from({ length: 64 ** 3 * 4 }, () => rand() * 256)
       gl.activeTexture(gl.TEXTURE6)

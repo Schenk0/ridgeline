@@ -1,4 +1,6 @@
 import { sector, sectorSize } from './airports.ts'
+import { direction } from './chart.ts'
+import { iceCover } from './ice.ts'
 import type { MapCamera } from './map.ts'
 import { clamp, mix, smooth } from './noise.ts'
 import { survey, type World } from './terrain.ts'
@@ -44,9 +46,12 @@ function relief(w: World, x: number, z: number, step: number) {
       const coverage = Math.max(channel, smooth(-edge, edge, depth))
       const shallow = 1 - smooth(0, 40, depth)
       const deep = smooth(32, 190, depth)
-      rgb[p] = mix(rgb[p], 13 + 42 * shallow - 4 * deep, coverage)
-      rgb[p + 1] = mix(rgb[p + 1], 77 + 90 * shallow - 32 * deep, coverage)
-      rgb[p + 2] = mix(rgb[p + 2], 115 + 71 * shallow - 34 * deep, coverage)
+      const ice = coverage && w.atlas && iceCover(
+        ...direction(w.atlas.frame, x + (i + 0.5) * step, z + (j + 0.5) * step), water, w.seed,
+      ) >= 0.5
+      rgb[p] = mix(rgb[p], ice ? 158 : 13 + 42 * shallow - 4 * deep, coverage)
+      rgb[p + 1] = mix(rgb[p + 1], ice ? 211 : 77 + 90 * shallow - 32 * deep, coverage)
+      rgb[p + 2] = mix(rgb[p + 2], ice ? 235 : 115 + 71 * shallow - 34 * deep, coverage)
     }
   }
   ctx.putImageData(image, 0, 0)

@@ -201,7 +201,7 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
     const { grid } = view.planet
     const site = Number(places.value)
     places.selectedIndex = 0
-    zoom = view.planet.vents[site] ? 42 : 13
+    zoom = view.planet.vents[site] || view.planet.lakeDepth[site] ? 42 : 13
     center([grid.x[site], grid.y[site], grid.z[site]])
   }
   el('orbit-in').onclick = () => move(0, 0, 1.8)

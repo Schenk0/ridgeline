@@ -1,13 +1,14 @@
 import { direction, frameAt, radiusM } from './chart.ts'
 import { contact, rock, type Planet } from './geology.ts'
+import { iceCover } from './ice.ts'
 import { cellAt } from './sphere.ts'
 
 export const names = [
   'Plate interior', 'Continental collision', 'Coastal subduction', 'Island arc',
   'Continental rift', 'Spreading ridge', 'Transform fault', 'River mouth', 'Lake',
-  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit', 'Wooded hills', 'Dune field', 'Volcano',
+  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit', 'Wooded hills', 'Dune field', 'Volcano', 'Frozen lake',
 ]
-export const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17, hills = 18, dunes = 19, volcano = 20
+export const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17, hills = 18, dunes = 19, volcano = 20, ice = 21
 
 // Score the breadth of the skyline ahead from low flight. Subtract the
 // globe's drop below the tangent plane and cap each ray so a single tall
@@ -101,7 +102,20 @@ export function landmarks(world: Planet, main: Int32Array) {
         }
       }
       if (ocean[receiver[i]]) consider(river, i, flow[i])
-      consider(lake, i, lakeDepth[i] * Math.log1p(flow[i]))
+      if (lakeDepth[i]) {
+        const level = height[i] + lakeDepth[i]
+        const cover = iceCover(x[i], y[i], z[i], level, world.seed)
+        if (cover < 0.5) consider(lake, i, lakeDepth[i] * Math.log1p(flow[i]))
+        if (cover > 0.9 && lakeDepth[i] > 20) {
+          // Prefer room to land on the ice with high ground visible ahead.
+          let open = 0
+          for (let d = 0; d < 8; d++) {
+            const j = neighbors[i * 8 + d]
+            if (lakeDepth[j] > 5 && Math.abs(height[j] + lakeDepth[j] - level) < 1) open++
+          }
+          if (open >= 5) consider(ice, i, open * (0.25 + skyline(world, frameAt([x[i], y[i], z[i]]), level)))
+        }
+      }
     }
     // Fly here starts facing north. Prefer a view beyond the near plain.
     if (width[i] >= 3 && Math.abs(y[i]) < 0.78 && moisture[i] > 0.19) {

@@ -11,6 +11,7 @@ const biomes = {
   River: '#2878c6',
   Ocean: '#16365e',
   Lake: '#42b5d1',
+  'Frozen water': '#a0d4ed',
   Coast: '#e5d39e',
   Volcanic: '#6f534c',
   'Ice and snow': '#ffffff',

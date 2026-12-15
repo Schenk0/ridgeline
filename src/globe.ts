@@ -1,10 +1,12 @@
 import { landscape, type CloseView } from './landscape.ts'
 import { type Planet, type Vector } from './geology.ts'
+import { iceGLSL } from './ice.ts'
 import { radius } from './sphere.ts'
 
 export const originsKey = [['#b87dfa', 'Older collision'], ['#f25c30', 'Active uplift'], ['#ffdb3d', 'Volcanic deposits']]
 
-const overlays = `vec3 elevationColor(float h){
+const overlays = `${iceGLSL}
+vec3 elevationColor(float h){
   if(h<0.)return mix(vec3(.055,.105,.27),vec3(.28,.74,.85),smoothstep(-5600.,0.,h));
   vec3 low=mix(vec3(.15,.39,.255),vec3(.855,.786,.45),smoothstep(0.,1200.,h));
   vec3 high=mix(vec3(.69,.35,.187),vec3(1.),smoothstep(2550.,5300.,h));
@@ -60,6 +62,7 @@ void main(){
 
 const fragment = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp samplerCube;
 uniform samplerCube relief, geology, ids, processes, origins;
 uniform mat3 frame;
@@ -158,12 +161,15 @@ void main(){
   vec3 c;
   if(layer==0){
     c=surface(h,terrain.w,abs(p.y),fine*mix(.38,1.,rugged));
-    if(!before){
-      vec3 water=mix(vec3(.05,.29,.41)+.07*(1.-smoothstep(0.,180.,geo.y)),vec3(.64,.81,.87),smoothstep(.86,.96,abs(p.y)));
-      c=mix(c,water,lake);
-      shade=mix(shade,1.,lake);
-    }
     if(level<0.)c+=vec3(.07,.1,.125)*pow(max(0.,dot(normal,normalize(sun+vec3(0,0,1)))),29.);
+    if(!before && (level<0. || lake>0.)){
+      // Ice hides both the seafloor relief and the sun's reflection.
+      float cover=iceCover(p,max(0.,level));
+      float mask=cover>=.5 && level<0.?1.:lake;
+      vec3 water=cover>=.5?iceColor(p,cover):vec3(.05,.29,.41)+.07*(1.-smoothstep(0.,180.,geo.y));
+      c=mix(c,water,mask);
+      shade=mix(shade,1.,mask);
+    }
   }else if(layer==1){
     c=elevationColor(h);
   }else if(layer==2){
@@ -272,6 +278,8 @@ export function globe(canvas: HTMLCanvasElement) {
     upload(world: Planet, main: Int32Array) {
       planet = world
       streams = main
+      gl.useProgram(program)
+      gl.uniform1ui(uniform('terrainSeed'), world.seed)
       local?.upload(world, main)
       const { grid: { size }, height, base, crust, moisture, distance, uplift, flow, plate, kind } = world
       // Interpolate signed lake depths across shores. On a bank the

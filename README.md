@@ -23,6 +23,8 @@ Press **N** or click the globe in flight, on the local map or in God view. Drag 
 
 The game opens on seed **458**. Use **Flight settings → Random seed → Generate terrain** for a new globe. Each planet has a radius of 320 km and a circumference of about 2,011 km. Mountains retain their full heights.
 
+Try **N → Explore → Frozen lake → Fly here** to practice an ice landing. Pale blue ice supports the wheels with reduced steering and braking grip. Dark open water between floes still ends the flight.
+
 For the geology behind the flight, open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. This offline explorer uses the same planet for the same seed.
 
 On seed **458**, scroll into the center of the globe to descend into an alpine valley. The camera tilts as you approach. Double-click anywhere on the globe to see the terrain there. Press **G** in the valley for eye level and drag to look around. Choose **Map** to stay overhead or **R** to return to orbit. [Read about the controls, model and sources](docs/planet.md).

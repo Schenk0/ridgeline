@@ -1,5 +1,5 @@
 import { airportNetwork, fieldMargin, gradeSite, localPoint, type Airport } from './airports.ts'
-import type { Atlas } from './chart.ts'
+import { direction, type Atlas } from './chart.ts'
 import {
   drylandStage,
   forestStage,
@@ -11,6 +11,7 @@ import {
   waterSupply,
   type Air,
 } from './climate.ts'
+import { iceCover } from './ice.ts'
 import { regionalErosion } from './erosion.ts'
 import { clamp, gx, gz, hash, mix, noise, random, smooth } from './noise.ts'
 import { planetAirports } from './planetSites.ts'
@@ -689,6 +690,22 @@ function roundedHeight(h: Float32Array, x: number, z: number) {
   }
   return top * row(j - 1) + (1 - top - bottom) * row(j) + bottom * row(j + 1)
 }
+function chartPoint(world: World, x: number, z: number) {
+  // Resolve the rolling cache address to the same absolute point used by the shader.
+  const px = Math.floor(x / (tile * cell)),
+    pz = Math.floor(z / (tile * cell))
+  const page = world.slots[pageIndex(px, pz)]
+  const u = x + ((page?.x ?? px) - px) * tile * cell,
+    v = z + ((page?.z ?? pz) - pz) * tile * cell
+  return [u, v] as const
+}
+
+export function frozenWater(world: World, x: number, z: number, level: number) {
+  if (!world.atlas) return false
+  const [u, v] = chartPoint(world, x, z)
+  return iceCover(...direction(world.atlas.frame, u, v), level, world.seed) >= 0.5
+}
+
 export function ground(world: World, x: number, z: number) {
   let h = sample(world.h, x, z)
   const amplitude = channel(world.climate, N, x / cell, z / cell, 4, 3)
@@ -696,12 +713,7 @@ export function ground(world: World, x: number, z: number) {
   if ((!amplitude || h <= 2) && Math.abs(h - water) >= 6) return h
   if (amplitude > 0.04)
     h = mix(h, roundedHeight(world.h, x / cell, z / cell), smooth(0.04, 0.44, amplitude))
-  // Resolve the rolling cache address to the same absolute point used by the shader.
-  const px = Math.floor(x / (tile * cell)),
-    pz = Math.floor(z / (tile * cell))
-  const page = world.slots[pageIndex(px, pz)]
-  const u = x + ((page?.x ?? px) - px) * tile * cell,
-    v = z + ((page?.z ?? pz) - pz) * tile * cell
+  const [u, v] = chartPoint(world, x, z)
   if (amplitude && h > 2) h += amplitude * smooth(2, 62, h) * relief(u, v, world.seed, h)
   const margin = 1 - smooth(1, 6, Math.abs(h - water))
   if (!margin) return h
@@ -732,6 +744,7 @@ export function biome(world: World, x: number, z: number) {
     if (fieldMargin(site, across, aft) < 0) return 'Airfield'
   }
   if (y <= water) {
+    if (frozenWater(world, x, z, water)) return 'Frozen water'
     if (world.hydrology[i / 2] > 232) return 'Lake'
     if (world.geography[i + 2] <= 127) return 'Ocean'
     return 'River'

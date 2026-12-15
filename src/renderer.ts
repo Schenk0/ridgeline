@@ -157,6 +157,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       distant: gl.getUniformLocation(p, 'distant'),
       horizon: gl.getUniformLocation(p, 'horizon'),
       planetFrame: gl.getUniformLocation(p, 'planetFrame'),
+      chartFrame: gl.getUniformLocation(p, 'chartFrame'),
       planetTerrain: gl.getUniformLocation(p, 'planetTerrain'),
       planetGrain: gl.getUniformLocation(p, 'planetGrain'),
       farWater: gl.getUniformLocation(p, 'farWater'),
@@ -804,6 +805,8 @@ export function renderer(gl: WebGL2RenderingContext) {
         oz = z - wrap(z)
       prepareFields(w, x, z, ox, oz)
       gl.uniform2f(map.origin, ox, oz)
+      if (w.atlas) gl.uniformMatrix3fv(map.chartFrame, false, w.atlas.frame)
+      gl.uniform1ui(map.seed, w.seed)
       gl.uniform4fv(map.fields, fields)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     }
@@ -1005,6 +1008,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         }
         gl.uniform2f(program.horizon, Math.sin(dip), program === mirrorLand ? 24576 : reach)
         gl.uniform1i(program.farWater, 12)
+        if (frame && program.chartFrame) gl.uniformMatrix3fv(program.chartFrame, false, frame)
         gl.uniform1i(program.flow, 8)
         gl.uniform1i(program.climate, 3)
         gl.uniform1i(program.geography, 11)

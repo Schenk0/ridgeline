@@ -5,7 +5,7 @@ import { hitsBuilding } from './airportBuildings.ts'
 import { hitsTree } from './forest.ts'
 import { localPoint, runwayNumber, type Airport } from './airports.ts'
 import type { Flight } from './flight.ts'
-import { sample, surface, type World } from './terrain.ts'
+import { frozenWater, sample, surface, type World } from './terrain.ts'
 import { speedKmh } from './units.ts'
 
 // Wheel locations in the aircraft mesh, measured forward and right in metres.
@@ -26,6 +26,7 @@ type Tire = {
   right: number
   up: number
   compression: number
+  ice: boolean
   x: number
   z: number
 }
@@ -69,7 +70,7 @@ export function contact(world: World, f: Flight, site?: Airport) {
     y: f.y,
     z: f.z,
   }
-  let water = false
+  let water = false, ice = false
   let priority = -1
   let rotation = 0
   let obstacle: 'Tree strike' | 'Building strike' | undefined
@@ -85,11 +86,14 @@ export function contact(world: World, f: Flight, site?: Airport) {
       const { across, aft } = localPoint(site, x + f.originX, z + f.originZ)
       if (hitsBuilding(site, across, aft, y - site.y)) obstacle = 'Building strike'
     }
+    // Sample each contact separately. The wheels can straddle the ice edge.
+    const flooded = floor <= sample(world.water, x, z)
+    const frozen = flooded && frozenWater(world, x, z, floor)
+    const wet = flooded && !frozen
     if (name === 'Wheel' && y <= floor) {
-      tires.push({ ahead, right, up, x, z, compression: floor - y })
+      tires.push({ ahead, right, up, x, z, compression: floor - y, ice: frozen })
     }
     // A compressed strut must never mask a simultaneous hull or water strike.
-    const wet = floor <= sample(world.water, x, z)
     const rank = y > floor ? 0 : wet ? 3 : name === 'Wheel' ? 1 : 2
     if (!obstacle && (rank < priority || (rank === priority && floor - dy <= height))) return
     priority = rank
@@ -99,6 +103,7 @@ export function contact(world: World, f: Flight, site?: Airport) {
     point.y = obstacle ? y : floor
     point.z = z
     water = !obstacle && wet
+    ice = !obstacle && frozen
     // Downward component of the point's velocity as the airframe rotates.
     rotation =
       (right * f.rollRate - ahead * f.pitchRate) * f.up[1] -
@@ -129,7 +134,7 @@ export function contact(world: World, f: Flight, site?: Airport) {
   const alongSpeed = f.speed * (f.track[0] * sin - f.track[2] * cos)
   const acrossSpeed = f.speed * (f.track[0] * cos + f.track[2] * sin)
   const sink = Math.max(0, (alongSpeed * grade + acrossSpeed * cross - f.climb + rotation) / normal)
-  return { height, ...point, water, obstacle, pitch, bank, sink, acrossSpeed, tires }
+  return { height, ...point, water, ice, obstacle, pitch, bank, sink, acrossSpeed, tires }
 }
 
 const gearLimit = 5.5
@@ -157,7 +162,7 @@ export function landingHint(f: Flight, surface: ReturnType<typeof contact>) {
   if (f.pitch - surface.pitch < -0.1) return 'Raise the nose'
   if (surface.part === 'Tail' || f.pitch - surface.pitch > 0.28) return 'Lower the nose'
   if (f.speed > f.landingSpeed) return 'Slow to ' + speedKmh(f.landingSpeed) + ' km/h'
-  return 'Gentle approach'
+  return surface.ice ? 'Ice below · Low grip' : 'Gentle approach'
 }
 
 const normal = vec3.create()
@@ -193,7 +198,7 @@ export function groundReaction(
   let pitch = 0,
     roll = 0,
     turn = 0
-  for (const { ahead, right, up, x, z, compression } of hit.tires) {
+  for (const { ahead, right, up, x, z, compression, ice } of hit.tires) {
     // Surface normal and velocity at the tire, including airframe rotation.
     vec3.set(
       normal,
@@ -231,7 +236,7 @@ export function groundReaction(
     if (!load) continue
     vec3.scaleAndAdd(loads.support, loads.support, normal, load)
     const speed = vec3.dot(velocity, along)
-    const grip = 0.72 * load
+    const grip = (ice ? 0.12 : 0.72) * load
     const resistance = brake ? grip : 0.025 * load
     // Limit low-speed resistance to the impulse needed to stop this wheel.
     const drive = vec3.dot(loads.thrust, along) + vec3.dot(loads.weight, along)

@@ -7,6 +7,7 @@ Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` on the local
 - Scroll into the center of the globe or choose **Explore → Alpine valley**. Look north along the glacial trough, then use **Ground** to descend to the valley floor. Compare **Highest summit** with **Island arc** to see how ridges and volcanic vents shape the skyline.
 - Choose **Explore → Meandering river**. Turn on **Sediment paths** to see how much material crossed each reach during erosion. At close zoom, arrows point downstream. Select **Erosion** to see where material settled.
 - At **Fjord coast**, check **Show earlier terrain** and compare **After weathering** with **After ice**. Watch the sea enter the valley. Uncheck the box to see rivers and lakes.
+- Choose **Explore → Frozen lake** for the ice at 71.833° S, 90.546° W. Switch to **Drainage** to see where streams enter the lake. In flight, press **N** and choose the same destination, then **Fly here**.
 - Try **Dissected plateau**, **Limestone hills** and **Folded ridges**. Switch between **Bedrock** and **Roughness** to compare the underlying rock with the shape of the land.
 - Compare **Wooded hills**, **Open plains** and **Dry steppe**. Read the height range across a 10 km disk. Zoom in to see where trees follow the river and where the forest extends across the slopes.
 - Choose **Explore → Dune field**. Rotate the camera across the crests to see the shorter, steeper side of each dune. In flight, press **N** and choose the same destination, then **Fly here**.
@@ -69,6 +70,14 @@ The [USGS description of the Appalachians](https://www.usgs.gov/publications/str
 Excavated river material travels downstream by volume. When slope decreases, a river can carry less. The excess can settle on low banks or in lakes. Deposits stop below the level that would block tributaries. The pass limits vertical incision to 300 m and deposits to 60 m per cell. These tuning choices prevent extreme changes in one step. Sediment that reaches the sea leaves the model. Ice and weathering losses are outside the river budget.
 
 A final routing pass finds new outlets on the changed terrain. **Drainage** shows that final network. **Sediment paths** follows the earlier network over visible land, showing rivers with at least 100 km² of catchment and 0.1 km³ transported in this pass. Those display thresholds keep the map readable. The inspector reports local thickness in metres and the volume that left the cell in km³. Volumes cover the entire modeled event. No duration or annual rate is implied.
+
+### Surface ice
+
+The [surface ice model](../src/ice.ts) uses the water surface elevation in metres plus 4,500 times the absolute sine of latitude cubed. The seed shifts the freezing line regionally and breaks its edge into smaller floes. The ground beneath a deep lake or ocean has no effect on freezing.
+
+[Seawater freezes at a lower temperature than fresh water](https://oceanservice.noaa.gov/facts/oceanfreeze.html). As a proxy, the adjusted elevation needed for ice falls from 3,500 m at sea level to 3,200 m at 8 m above sea level and higher. These are tuning choices. Salinity and water temperature are not simulated.
+
+Surface ice supports the wheels with [reduced grip](flight.md). It stays fixed year-round, including on rivers. Cracks are visual detail. The model skips thickness, breakup and drift, and keeps drainage and sediment transport running beneath the ice.
 
 ## Scale and limits
 

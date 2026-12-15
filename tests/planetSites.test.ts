@@ -5,12 +5,13 @@ import { convergence, direction, frameAt, project, radiusM } from '../src/chart.
 import { Flight, input } from '../src/flight.ts'
 import { plant } from '../src/forest.ts'
 import { contact, generatePlanet, rock } from '../src/geology.ts'
-import { landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
+import { iceCover } from '../src/ice.ts'
+import { ice, lake, landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
 import { planetSample } from '../src/planetTerrain.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
-import { createWorld, generatePage } from '../src/terrain.ts'
+import { createWorld, frozenWater, generatePage, pages } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
 
@@ -22,6 +23,26 @@ function siteFrame(site: number) {
   assert.ok(i >= 0)
   return frameAt([x[i], y[i], z[i]])
 }
+
+test('lake shortcuts agree with the water surface sampled for flight', () => {
+  for (const site of [ice, lake]) {
+    const frame = siteFrame(site)
+    const { h, water } = planetSample({ planet: world, frame }, 0, 0)
+    assert.ok(h < water && water > 0)
+    assert.equal(iceCover(...direction(frame, 0, 0), water, world.seed) >= 0.5, site === ice)
+  }
+})
+
+test('the freezing line follows elevation and the absolute chart across a cache wrap', () => {
+  const lat = Math.PI / 3
+  const frame = frameAt([0, Math.sin(lat), -Math.cos(lat)])
+  const w = createWorld(world.seed, 0, { planet: world, frame })
+  assert.equal(frozenWater(w, 0, 0, 0), false)
+  assert.equal(frozenWater(w, 0, 0, 1800), true)
+  // The same texture address, now holding a page 49 km farther north.
+  w.slots[0] = { x: 0, z: -2 * pages }
+  assert.equal(frozenWater(w, 0, 0, 0), true)
+})
 
 test('volcanoes originate at opening rifts or converging arcs and the featured vent has a crater', () => {
   for (let i = 0; i < world.vents.length; i++) {

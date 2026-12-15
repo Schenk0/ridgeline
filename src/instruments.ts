@@ -1,4 +1,4 @@
-import { N, cell, tau, full, type Region, type World } from './terrain.ts'
+import { N, cell, tau, full, frozenWater, type Region, type World } from './terrain.ts'
 import { drawAttitude } from './attitude.ts'
 import { aboveGround, speedKmh, signedTenths, wholeMetres } from './units.ts'
 import type { Flight } from './flight.ts'
@@ -16,9 +16,10 @@ const ctx = chart.getContext('2d')!
 let pattern: CanvasPattern
 const img = ctx.createImageData(N, N)
 export function contours(
-  { h, climate, water: level }: World,
+  world: World,
   { x: x0, z: z0, width, height }: Region = full,
 ) {
+  const { h, climate, water: level } = world
   for (let z = z0; z < z0 + height; z++)
     for (let x = x0; x < x0 + width; x++) {
       const i = x + N * z
@@ -30,9 +31,10 @@ export function contours(
       const dry = climate[4 * i + 2] / 255,
         wet = climate[4 * i + 1] / 255
       const water = h[i] <= level[i]
-      img.data[4 * i] = water ? 64 : 40 + tone + dry * 99 - wet * 23
-      img.data[4 * i + 1] = water ? 160 : 39 + tone + dry * 48 + wet * 25
-      img.data[4 * i + 2] = water ? 180 : 29 + tone + wet * 17
+      const ice = water && frozenWater(world, x * cell, z * cell, level[i])
+      img.data[4 * i] = ice ? 158 : water ? 64 : 40 + tone + dry * 99 - wet * 23
+      img.data[4 * i + 1] = ice ? 211 : water ? 160 : 39 + tone + dry * 48 + wet * 25
+      img.data[4 * i + 2] = ice ? 235 : water ? 180 : 29 + tone + wet * 17
       img.data[4 * i + 3] = 255
     }
   ctx.putImageData(img, 0, 0, x0, z0, width, height)

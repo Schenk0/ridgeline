@@ -1,5 +1,6 @@
 import { velocity } from './deformation.ts'
-import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills, dunes, volcano } from './landmarks.ts'
+import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills, dunes, volcano, ice } from './landmarks.ts'
+import { iceCover } from './ice.ts'
 import { channelProjection } from './riverSurface.ts'
 import { contact, generatePlanet, rock, rockTypes, type Planet, type Vector } from './geology.ts'
 import { globe, orientation, originsKey, unproject } from './globe.ts'
@@ -67,6 +68,7 @@ const explanations = [
   'The river passes between low ridges. Trees grow close together on damp slopes and thin out on exposed crests.',
   'Long windward slopes climb to sharp crests. Smaller dunes cross the larger ridges as the sand thins toward the edge of the basin.',
   'Repeated eruptions built a cone around this vent. The crater cuts into the summit. Switch to Origins to trace the volcanic deposits.',
+  'Cold air freezes the lake surface. Switch to Drainage to trace the streams that feed the lake.',
 ]
 const keys = [
   [],
@@ -151,7 +153,7 @@ function summarize() {
   features.replaceChildren(features.options[0])
   const landscapes = document.createElement('optgroup')
   landscapes.label = '3D terrain'
-  for (const index of [alpine, fjord, volcano, summit, hills, plateau, limestone, contact.arc, meander, steppe, dunes]) {
+  for (const index of [alpine, fjord, volcano, ice, summit, hills, plateau, limestone, contact.arc, meander, steppe, dunes]) {
     if (sites[index] !== -1) landscapes.append(new Option(names[index], 't' + index))
   }
   const maps = document.createElement('optgroup')
@@ -181,8 +183,13 @@ function inspect(i: number) {
     name.textContent = step ? stage.selectedOptions[0].text : 'Planet overview'
     location.textContent = radius + ' km radius · ' + format(radius * 2 * Math.PI) + ' km around'
   } else {
+    const [lonX, lat, lonZ] = picked ?? [x[i], y[i], z[i]]
+    const wet = sample?.water ?? (world.ocean[i] !== 0 || world.lakeDepth[i] > 0)
+    const level = sample?.height ?? Math.max(0, height[i] + world.lakeDepth[i])
+    const frozen = !step && wet && iceCover(lonX, lat, lonZ, level, world.seed) >= 0.5
     const site = destination >= 0 ? destination : sites.indexOf(i)
     const feature = site >= 0 ? site
+      : frozen && world.lakeDepth[i] > 0 ? ice
       : world.vents[i] ? volcano
       : world.lakeDepth[i] >= 1 ? lake
       : world.ocean[i] && world.glacial[i] > 200 && height[i] + world.glacial[i] > 0 ? fjord
@@ -190,13 +197,14 @@ function inspect(i: number) {
       : world.weathering[i] > 250 && world.bedrock[i] === rock.sandstone ? plateau
       : height[i] > 0 && world.bedrock[i] === rock.folded && Math.abs(uplift[i]) < 100 ? folds
       : Math.abs(uplift[i]) > 50 || world.distance[i] < 5 ? kind[i] : contact.interior
-    name.textContent = names[feature]
-    if (layer < 6) description = explanations[feature]
-    const [lonX, lat, lonZ] = picked ?? [x[i], y[i], z[i]]
+    const seaIce = layer === 0 && destination < 0 && frozen && world.ocean[i]
+    name.textContent = seaIce ? 'Sea ice' : names[feature]
+    if (seaIce) description = 'Polar cold freezes the ocean surface. Switch to Elevation to see the seafloor beneath the ice.'
+    else if (layer < 6) description = explanations[feature]
     location.textContent = degrees(Math.asin(lat)) + (lat < 0 ? ' S' : ' N') + '  ·  '
       + degrees(Math.atan2(lonX, lonZ)) + (lonX < 0 ? ' W' : ' E')
     values = []
-    if (!step && sample) values.push([sample.water ? 'Water surface' : 'Ground here', metres(sample.height)])
+    if (!step && (sample || wet)) values.push([frozen ? 'Ice surface' : wet ? 'Water surface' : 'Ground here', metres(level)])
     values.push(['Plate ' + (plate[i] + 1), crust[i] > 0.5 ? 'Continental' : 'Oceanic'])
     if (!step && (!world.ocean[i] || world.glacial[i])) {
       values.push(['Bedrock', rockTypes[world.bedrock[i]]], ['Moisture index', world.moisture[i].toFixed(2)])
@@ -326,6 +334,12 @@ function vectors() {
 // junctions fixed to the main channel and removes grid corners at close zoom.
 function drawChannels({ groups, main, receiver }: Network, width: number, height: number) {
   const cargo = sediment.checked
+  const surface = !cargo && layer === 0
+  const { grid: { x, y, z } } = world
+  function frozen(i: number) {
+    const level = Math.max(0, world.height[i] + world.lakeDepth[i])
+    return iceCover(x[i], y[i], z[i], level, world.seed) >= 0.5
+  }
   const directions = new Path2D()
   const position = channelProjection(world, main, receiver, frame)
   function coordinate(i: number, axis: number) {
@@ -334,12 +348,13 @@ function drawChannels({ groups, main, receiver }: Network, width: number, height
   for (const [group, reaches] of groups.entries()) {
     ctx.beginPath()
     for (const i of reaches) {
-      if (!cargo && layer === 0 && world.flow[i] < 125) continue
+      if (surface && world.flow[i] < 125) continue
       const j = receiver[i]
       if (project(i, 6) < 0 || project(j, 6) < 0) continue
       const x = coordinate(i, 0), y = coordinate(i, 3)
       const pad = 5 * scale / radius
       if (x < -pad || x > width + pad || y < -pad || y > height + pad) continue
+      if (surface && (frozen(i) || frozen(j))) continue
       const u = coordinate(j, 0), v = coordinate(j, 3)
       const a = main[i] < 0 ? i : main[i], b = receiver[j] < 0 ? j : receiver[j]
       // Thin out downstream arrows and hide them at globe scale.
@@ -604,6 +619,7 @@ features.onchange = () => {
     const [span, pitch] = index === meander ? [3600, 41]
       : index === alpine || index === fjord ? [10200, 76]
       : index === volcano ? [7400, 52]
+      : index === ice ? [7600, 56]
       : index === summit ? [9650, 68]
       : index === hills ? [4600, 73]
       : index === dunes ? [3400, 66]

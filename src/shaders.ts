@@ -1,5 +1,6 @@
 import { lifetime, samples } from './trails.ts'
 import { radiusM } from './chart.ts'
+import { iceShading } from './ice.ts'
 import { reliefGLSL } from './relief.ts'
 import { overlayShader } from './overlays.ts'
 
@@ -7,14 +8,15 @@ import { overlayShader } from './overlays.ts'
 // the geometry at projection time, in a tangent frame under the camera.
 export const curvatureGLSL = `
 const float radiusM=${radiusM}.;
-vec3 arc(vec2 p){
-  vec2 a=(p-eye.xz)/radiusM;
+vec3 arcOffset(vec2 offset){
+  vec2 a=offset/radiusM;
   float q=dot(a,a);
   // sin(angle)/angle and cos(angle)-1 without subtracting nearly equal
   // numbers at runway distances. The outermost ring ends below one radian.
   vec2 s=a*(1.-q*(1./6.-q*(1./120.-q*(1./5040.-q/362880.))));
   return vec3(s.x,-q*(.5-q*(1./24.-q*(1./720.-q/40320.))),s.y);
 }
+vec3 arc(vec2 p){return arcOffset(p-eye.xz);}
 vec3 curved(vec3 p){
   return vec3(eye.x,p.y,eye.z)+(radiusM+p.y)*arc(p.xz);
 }`
@@ -198,7 +200,16 @@ vec3 fog(vec3 col,vec3 p){
 }
 `
 
-const distantShading = `
+// Ice near the aircraft must use the absolute flight chart, even when
+// the camera has moved or the rolling textures have wrapped.
+const waterIce = iceShading + `
+uniform mat3 chartFrame;
+vec3 chartDirection(vec2 p){
+  vec3 r=arcOffset(p+origin);
+  return chartFrame*vec3(r.x,-r.z,1.+r.y);
+}
+`
+const distantShading = waterIce + `
 // A one-cell baseline at the planetary resolution keeps the distant
 // mountain light continuous even where the mesh crosses a cube edge.
 float gradient(vec3 q,vec3 axis){
@@ -230,6 +241,10 @@ vec3 outerLand(vec3 p){
   c*=vec3(.298,.397,.516)+vec3(1.16,1.04,.936)*max(0.,dot(n,sun));
   c*=1.+graininess*.56;
   vec3 sea=mix(vec3(.073,.159,.219),vec3(.105,.373,.435),.7*smoothstep(-212.,0.,geo.r-geo.g));
+  if(geo.r<geo.g+2.){
+    float cover=iceCover(q,geo.g);
+    if(cover>=.5)sea=iceColor(q,cover);
+  }
   c=mix(sea,c,smoothstep(-2.,2.,geo.r-geo.g));
   return fog(c,p);
 }
@@ -619,12 +634,19 @@ void main(){
   // A triangle can span a whole cove. Resolve sub-grid spits from the
   // same bed and signed displacement used for the contact surface.
   float waterDepth=depth;
+  float surfaceLevel=0.;
   if(range>7800.){
-    float shore=distantLevel(farWater,pos.xz)-(distantLevel(distant,pos.xz)-256.);
+    surfaceLevel=distantLevel(farWater,pos.xz);
+    float shore=surfaceLevel-(distantLevel(distant,pos.xz)-256.);
     waterDepth=mix(depth,shore,smoothstep(7800.,9900.,range));
   }
   if(range>=9900.){
-    vec3 c=waterDepth>0.?fog(vec3(.072,.157,.216),pos):skyline(pos);
+    vec3 c;
+    if(waterDepth>0.){
+      vec3 q=chartDirection(pos.xz);
+      float cover=iceCover(q,surfaceLevel);
+      c=fog(cover>=.5?iceColor(q,cover):vec3(.072,.157,.216),pos);
+    }else c=skyline(pos);
     if(range>15000.)c=mix(c,outerLand(pos),smoothstep(15000.,19500.,range));
     color=vec4(c,1.);
     return;
@@ -634,13 +656,15 @@ void main(){
   vec3 beachSlope=vec3(0.);
   float footprint=max(length(dFdx(pos)),length(dFdy(pos)));
   if(range<9900.){
-    float shore=waterLevel(pos.xz)-bedrock(pos.xz);
+    float localWater=waterLevel(pos.xz);
+    surfaceLevel=mix(localWater,surfaceLevel,smoothstep(7800.,9900.,range));
+    float shore=localWater-bedrock(pos.xz);
     if(abs(shore)<6.){
       beachSlope=shoreRelief(pos.xz+origin,footprint)*bankRelief(pos.xz)*(1.-smoothstep(1.,6.,abs(shore)));
       shore-=beachSlope.x;
     }
     waterDepth=mix(waterDepth,shore,smoothstep(42.,225.,distanceToEye)*(1.-smoothstep(7800.,9900.,range)));
-    if(contact>0. && abs(depth)<1.){
+    if(contact>0. && abs(depth)<1. && iceCover(chartDirection(pos.xz),surfaceLevel)<.5){
       // Resolve the last few centimetres between mesh vertices. Use the
       // same stone grains as the wet ground on the other side of the edge.
       float grit=texture(stoneMap,mat2(1.25,1.,-1.,1.25)*pos.xz).a-.5;
@@ -651,13 +675,20 @@ void main(){
   vec3 water=vec3(0.);
   float transmission=0.;
   if(waterDepth>0.){
-    water=waterColor(waterDepth,range);
+    vec3 q=chartDirection(pos.xz);
+    float cover=iceCover(q,surfaceLevel);
+    if(cover>=.5){
+      float light=mix(.66+.34*t.b,1.,smoothstep(7600.,9900.,range));
+      water=fog(iceColor(q,cover)*light,pos);
+    }else{
+      water=waterColor(waterDepth,range);
+      // At walking height keep the actual lit bed visible through thin water.
+      transmission=contact*(1.-smoothstep(.0,.54,waterDepth));
+    }
     if(overlayIndex!=0 && discrete && !cellCentered && range<9900.){
       float category=texture(overlayMap,uv(pos.xz)).r*float(stops-1);
       water=mix(water,ramp[int(round(category))],opacity*(1.-smoothstep(4200.,10500.,range)));
     }
-    // At walking height keep the actual lit bed visible through thin water.
-    transmission=contact*(1.-smoothstep(.0,.54,waterDepth));
     if(transmission<=0. || overlayIndex!=0){
       color=vec4(water,1.);
       return;
@@ -954,6 +985,7 @@ void main(){
 // derivatives set the contour width in screen pixels at every zoom level.
 export const mapFrag =
   common +
+  waterIce +
   `
 uniform vec2 viewport;
 uniform vec4 mapArea;
@@ -997,6 +1029,7 @@ void main(){
   float depth=max(0.,-shore);
   vec3 lake=mix(vec3(.215,.653,.729),vec3(.052,.302,.45),smoothstep(0.,35.,depth));
   lake=mix(lake,vec3(.037,.178,.317),smoothstep(32.,190.,depth));
+  if(shore<edge && iceCover(chartDirection(p),water)>=.5)lake=vec3(.62,.83,.93);
   vec3 col=mix(lake,land,smoothstep(-.5,.5,shore/edge));
   col=mix(col,vec3(.81,.939,.854),.65*(1.-smoothstep(.0,1.05,abs(shore)/edge)));
   float number;

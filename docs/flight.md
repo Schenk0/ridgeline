@@ -26,7 +26,7 @@ The [flight tests](../tests/simulation.test.ts) compare angle changes at 500 and
 
 The aircraft keeps moving and rotating through wheel contact. At each physics step the simulator samples the terrain under the left main, right main and nosewheel or tailwheel. Tires sharing a strut act as one contact. Each strut supplies its own spring force and damping. These act at the wheel, so a landing on one side rolls the airplane while a landing on both mains can pitch the nose down. A strut unloading on rebound can lose contact again. The aircraft is airborne when every wheel is clear.
 
-The springs compress by 4.5 cm at rest. Each tire can use up to 72% of its normal load for steering, resisting sideways slip and slowing down. These are simulation estimates. Rudder or horizontal stick input steers the nosewheel or tailwheel, with less deflection at speed. **B** applies aerodynamic drag and brakes the wheels that are touching the ground.
+The springs compress by 4.5 cm at rest. Each tire can use up to 72% of its normal load on land and 12% on [frozen water](planet.md#surface-ice) for steering, resisting sideways slip and slowing down. These are simulation estimates. Rudder or horizontal stick input steers the nosewheel or tailwheel, with less deflection at speed. **B** applies aerodynamic drag and brakes the wheels that are touching the ground.
 
 Aim for the indicated approach speed, line up with your direction of travel and ease the descent. Touchdown leaves the throttle where you set it. For a full stop, press **X** to idle the engine and hold **B** to brake. A fast, gentle touchdown can roll out or lift off again.
 
