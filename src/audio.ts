@@ -211,7 +211,7 @@ export async function soundscape(
       const burn = smooth(0.53, 0.98, power)
       const jets = jet && running ? (pilot ? 0.72 : 1) : 0
       const pitch = (deep ? 0.42 : 0.58) + spool * (deep ? 0.53 : 0.72)
-      fan(pitch, jets * (deep ? 0.16 : 0.15) * (0.65 + spool), 0.17)
+      fan(pitch, jets * (deep ? 0.135 : 0.126) * (0.65 + spool), 0.17)
       compressor(pitch * 0.91, jets * (deep ? 0.13 : 0.19) * (1 - 0.35 * burn), 0.24)
       exhaust(0.29 + pitch * 0.25, jets * (deep ? 0.61 : 0.78) * (0.12 + power + burn * 0.36))
       rumble(0.32 + pitch * 0.45, jets * (deep ? 0.94 : 0.55) * (0.24 + 0.5 * spool + burn * 0.49))
