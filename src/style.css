@@ -64,6 +64,7 @@ header {
   top: max(20px, env(safe-area-inset-top));
 }
 footer {
+  --dial: min(320px, 35vw, 40vh);
   bottom: var(--footer);
   align-items: flex-end;
 }
@@ -154,7 +155,7 @@ button svg {
 #guide {
   position: absolute;
   right: 0;
-  bottom: calc(var(--map-size) + 36px);
+  bottom: max(var(--map-size) + 36px, var(--dial) * 0.6);
   width: min(28vw, 270px);
   text-align: right;
 }
@@ -407,7 +408,6 @@ progress {
   }
 }
 #attitude {
-  --dial: min(320px, 41vw, 40vh);
   bottom: calc(max(20px, env(safe-area-inset-bottom)) - var(--footer));
   width: var(--dial);
   font-variant-numeric: tabular-nums;
@@ -433,6 +433,14 @@ progress {
 }
 .starboard {
   left: 101%;
+}
+.clearance {
+  position: absolute;
+  top: 100%;
+  margin-top: 0.35em;
+}
+.clearance abbr {
+  text-decoration: none;
 }
 #attitude strong {
   font-size: 2.25em;
@@ -529,8 +537,10 @@ progress {
   }
 }
 @media (max-width: 680px), (max-height: 550px) {
-  #attitude {
+  footer {
     --dial: min(44vw, 196px, 43vh);
+  }
+  #attitude {
     bottom: calc(max(12px, env(safe-area-inset-bottom)) - var(--footer));
   }
   #attitude strong {
@@ -1234,6 +1244,7 @@ body:has(#terrain-map[open]) :is(#hud, #fps, #resume, #crash) {
 }
 #map-flight {
   font-weight: 550;
+  white-space: pre-line;
 }
 #close-map,
 #map-tools {

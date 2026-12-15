@@ -1,6 +1,6 @@
 import { N, cell, tau, full, type Region, type World } from './terrain.ts'
 import { drawAttitude } from './attitude.ts'
-import { aboveGround, speedKmh, signedTenths } from './units.ts'
+import { aboveGround, speedKmh, signedTenths, wholeMetres } from './units.ts'
 import type { Flight } from './flight.ts'
 
 export function readout(id: string, value: string) {
@@ -67,9 +67,10 @@ function gearState(f: Flight) {
 
 export function orientation(f: Flight, turn?: number) {
   readout('speed', String(speedKmh(f.speed)))
-  readout('alt', aboveGround(f.agl))
+  readout('alt', wholeMetres.format(f.y))
+  readout('agl', aboveGround(f.agl))
   readout('speed-rate', signedTenths.format(f.speedRate) + ' m/s² ' + trend(f.speedRate))
-  readout('height-rate', trend(f.clearanceRate) + ' ' + signedTenths.format(f.clearanceRate) + ' m/s')
+  readout('height-rate', trend(f.climb) + ' ' + signedTenths.format(f.climb) + ' m/s')
   const g = f.normalG
   readout('g-load', signedTenths.format(g) + ' G')
   load.classList.toggle('high', g >= 7.5 || g <= -2)

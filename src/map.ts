@@ -228,7 +228,8 @@ export function mapReadings(view: MapCamera, w: World, f: Flight, waypoint?: Way
   el('set-waypoint').textContent = selected ? 'Waypoint set' : 'Set waypoint'
   el('map-target').hidden = selected || !!view.airport || distance === 0
   el('map-flight').textContent =
-    f.profile.name + ' · ' + degrees(f.heading) + ' · ' + aboveGround(f.agl) + ' m AGL'
+    f.profile.name + ' · ' + degrees(f.heading) + '\n' +
+    number.format(f.y) + ' m MSL · ' + aboveGround(f.agl) + ' m AGL'
   const px = Math.floor(x / side),
     pz = Math.floor(z / side)
   const page = w.slots[pageIndex(px, pz)]

@@ -50,7 +50,9 @@ On a touchscreen, drag to steer. With a gamepad, use the left stick to fly, the 
 
 The yellow wings stay fixed as the navball rolls and pitches. Blue is sky and brown is ground. The pitch ladder is marked every 15°. The compass above shows heading.
 
-Airspeed is on the left, with its rate of change in m/s². On the right, **Above ground** shows ground clearance and how fast it changes in m/s. Flying level toward rising terrain reduces clearance.
+Airspeed is on the left, with its rate of change in m/s². On the right, **Above sea level** shows altitude relative to mean sea level (MSL). The arrow and vertical speed in m/s show how fast you’re climbing or descending.
+
+**AGL** is your clearance above ground level. Fly level toward a ridge and AGL drops while vertical speed stays at zero.
 
 The gold arc shows throttle. Drag across **THR** to set it, left for idle and right for full throttle.
 

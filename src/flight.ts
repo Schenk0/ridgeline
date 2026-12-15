@@ -113,7 +113,6 @@ export class Flight {
   pitch = 0
   normalG = 1
   speedRate = 0
-  clearanceRate = 0
   // Unit velocity, independent of the nose direction.
   readonly track = vec3.create()
   // World-space forces per unit mass for the last physics step. The HUD
@@ -327,13 +326,12 @@ export class Flight {
 
   advance(world: World, dt: number, controls = input) {
     if (dt <= 0) return
-    const speed = this.speed, clearance = this.agl
+    const speed = this.speed
     // Resolve strut motion at 120 Hz or faster and probe at least every two metres.
     const steps = this.agl < 67 ? Math.max(1, Math.ceil(Math.max(120, this.speed / 2) * dt)) : 1
     for (let i = 0; i < steps && this.status !== 'crashed'; i++) this.step(world, dt / steps, controls)
-    // Smooth only the displayed trends, using simulation time even at low frame rates.
+    // Smooth the displayed acceleration using simulation time.
     this.speedRate = approach(this.speedRate, (this.speed - speed) / dt, 5, dt)
-    this.clearanceRate = approach(this.clearanceRate, (this.agl - clearance) / dt, 5, dt)
   }
 
   private step(world: World, dt: number, controls: typeof input) {
