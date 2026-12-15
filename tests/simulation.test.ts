@@ -207,6 +207,15 @@ test('displayed forces account for the change in airborne momentum', () => {
   assert.ok(vec3.distance(velocity, vec3.scale(vec3.create(), f.track, f.speed)) < 0.0001)
 })
 
+test('the HUD tracks loss of ground clearance while accelerating over rising terrain', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  const speed = f.speed, clearance = f.agl
+  fly(f, 1, { throttle: 1 })
+  assert.ok(f.speed > speed && f.speedRate > 0)
+  assert.ok(Math.abs(f.climb) < 0.1)
+  assert.ok(f.agl < clearance && f.clearanceRate < 0)
+})
+
 test('the G meter reads zero when only gravity accelerates the plane', () => {
   const f = new Flight(world, 'valley')
   f.speed = f.power = f.throttle = 0

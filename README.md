@@ -48,13 +48,15 @@ On a touchscreen, drag to steer. With a gamepad, use the left stick to fly, the 
 
 ## Read the flight instruments
 
-The yellow wings stay fixed as the horizon moves. Blue is sky and brown is ground. Each ladder mark represents 5° of pitch. Positive pitch means nose up and positive roll means right wing down. The compass shows heading.
+The yellow wings stay fixed as the navball rolls and pitches. Blue is sky and brown is ground. The pitch ladder is marked every 15°. The compass above shows heading.
 
-Airspeed is on the left. On the right, **Above ground** shows ground clearance and **V/S** shows vertical speed in metres per second. Drag the yellow arc up or down to adjust throttle.
+Airspeed is on the left, with its rate of change in m/s². On the right, **Above ground** shows ground clearance and how fast it changes in m/s. Flying level toward rising terrain reduces clearance.
 
-Click the landing gear icon or press **G** to raise or lower the gear on a jet. The wheels retract when the gear is up. Amber means the gear is moving and green means it is down or fixed.
+The gold arc shows throttle. Drag across **THR** to set it, left for idle and right for full throttle.
 
-**Load** shows signed G along the aircraft’s up axis. Expect about +1 G in level flight, 0 G in free fall and negative G when a push-over lifts you out of the seat.
+Click the tyre or press **G** to toggle a jet’s landing gear. A bright white tyre means the gear is fully down or fixed. It stays dim while retracted or moving.
+
+The white needle on the right tracks signed G along the aircraft’s up axis. Expect about +1 G in level flight, 0 G in free fall and negative G when a push-over lifts you out of the seat. The scale runs from −2 to +10 G. The number continues beyond the ends of the scale.
 
 ## Navigate to a waypoint
 
