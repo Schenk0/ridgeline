@@ -10,11 +10,11 @@ The standalone game embeds short mono MP3 excerpts from the [CC0 1.0](https://cr
 | propeller | [Cessna 172E engine](https://freesound.org/people/JLWSound/sounds/322321/) | JLWSound |
 | ridge | [Gusty wind on a ridge](https://freesound.org/people/craigsmith/sounds/817188/) | craigsmith |
 | gust | [Howling wind](https://freesound.org/people/craigsmith/sounds/438861/) | craigsmith |
-| rolling | [Tires rolling with the engine off](https://freesound.org/people/petruchio_ru/sounds/188507/) | petruchio_ru |
 | rolling | [Car rolling on asphalt](https://freesound.org/people/orlandorizo/sounds/591079/) | orlandorizo |
 | rolling, touchdown | [Rubber tire impacts](https://freesound.org/people/DDT197/sounds/445781/) | DDT197 |
-| skid, spin | [Car peeling out](https://freesound.org/people/therisingorder/sounds/271337/) | therisingorder |
-| touchdown, spin | [Airplane tire skid on tarmac](https://freesound.org/people/craigsmith/sounds/479498/) | craigsmith |
+| skid | [Tire squeals on pavement](https://freesound.org/people/craigsmith/sounds/438638/) | craigsmith |
+| skid | [Car peeling out](https://freesound.org/people/therisingorder/sounds/271337/) | therisingorder |
+| touchdown | [Airplane tire skid on tarmac](https://freesound.org/people/craigsmith/sounds/479498/) | craigsmith |
 | strut | [Spring oscillation](https://freesound.org/people/Espinho123/sounds/767546/) | Espinho123 |
 | hydraulic, latch | [Airbus A350 gear extension](https://freesound.org/people/Marschal/sounds/787789/) | Marschal |
 | hydraulic, latch | [Hydraulic machinery](https://freesound.org/people/qubodup/sounds/871227/) | qubodup, from a recording by kyles |

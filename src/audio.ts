@@ -11,7 +11,6 @@ import ridgeUrl from './sounds/ridge.mp3?inline'
 import gustUrl from './sounds/gust.mp3?inline'
 import rollingUrl from './sounds/rolling.mp3?inline'
 import skidUrl from './sounds/skid.mp3?inline'
-import spinUrl from './sounds/spin.mp3?inline'
 import touchdownUrl from './sounds/touchdown.mp3?inline'
 import strutUrl from './sounds/strut.mp3?inline'
 import hydraulicUrl from './sounds/hydraulic.mp3?inline'
@@ -46,7 +45,7 @@ export async function soundscape(
     return buffer
   }
 
-  const [turbine, whine, roar, burner, propeller, ridge, gust, rolling, skid, spin,
+  const [turbine, whine, roar, burner, propeller, ridge, gust, rolling, skid,
     touchdown, strut, hydraulic, latch, metal, blast, splash] = await Promise.all([
     seamless(turbineUrl),
     seamless(whineUrl),
@@ -57,7 +56,6 @@ export async function soundscape(
     seamless(gustUrl),
     seamless(rollingUrl),
     decode(skidUrl),
-    decode(spinUrl),
     decode(touchdownUrl),
     decode(strutUrl),
     seamless(hydraulicUrl),
@@ -238,7 +236,8 @@ export async function soundscape(
 
       const rollLevel = ground ? Math.sqrt(clamp(speed / 100)) : 0
       const friction = vec3.length(f.loads.friction) / gravity
-      tires(0.5 + rollLevel * 0.59, 0.63 * rollLevel)
+      const wheelLoad = ground ? clamp(vec3.length(f.loads.support) / gravity) : 0
+      tires(0.5 + rollLevel * 0.59, 0.48 * rollLevel * wheelLoad)
       const travel = f.gearDown ? f.gearExtension : 1 - f.gearExtension
       const pressure = Math.sin(Math.PI * travel)
       const drive = f.gearDown ? 1.02 - 0.29 * travel : 0.74 + 0.25 * travel
@@ -265,12 +264,13 @@ export async function soundscape(
         if (off && previous !== 'crashed' && f.impact) crash(t, f.impact.effect)
         if (ground && previous === 'flying' && descent > 0 && speed > 1) {
           const weight = clamp(descent / 5)
-          const length = 0.13 + 0.09 * rollLevel
-          hit(touchdown, t, 1, 0.36 + 0.5 * weight)
-          hit(strut, t + 0.065, 1, 0.15 + 0.26 * weight)
-          // Spin-up is a short tire bite, separate from sustained braking.
-          hit(spin, t + 0.022, 0.92 + 0.18 * rollLevel, 0.68 * rollLevel, 0, length)
-          nextSkid = t + length + 0.022
+          const length = 0.16 + 0.28 * rollLevel
+          // Stagger the two tire skids as the main wheels take the load.
+          hit(skid, t, 0.9 + 0.18 * rollLevel, 0.82 * rollLevel, 0, length)
+          hit(skid, t + 0.085, 0.89 + 0.1 * rollLevel, 0.47 * rollLevel, 0.62, length * 0.9)
+          hit(touchdown, t, 1, 0.13 + 0.28 * weight)
+          hit(strut, t + 0.065, 1, 0.04 + 0.14 * weight)
+          nextSkid = t + length
         }
         if (moving !== gearMoving && !off) gear(t, f.gearDown, !moving)
       }
