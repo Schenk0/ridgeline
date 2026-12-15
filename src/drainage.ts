@@ -1,5 +1,5 @@
 import { bankSide, bends } from './meanders.ts'
-import { reachLength, type sphere } from './sphere.ts'
+import { diagonalBanks, reachLength, type sphere } from './sphere.ts'
 import { hash, smooth } from './noise.ts'
 
 // Route runoff over a closed globe. Flow is contributing land area in km².
@@ -87,6 +87,8 @@ export function route(height: Float32Array, neighbors: Int32Array, area: Float32
     order[tail++] = root
     while (head < tail) {
       const i = order[head++]
+      // The outlet is settled. Reuse its score slot for the spill level.
+      best[i] = level
       for (let d = 0; d < 8; d++) {
         const j = neighbors[8 * i + d]
         if (ocean[j]) continue
@@ -104,6 +106,19 @@ export function route(height: Float32Array, neighbors: Int32Array, area: Float32
 
   for (let k = tail - 1; k >= 0; k--) {
     const i = order[k]
+    // Two diagonals can cross at different heights. Visit upstream first
+    // and join the other stream at its outlet, which is already downhill
+    // from both sources in flood order. The new edge is cardinal.
+    const banks = grid && diagonalBanks(neighbors, i, receiver[i])
+    if (grid && banks) {
+      const [a, b] = banks
+      const outlet = receiver[a] === b ? b : receiver[b] === a ? a : -1
+      if (outlet >= 0) {
+        receiver[i] = outlet
+        const drop = Math.max(0, height[i] - best[outlet])
+        erosion[i] = drop * Math.min(1, Math.sqrt(area[i]) / reachLength(grid, i, outlet))
+      }
+    }
     if (receiver[i] >= 0) flow[receiver[i]] += flow[i]
   }
   return { flow, receiver, erosion, order: order.subarray(0, tail) }

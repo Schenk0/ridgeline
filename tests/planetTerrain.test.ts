@@ -56,9 +56,45 @@ test('desert dunes rise above the basin floor and stop at a shallow lake', () =>
   assert.ok(crests >= 3, `only ${crests} dunes taller than 25 m`)
 })
 
+function lakeInlet() {
+  const n = grid.area.length, i = cellAt(grid.size, 0, 0, -1)
+  const inlet = {
+    ...planet, bedrock: new Uint8Array(n), drift: new Float32Array(3 * n),
+    height: new Float32Array(n).fill(274), lakeDepth: new Float32Array(n),
+    flow: new Float32Array(n).fill(2200, i - 1, i + 2), receiver: new Int32Array(n).fill(-1),
+    relief: new Float32Array(n).fill(820), glacial: new Float32Array(n), weathering: new Float32Array(n),
+  }
+  inlet.receiver.set([i, i + 1], i - 1)
+  inlet.height[i - 1] = 310
+  inlet.height[i + 1] = 239
+  inlet.lakeDepth[i + 1] = 7.125
+  return { inlet, i }
+}
+
+test('a stream stays downhill through a local depression above a lake', () => {
+  const { inlet, i } = lakeInlet()
+  const atlas = { planet: inlet, frame: at(i) }
+  // The regional valley is dry here, but the fine terrain dips below
+  // lake level and then rises again in the middle of this reach.
+  let upstream = Infinity
+  for (let x = 2688; x <= 2952; x += 24) {
+    const { h, water } = planetSample(atlas, x, 0)
+    assert.ok(h < water && water <= upstream + 0.001, `river rose from ${upstream} to ${water} at ${x}`)
+    upstream = water
+  }
+})
+
 test('tributaries leave the receiving lake open and its bed submerged', () => {
-  // Tributaries meet inside this lake on the seed 458 test globe.
-  const lake = 34064, frame = at(lake)
+  const { inlet: planet, i } = lakeInlet()
+  // Two tributaries enter a deep lake from opposite sides.
+  const lake = i + 1, frame = at(lake)
+  planet.height[lake] -= 140
+  planet.lakeDepth[lake] += 140
+  planet.receiver[lake + 1] = lake
+  planet.flow[lake + 1] = 400
+  // A higher lake shares one dry bank with the receiving lake.
+  planet.height[lake + 2] = 253
+  planet.lakeDepth[lake + 2] = 18
   const atlas = { planet, frame }
   const basin = { planet: { ...planet, flow: new Float32Array(planet.flow.length) }, frame }
   for (let z = -144; z <= 144; z += 24) {
@@ -66,6 +102,7 @@ test('tributaries leave the receiving lake open and its bed submerged', () => {
       const bed = planetSample(basin, x, z)
       const inlet = planetSample(atlas, x, z)
       assert.ok(bed.water - bed.h > 6)
+      assert.ok(Math.abs(inlet.water - 246.125) < 0.001)
       assert.ok(inlet.lake && inlet.h <= bed.h && inlet.water === bed.water, `lakebed changed at ${x}, ${z}`)
     }
   }

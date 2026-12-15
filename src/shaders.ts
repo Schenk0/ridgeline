@@ -1,3 +1,4 @@
+import { latitudeGLSL } from './climate.ts'
 import { lifetime, samples } from './trails.ts'
 import { radiusM } from './chart.ts'
 import { iceShading } from './ice.ts'
@@ -209,7 +210,7 @@ vec3 chartDirection(vec2 p){
   return chartFrame*vec3(r.x,-r.z,1.+r.y);
 }
 `
-const distantShading = waterIce + `
+const distantShading = waterIce + latitudeGLSL + `
 // A one-cell baseline at the planetary resolution keeps the distant
 // mountain light continuous even where the mesh crosses a cube edge.
 float gradient(vec3 q,vec3 axis){
@@ -230,7 +231,7 @@ vec3 outerLand(vec3 p){
   n=normalize(mix(n,normalize(local)*sign(local.y),.79*(1.-smoothstep(230.,970.,footprint))));
   float graininess=.18*hill.w*(1.-smoothstep(600.,1800.,footprint))
     +.22*spur.x*(1.-smoothstep(190.,710.,footprint))+.19*ledge.z*(1.-smoothstep(60.,218.,footprint));
-  float temp=.96-(geo.r+4500.*pow(abs(q.y),3.))/3700.+graininess*.09;
+  float temp=.96-(geo.r+latitudeCooling(q.y))/3700.+graininess*.09;
   float wet=geo.a+.07*ledge.x;
   float dry=smoothstep(.29,.55,temp)*(1.-smoothstep(.105,.365,wet));
   vec3 c=mix(vec3(.53,.44,.28),vec3(.15,.26,.15),smoothstep(.29,.72,wet)*smoothstep(.13,.35,temp));

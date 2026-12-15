@@ -1,8 +1,33 @@
 import type { Planet } from './geology.ts'
 import { clamp, mix, noise, smooth } from './noise.ts'
-import { radius } from './sphere.ts'
+import { diagonalBanks, radius } from './sphere.ts'
 
 type Rivers = Pick<Planet, 'grid' | 'drift' | 'lakeDepth' | 'flow' | 'height' | 'receiver' | 'seed'>
+
+// Extend the signed depth up the banks for terrain and biome transitions.
+// One dry ridge cell can border two lakes at very different altitudes.
+// Keep it in the terrain filter but omit it from the water level average.
+export function lakeFields({ grid, height, lakeDepth }: Rivers) {
+  const depth = lakeDepth.slice(), level = new Float32Array(depth.length)
+  const weight = new Uint8Array(depth.length)
+  for (let i = 0; i < depth.length; i++) {
+    if (!lakeDepth[i]) {
+      let high = -16000, low = Infinity
+      for (let k = 0; k < 8; k++) {
+        const j = grid.neighbors[i * 8 + k]
+        if (!lakeDepth[j]) continue
+        const shore = height[j] + lakeDepth[j] - height[i]
+        high = Math.max(high, shore)
+        low = Math.min(low, shore)
+      }
+      depth[i] = Math.min(0, high)
+      if (high - low > 0.001) continue
+    }
+    weight[i] = 1
+    level[i] = height[i] + depth[i]
+  }
+  return { depth, level, weight }
+}
 
 // Keep the same tangent through a confluence in the globe and every local chart.
 const channels = new WeakMap<Planet, Int32Array>()
@@ -144,9 +169,17 @@ export function riverMap(world: Rivers, main: Int32Array) {
       const length = Math.hypot(dx, dy)
       if (!length) continue
       const start = level(i), end = level(j)
-      // Stop descending at the regional coastline, but carry the cut
-      // through any beach displaced beyond it by finer terrain.
-      const mouth = start > 0 && receiver[j] < 0 && height[j] < 0 ? start / (start - height[j]) : 1
+      // Intersect the regional grade with standing water. The receiving
+      // cell can sit well beyond the shore of either a lake or the sea.
+      let shore = start > end && height[j] < end ? (start - end) / (start - height[j]) : 1
+      const banks = shore < 1 && diagonalBanks(neighbors, i, j)
+      if (banks) {
+        // A bilinear bed follows a quadratic along the diagonal. Solve for
+        // the earlier shore if the other two corners deepen this approach.
+        const mid = (height[banks[0]] + height[banks[1]]) * 0.5 - end
+        const drop = start - end
+        shore = Math.min(shore, drop / (drop - mid + Math.sqrt(mid * mid + drop * (end - height[j]))))
+      }
       const joins = junctions.has(j), leaves = junctions.has(i)
       const source = main[i] < 0 && !leaves && lakeDepth[i] < 1
       const width = halfWidth(i), next = Math.min(1.3 * width, halfWidth(j))
@@ -155,7 +188,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
       const ax = 0.5 * (u - project(a, 0) - dx), ay = 0.5 * (v - project(a, 3) - dy)
       const bx = dx - 0.5 * (project(b, 0) - u), by = dy - 0.5 * (project(b, 3) - v)
       const slope = (start - end) / (length * radius)
-      const run = mouth * length * metres, reachSeed = seed ^ i
+      const run = (receiver[j] < 0 ? shore : 1) * length * metres, reachSeed = seed ^ i
       const wavelength = clamp(9 * width, 110, 285)
       const pin = joins || leaves || lakeDepth[i] >= 1 ? run * 0.25 : Math.min(run * 0.3, wavelength)
       const amplitude = Math.min(run * 0.06, wavelength * (0.28 + 0.2 * smooth(75, 4, slope)))
@@ -168,6 +201,9 @@ export function riverMap(world: Rivers, main: Int32Array) {
       let r0 = source ? 0 : Math.max(minRadius, width / pixel), h0 = start, bend0 = 0
       prevX = prevY = 0
       apron = (115 + 2.4 * width + 365 * smooth(10, 112, slope)) / pixel
+      // Level off within one bank width of the shore so small coves
+      // stay open. Carry the cut across any exposed shallows beyond it.
+      const finish = shore < 1 ? Math.max(0.5 * shore, shore - apron * pixel / (length * metres)) : 1
       for (let k = 1; k <= steps; k++) {
         const t = k / steps, q = t * (1 - t), distance = t * length * metres
         const x1 = center + scale * (u + dx * t + q * mix(ax, bx, t))
@@ -178,7 +214,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
         const bend = free * amplitude * (noise(distance, 73, wavelength, reachSeed)
           + 0.18 * noise(distance, 17, wavelength * 0.39, reachSeed)) / pixel
         const variation = 1 + free * (0.35 * noise(distance, 41, wavelength * 0.63, reachSeed + 1) - narrow)
-        const s = Math.min(1, t / mouth)
+        const s = Math.min(1, t / finish)
         const taper = source ? 0.4 * smooth(0, 0.13, s) + 0.6 * smooth(0, 0.58, s) : 1
         const r1 = Math.max(minRadius, mix(width, next, t) * variation / pixel) * taper
         const h1 = mix(start, end, s + s * (1 - s) * mix(-entry, exit, s))

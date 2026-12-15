@@ -3,7 +3,7 @@ import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, li
 import { iceCover } from './ice.ts'
 import { channelProjection } from './riverSurface.ts'
 import { contact, generatePlanet, rock, rockTypes, type Planet, type Vector } from './geology.ts'
-import { globe, orientation, originsKey, unproject } from './globe.ts'
+import { globe, moistureKey, orientation, originsKey, unproject } from './globe.ts'
 import { closest, detailOpacity, orbitalSpan, pitchFor, pointerOffset, rad, viewingAngles } from './planetCamera.ts'
 import { clamp, smooth } from './noise.ts'
 import { cellAt, radius } from './sphere.ts'
@@ -45,6 +45,7 @@ const descriptions = [
   'Ice, rivers and weathering remove rock. Sediment settles where the water slows. Color shows the dominant change.',
   'Height range within 5 km of each point. High plains can be as smooth as coastal lowlands.',
   'Older collisions left worn ranges. Present plate motion lifts new ones. Vents build cones in rifts and behind trenches.',
+  'Water available to plants. Compare the rainy side of a mountain range with the dry valleys downwind.',
 ]
 const explanations = [
   'Far from active margins, inherited crust and weathering account for most of the relief.',
@@ -81,6 +82,7 @@ const keys = [
   [['#9bedff', 'Ice'], ['#d181fa', 'Weathering'], ['#3399ee', 'Rivers'], ['#efb849', 'Deposits']],
   [['#23846a', '0 m'], ['#a4d75a', '60 m'], ['#e7b450', '200 m'], ['#d96139', '500 m'], ['#fff1e0', '1 km+']],
   originsKey,
+  moistureKey,
 ]
 const loads = [['#efaf52', '0.1 km³+'], ['#ff7848', '1 km³+'], ['#fff0ac', '10 km³+']]
 const boundaries = [['#ff5440', 'Converging'], ['#38f0ff', 'Diverging'], ['#ffd138', 'Sliding']]
@@ -207,7 +209,10 @@ function inspect(i: number) {
     if (!step && (sample || wet)) values.push([frozen ? 'Ice surface' : wet ? 'Water surface' : 'Ground here', metres(level)])
     values.push(['Plate ' + (plate[i] + 1), crust[i] > 0.5 ? 'Continental' : 'Oceanic'])
     if (!step && (!world.ocean[i] || world.glacial[i])) {
-      values.push(['Bedrock', rockTypes[world.bedrock[i]]], ['Moisture index', world.moisture[i].toFixed(2)])
+      values.push(['Bedrock', rockTypes[world.bedrock[i]]])
+      if (!wet) {
+        values.push(['Precipitation index', world.precipitation[i].toFixed(2)], ['Moisture index', world.moisture[i].toFixed(2)])
+      }
     }
     const old = world.ancient[i], cone = world.volcanism[i]
     values.push(['Initial platform', metres(base[i] - old)])
@@ -648,6 +653,7 @@ document.onkeydown = e => {
   const key = e.key
   if (e.altKey || e.ctrlKey || e.metaKey) return
   if (/^[0-9]$/.test(key)) choose(key === '0' ? 9 : Number(key) - 1)
+  else if (key.toLowerCase() === 'm') choose(10)
   else if (key.toLowerCase() === 't') (in3D() ? map : terrain).click()
   else if (tilt && key.toLowerCase() === 'g') ground.click()
   else if (tilt && ['q', 'w', 'e', 's'].includes(key.toLowerCase())) {

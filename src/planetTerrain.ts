@@ -1,41 +1,9 @@
+import { cubemap } from './sphere.ts'
 import { direction, radiusM, transport, type Atlas } from './chart.ts'
-import { waterDeficit } from './climate.ts'
+import { latitudeCooling, waterDeficit } from './climate.ts'
 import { rock, type Planet } from './geology.ts'
 import { clamp, mix, random, smooth, tau } from './noise.ts'
-import { mainTributaries, riverMap } from './riverSurface.ts'
-
-// Bilinear lookup in the same cubemap as globe.ts. Neighbors are already
-// connected across faces, including where crossing an edge swaps the axes.
-function cubemap({ size: n, neighbors }: Planet['grid']) {
-  let a = 0, b = 0, c = 0, d = 0, u = 0, v = 0, w = 0
-  function locate(x: number, y: number, z: number) {
-    const m = Math.max(Math.abs(x), Math.abs(y), Math.abs(z))
-    const face = m === Math.abs(x) ? Number(x < 0) : m === Math.abs(y) ? 2 + Number(y < 0) : 4 + Number(z < 0)
-    const s = face === 0 ? -z : face === 1 ? z : face === 5 ? -x : x
-    const t = face === 2 ? z : face === 3 ? -z : -y
-    const col = (s / m + 1) * n * 0.5, row = (t / m + 1) * n * 0.5
-    const i = Math.min(n - 1, Math.floor(col)), j = Math.min(n - 1, Math.floor(row))
-    const left = col < i + 0.5, top = row < j + 0.5
-    const east = left ? 0 : 1, south = top ? 0 : 1
-    a = (face * n + j) * n + i
-    b = neighbors[8 * a + east]
-    c = neighbors[8 * a + 2 + south]
-    d = neighbors[8 * a + 4 + east + 2 * south]
-    u = Math.abs(col - i - 0.5)
-    v = Math.abs(row - j - 0.5)
-    w = u * v
-    // At a cube corner the missing diagonal is the mean of the three faces.
-    if (d === b || d === c) {
-      u -= w / 3
-      v -= w / 3
-      w = 0
-    }
-  }
-  function get(field: ArrayLike<number>) {
-    return field[a] * (1 - u - v + w) + field[b] * (u - w) + field[c] * (v - w) + field[d] * w
-  }
-  return { locate, get }
-}
+import { lakeFields, mainTributaries, riverMap } from './riverSurface.ts'
 
 // Same seeded, periodic 3D lattice and octave rotation as the close view in
 // landscape.ts. The sampling coordinates belong to the planet, never the tile.
@@ -62,25 +30,17 @@ function grain(seed: number) {
 }
 
 function fields(world: Planet) {
-  const { grid, height, lakeDepth, bedrock } = world
-  // Extend the lake datum onto the shore so interpolation cannot tilt it.
-  const depth = lakeDepth.slice()
+  const { grid, height, bedrock } = world
   const cap = new Uint8Array(height.length), karst = cap.slice(), fold = cap.slice()
   const vents = new Float32Array(height.length)
   for (let i = 0; i < height.length; i++) {
     cap[i] = +(bedrock[i] === rock.sandstone)
     karst[i] = +(bedrock[i] === rock.limestone)
     fold[i] = +(bedrock[i] === rock.folded)
-    let level = -16000
-    for (let k = 0; k < 8; k++) {
-      const j = grid.neighbors[i * 8 + k]
-      if (lakeDepth[j] > 0) level = Math.max(level, height[j] + lakeDepth[j] - height[i])
-    }
-    if (!depth[i]) depth[i] = Math.min(0, level)
     if (bedrock[i] === rock.volcanic) vents[i] = world.vents[i] ? 1 : 0.5
   }
   return {
-    ...cubemap(grid), depth, cap, karst, fold, vents,
+    ...cubemap(grid), ...lakeFields(world), cap, karst, fold, vents,
     ...grain(world.seed), raster: riverMap(world, mainTributaries(world)),
   }
 }
@@ -167,9 +127,11 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
   locate(sx, sy, sz)
   const base = get(world.height), moisture = get(world.moisture)
   const vent = get(f.vents) + 0.02 * ledge[0] + 0.038 * spur[1]
-  const lakeDepth = get(f.depth)
-  const lakeLevel = lakeDepth === 0 ? 0 : Math.max(0, base + lakeDepth)
-  const latitude = 4500 * Math.abs(b) ** 3
+  const weight = get(f.weight), lakeDepth = get(f.depth)
+  let datum = base + lakeDepth
+  if (weight > 0 && weight < 1) datum = Math.min(datum, get(f.level) / weight)
+  const lakeLevel = lakeDepth === 0 ? 0 : Math.max(0, datum)
+  const latitude = latitudeCooling(b)
   // Round the joins of the regional mesh on steep slopes. Project all
   // three axes in planet space so the filter remains continuous at poles.
   let h = base
@@ -244,31 +206,36 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
     h += 68 * dune
   }
   h += coast * (4 * ledge[2] + 1.6 * spur[0])
+  // Protect the narrow divide between competing lakes from local dips.
+  // A real outlet can still cut through it below.
+  if (weight < 0.2) h = Math.max(h, mix(base, h, smooth(0, 0.2, weight)))
   let water = lakeLevel, bank = 0, channel = 0, soil = moisture
   const shore = h - water
-  if (shore > -1.6) {
+  if (shore > -1.6 || base > water) {
     let rivers = charts.get(atlas)
     if (!rivers) {
       rivers = channels(atlas, f.raster)
       charts.set(atlas, rivers)
     }
     const stream = rivers(x, z)
-    // The last reach ends inside a lake or ocean cell. Let it cut the
-    // beach, but settle to standing water and stop building banks there.
-    const land = smooth(0, 4, shore)
+    // A hollow in the fine terrain can dip below a lake long before
+    // the inlet reaches it. Keep the stream on its regional grade until
+    // the shore, allowing half a quarter-metre step for raster rounding.
+    const descending = stream.level > water + 0.125
+    const land = smooth(0, 4, descending ? Math.max(shore, base - water) : shore)
     bank = stream.bank * land
-    channel = stream.coverage
+    channel = descending || shore > -1.6 ? stream.coverage : 0
     if (bank > 0 || channel > 0) {
-      const level = mix(water, stream.level, land)
+      const level = descending ? mix(water, stream.level, land) : water
       const valley = mix(h, level + 1.5 + ledge[0] * 0.65, bank)
       h = mix(valley, level - 1.6, channel)
       // River water sustains patchy woodland on low floodplains, even
       // in dry climates. High terraces sit above the water table.
       const floodplain = (1 - rough) * smooth(0, 0.5, bank) * (1 - smooth(6, 24, h - level))
       soil += floodplain * Math.max(0, 0.49 + 0.3 * hill[2] + 0.23 * spur[3] - moisture)
-      // Carry a buried datum through the banks for interpolation. A nearby
-      // gully may be lower than the river without being part of its channel.
-      const table = Math.min(level * smooth(0, 0.4, stream.bank), h + 1.6 * (2 * channel - 1))
+      // Partial coverage changes the bed, never the channel's water
+      // level. Keep the datum buried outside the channel.
+      const table = channel ? level : Math.min(level * smooth(0, 0.4, stream.bank), h - 1.6)
       water = Math.max(water, table)
     }
   }

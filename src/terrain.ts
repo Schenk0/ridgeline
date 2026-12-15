@@ -346,6 +346,23 @@ function fieldWater(a: Airport, x: number, z: number, h: number, level: number) 
   return mix(limit, level, smooth(35, 185, fieldMargin(a, across, aft)))
 }
 
+// A trunk can fall anywhere inside the cell. The rounded mesh uses a
+// four-by-four footprint there, including samples across page boundaries.
+function rootSupport(base: Float32Array, i: number, rock: number) {
+  let east = 0, south = 0
+  for (let z = -1; z <= 2; z++) {
+    const row = i + z * width
+    for (let x = -1; x <= 2; x++) {
+      const k = row + x
+      if (x < 2) east = Math.max(east, Math.abs(base[k + 1] - base[k]))
+      if (z < 2) south = Math.max(south, Math.abs(base[k + width] - base[k]))
+    }
+  }
+  // Leave less room for roots on exposed rock where fine ledges add slope.
+  const grade = Math.sqrt(east * east + south * south) / cell
+  return 1 - smooth(0.55, 0.9, grade + 0.6 * rock)
+}
+
 export function generatePage(w: World, page: Page, progress = 1) {
   const job = pageRows(w, page, progress)
   while (!job.next().done) {
@@ -545,17 +562,16 @@ export function* pageRows(w: World, page: Page, progress = 1) {
       w.h[k] = mix(w.initial[k], w.eroded[k], progress)
       // The biome, planting pass and inspector share the same growing
       // conditions on the finished terrain, including across page seams.
-      maps.suitability[k] = Math.round(
-        255 *
-          treeSuitability(
-            climate[k * 4] / 255,
-            climate[k * 4 + 1] / 255,
-            climate[k * 4 + 2] / 255,
-            climate[k * 4 + 3] / 255,
-            w.eroded[k] - (w.atlas ? 1200 : 0),
-            w.eroded[k] - datum[i],
-          ),
+      const rock = climate[k * 4 + 3] / 255
+      const growth = treeSuitability(
+        climate[k * 4] / 255,
+        climate[k * 4 + 1] / 255,
+        climate[k * 4 + 2] / 255,
+        rock,
+        w.eroded[k] - (w.atlas ? 1200 : 0),
+        w.eroded[k] - datum[i],
       )
+      maps.suitability[k] = growth && Math.round(255 * growth * rootSupport(base, i, rock))
     }
   }
   yield
@@ -752,7 +768,7 @@ export function biome(world: World, x: number, z: number) {
   if (y < 7 && world.geography[i + 2] < 139) return 'Coast'
   if (world.geography[i + 3] > 65) return 'Volcanic'
   if (t < 0.107 || (!world.atlas && y > 1200 + 900 * t)) return 'Ice and snow'
-  if (world.atlas ? t < 0.21 : y > treeline(t)) return 'Alpine'
+  if (world.atlas ? t < 0.21 && y > 850 : y > treeline(t)) return 'Alpine'
   if (w > 0.8 && y - water < 8 && world.climate[i + 3] < 38) return 'Wetland'
   if (world.climate[i + 3] > 185) return 'Rock face'
   const aridity = drylandStage(d)

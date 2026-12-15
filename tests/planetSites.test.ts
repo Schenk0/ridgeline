@@ -11,7 +11,7 @@ import { planetSample } from '../src/planetTerrain.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
-import { createWorld, frozenWater, generatePage, pages } from '../src/terrain.ts'
+import { cell, createWorld, frozenWater, generatePage, ground, pages, tile } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
 
@@ -23,6 +23,29 @@ function siteFrame(site: number) {
   assert.ok(i >= 0)
   return frameAt([x[i], y[i], z[i]])
 }
+
+test('forest roots stay off a cliff even when the planting cell starts on level ground', () => {
+  const w = createWorld(planet.seed, 0, { planet, frame: frameAt([0, 0, 1]) })
+  const sample = w.shape(0, 0)
+  // The foot of the rounded wall reaches back onto the previous page.
+  const edge = (tile + 1) * cell
+  w.shape = x => ({ ...sample, h: x < edge ? 140 : 500, temp: 0.65, dry: 0, wet: 0.8, water: 0, dune: 0 })
+  for (const x of [0, 1]) {
+    const page = { x, z: 0 }
+    generatePage(w, page)
+    plant(w, page)
+  }
+  let trees = 0
+  w.forest.forEach(patch => {
+    for (let k = 0; k < patch.length; k += 4) {
+      const x = patch[k], z = patch[k + 1]
+      if (Math.abs(x - edge) > 120 || z < 100 || z > tile * cell - 100) continue
+      assert.ok(Math.abs(ground(w, x + 3, z) - ground(w, x - 3, z)) < 6)
+      trees++
+    }
+  })
+  assert.ok(trees > 100)
+})
 
 test('lake shortcuts agree with the water surface sampled for flight', () => {
   for (const site of [ice, lake]) {

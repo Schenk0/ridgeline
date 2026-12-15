@@ -94,7 +94,7 @@ void main(){
   if(h<.35 || grade>.88)return;
   vec4 site=textureLod(materialMap,uv,0.);
   vec4 grove=field(twist*(R*p)/68.);
-  float cold=h+4500.*pow(abs(p.y),3.);
+  float cold=h+latitudeCooling(p.y);
   float cover=woodland(site.b,cold,grove)
     *(1.-smoothstep(.28,.72,grade))*smoothstep(.35,5.,h);
   bool tree=a.z<cover;

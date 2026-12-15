@@ -23,6 +23,8 @@ Press **N** or click the globe in flight, on the local map or in God view. Drag 
 
 The game opens on seed **458**. Use **Flight settings → Random seed → Generate terrain** for a new globe. Each planet has a radius of 320 km and a circumference of about 2,011 km. Mountains retain their full heights.
 
+Choose **Moisture** on the globe to trace wet slopes and dry valleys. In the standalone planet explorer, press **M** and click land to compare precipitation with the water available to plants. **M** in flight still opens the local map.
+
 Try **N → Explore → Frozen lake → Fly here** to practice an ice landing. Pale blue ice supports the wheels with reduced steering and braking grip. Dark open water between floes still ends the flight.
 
 For the geology behind the flight, open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. This offline explorer uses the same planet for the same seed.
@@ -86,7 +88,7 @@ Drag to pan, scroll to zoom and right-drag to orbit. Press **C** again to resume
 
 ## How it works
 
-- [Geology](src/geology.ts), [rain shadows](src/orography.ts) and [drainage](src/drainage.ts) determine global terrain, moisture and river paths. [Airfields](src/planetSites.ts) occupy gentle dry sites with clear approaches.
+- [Geology](src/geology.ts), [seasonal winds and rainfall](src/orography.ts) and [drainage](src/drainage.ts) determine global terrain, moisture and river paths. [Airfields](src/planetSites.ts) occupy gentle dry sites with clear approaches.
 - [Local terrain](src/planetTerrain.ts) samples the sphere into [rolling tiles](src/terrain.ts) around the aircraft. [God view](src/overlays.ts) shows local erosion and vegetation. Its before/after control applies to the local rainfall pass.
 - [Navigation](src/chart.ts) transports the aircraft’s local axes over the globe. New terrain charts load during flight. Small gullies and individual trees can shift as the grid changes.
 - The [WebGL 2 renderer](src/renderer.ts) draws a detailed mesh near the camera and coarser terrain toward the horizon. The [shaders](src/shaders.ts) add rock, snow, vegetation and water.

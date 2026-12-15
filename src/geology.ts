@@ -2,7 +2,7 @@ import { contactNormal, formerCollisions, velocity, volcanoes } from './deformat
 import { drain } from './drainage.ts'
 import { carveIce, localRelief, oceanMask, remnants } from './landforms.ts'
 import { clamp, hash, mix, random, smooth, tau } from './noise.ts'
-import { rainShadow } from './orography.ts'
+import { climate } from './orography.ts'
 import { cellAt, radius, sphere } from './sphere.ts'
 
 type Grid = ReturnType<typeof sphere>
@@ -86,7 +86,7 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
   const field = () => new Float32Array(n)
   const plates = platesFor(seed)
   const plate = new Uint8Array(n), other = new Uint8Array(n), kind = new Uint8Array(n)
-  const crust = field(), base = field(), rough = field(), moisture = field(), caprock = field()
+  const crust = field(), base = field(), rough = field(), caprock = field()
   const bedrock = new Uint8Array(n), soluble = field(), erodibility = field()
   const distance = field(), uplift = field(), opening = field(), shear = field()
   const wx = field(), wy = field(), wz = field(), strata = field()
@@ -147,8 +147,6 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     bedrock[i] = cap > 0.5 ? (carbonate > 0.5 ? rock.limestone : rock.sandstone) : rock.sediment
     erodibility[i] = mix(1.45, 0.38 + 0.42 * carbonate, cap)
     base[i] = mix(mix(seafloor, shelf, smooth(-0.23, 0.04, continent)), inland, smooth(0.09, 0.41, continent))
-    moisture[i] = clamp(0.64 - 0.46 * Math.exp(-(((Math.abs(y[i]) - 0.45) / 0.19) ** 2))
-      + 0.5 * noise(4, 31) + 0.25 * noise(12, 32) + 0.11 * noise(40, 33))
   }
 
   const warped = { x: wx, y: wy, z: wz }
@@ -304,7 +302,7 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     height[i] = base[i] + uplift[i]
   }
 
-  rainShadow(grid, height, moisture)
+  const early = climate(grid, height)
   const weathering = field()
   for (let i = 0; i < n; i++) {
     if (!caprock[i] || height[i] <= 0) continue
@@ -312,7 +310,7 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     const joint = (f: number, k: number) => Math.abs(noise3(wx[i], wy[i], wz[i], f, seed + k))
     const gap = Math.min(joint(13, 37), joint(18, 38))
     // A small inherited component represents earlier wet periods.
-    const wet = 0.16 + 0.84 * smooth(0.15, 0.75, moisture[i])
+    const wet = 0.16 + 0.84 * smooth(0.15, 0.75, early.precipitation[i])
     // Dissolution broadens fissures in limestone, isolating residual hills.
     // Resistant sandstone sheds blocks along a narrower set of fractures.
     const fracture = 1 - smooth(0.015, 0.19, gap)
@@ -321,7 +319,7 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     weathering[i] = Math.min(0.7 * height[i], loss)
     height[i] -= weathering[i]
   }
-  const glacial = carveIce(grid, height, moisture, erodibility)
+  const glacial = carveIce(grid, height, early.precipitation, erodibility)
   // Deep troughs can strip the remaining cover before rivers take over.
   for (let i = 0; i < n; i++) {
     if (bedrock[i] === rock.volcanic || !glacial[i]) continue
@@ -330,8 +328,9 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     erodibility[i] = mix(erodibility[i], 0.42, stripped)
   }
   const ocean = oceanMask(height, neighbors)
-  const drainage = drain(height, neighbors, area, { ocean, moisture, erodibility, grid })
+  const drainage = drain(height, neighbors, area, { ocean, moisture: early.precipitation, erodibility, grid })
+  const { moisture, precipitation } = climate(grid, height, drainage.lakeDepth)
   const relief = localRelief(grid, height, drainage.lakeDepth)
-  return { grid, seed, plates, plate, other, crust, base, ancient, moisture, distance, uplift, kind, opening, shear,
+  return { grid, seed, plates, plate, other, crust, base, ancient, moisture, precipitation, distance, uplift, kind, opening, shear,
     height, bedrock, vents, volcanism, weathering, glacial, ocean, relief, ...drainage }
 }

@@ -1,3 +1,4 @@
+import { latitudeGLSL } from './climate.ts'
 import { groundCover } from './groundCover.ts'
 import { rock, type Planet, type Vector } from './geology.ts'
 import type { View } from './globe.ts'
@@ -15,6 +16,7 @@ precision highp int;
 precision highp samplerCube;
 precision highp sampler3D;
 precision highp sampler2D;
+${latitudeGLSL}
 uniform mat3 frame;
 uniform vec2 viewport;
 uniform float span, tilt, bearing, inner;
@@ -58,6 +60,7 @@ void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
 const buildGround = `#version 300 es
 ${common}
 uniform sampler2D rivers;
+uniform samplerCube origins;
 uniform float riverSpan;
 layout(location=0) out vec4 surface;
 layout(location=1) out vec4 material;
@@ -183,7 +186,7 @@ void main(){
 
   float mountain=alpine*(.4+.6*smoothstep(60.,1500.,h));
   float reliefGain=1.1+rough*47.+mountain*112.;
-  float thermalHeight=base.x+4500.*pow(abs(p.y),3.);
+  float thermalHeight=base.x+latitudeCooling(p.y);
   float cold=max(ice,smoothstep(2150.,3350.,thermalHeight));
   float exposure=(1.-.82*cold)*(1.-smoothstep(5.,45.,geo.y));
   float cliffs=rough*rock.x, karst=rock.y*(.23+.77*carved)*exposure;
@@ -246,27 +249,33 @@ void main(){
   }
   h+=scar*(.60*exposed+gain*.17+cliffs*13.+karst*16.+coast*4.5);
   h+=coast*(4.*ledge.z+1.6*spur.x);
-  // Interpolation of signed depth recovers the level of a lake even
-  // between the last flooded sample and the first dry bank.
-  float lake=geo.y==0.?0.:max(0.,base.x+geo.y);
+  // Match planetSample. Keep the signed depth for landforms above, but
+  // exclude shared ridge cells when recovering either lake's water level.
+  vec2 lakeData=regional(origins,site).zw;
+  float lake=geo.y==0.?0.:base.x+geo.y;
+  if(lakeData.y>0. && lakeData.y<1.)lake=min(lake,lakeData.x/lakeData.y);
+  h=max(h,mix(base.x,h,smoothstep(0.,.2,lakeData.y)));
   float water=max(0.,lake);
   vec2 st=xy/riverSpan+.5;
   vec4 river=texture(rivers,st);
   float fade=1.-smoothstep(.28,.50,max(abs(st.x-.5),abs(st.y-.5)));
   if(tilt==0.)fade=1.;
-  // Match planetSample at the detailed shoreline, including lake mouths.
+  // Match planetSample. A dip in the fine detail cannot lower an inland
+  // reach to the lake datum. River levels are rounded to the nearest 25 cm.
   float shore=h-water;
-  float land=smoothstep(0.,4.,shore);
+  float stream=dot(river.ba,vec2(256.,1.))*63.75;
+  bool grade=stream>water+.125;
+  float land=smoothstep(0.,4.,grade?max(shore,base.x-water):shore);
   float bank=river.g*fade*land;
   float channel=river.r*fade;
-  if(shore<=-1.6)channel=0.;
+  if(shore<=-1.6 && (!grade || base.x<=water))channel=0.;
   if(bank>0. || channel>0.){
-    float level=mix(water,dot(river.ba,vec2(256.,1.))*63.75,land);
+    float level=grade?mix(water,stream,land):water;
     float valley=mix(h,level+1.5+ledge.x*.65+scar*.6,bank);
     h=mix(valley,level-1.6,channel);
     float floodplain=(1.-rough)*smoothstep(0.,.5,bank)*(1.-smoothstep(6.,24.,h-level));
     wet+=floodplain*max(0.,.49+.3*hill.z+.23*spur.w-wet);
-    if(channel>.5)water=max(water,level);
+    if(channel>.5)water=level;
   }
   float depth=water-h;
   float flooded=max(step(0.,depth),channel);
@@ -355,7 +364,7 @@ void main(){
   if(textureLod(groundMap,uv,0.).a>.03)return;
   float h=heightAt(ij);
   vec2 diff=vec2(heightAt(ij+ivec2(1,0)),heightAt(ij+ivec2(0,1)))-h;
-  float cold=h+4500.*pow(abs(frame[2].y),3.);
+  float cold=h+latitudeCooling(frame[2].y);
   if(h<.2 || cold>3100. || length(diff)>.17)return;
   float wet=textureLod(materialMap,uv,0.).b;
   float patchiness=field((originTile+frame*vec3(xy,0.))*.5).y;
@@ -465,7 +474,7 @@ void main(){
      +grit*.24*(1.-smoothstep(.6,3.,stepSize))
      +speck*.22*(1.-smoothstep(.12,.75,stepSize));
   float slope=1.-n.z;
-  float cold=h+4500.*pow(abs(p.y),3.)+215.*detail.x+93.*coarse.x;
+  float cold=h+latitudeCooling(p.y)+215.*detail.x+93.*coarse.x;
   float snow=smoothstep(2970.,3400.,min(5190.,cold)-6000.*slope+270.*n.y);
   float sand=(1.-smoothstep(.09,.18,wet))*(1.-smoothstep(1450.,2400.,cold));
   float bare=smoothstep(.052+.14*sand,.227+.12*sand,slope+detail.z*.063);
@@ -593,7 +602,7 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
   const cover = groundCover(gl, compile, common + cameraShader)
   for (const program of [bake, render, air, meadow, cover.program]) {
     gl.useProgram(program)
-    const samplers = ['relief', 'geology', 'ids', 'processes', 'beds', 'rivers', 'grain', 'groundMap', 'materialMap']
+    const samplers = ['relief', 'geology', 'ids', 'processes', 'beds', 'rivers', 'grain', 'groundMap', 'materialMap', 'origins']
     samplers.forEach((name, unit) => gl.uniform1i(gl.getUniformLocation(program, name), unit))
   }
   function texture(unit: number, target: number, wrap: number = gl.CLAMP_TO_EDGE) {

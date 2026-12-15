@@ -1,9 +1,12 @@
+import { latitudeGLSL } from './climate.ts'
 import { landscape, type CloseView } from './landscape.ts'
 import { type Planet, type Vector } from './geology.ts'
 import { iceGLSL } from './ice.ts'
+import { lakeFields } from './riverSurface.ts'
 import { radius } from './sphere.ts'
 
 export const originsKey = [['#b87dfa', 'Older collision'], ['#f25c30', 'Active uplift'], ['#ffdb3d', 'Volcanic deposits']]
+export const moistureKey = [['#bd4a25', 'Dry · 0'], ['#f5b047', '0.25'], ['#ece8a1', '0.5'], ['#60c882', '0.75'], ['#087061', 'Wet · 1']]
 
 const overlays = `${iceGLSL}
 vec3 elevationColor(float h){
@@ -85,6 +88,7 @@ float noise(vec3 p){
   return mix(mix(mix(hash(q),hash(q+a.yxx),u.x),mix(hash(q+a.xyx),hash(q+a.yyx),u.x),u.y),
     mix(mix(hash(q+a.xxy),hash(q+a.yxy),u.x),mix(hash(q+a.xyy),hash(q+1.),u.x),u.y),u.z)-.5;
 }
+${latitudeGLSL}
 vec3 surface(float h, float wet, float lat, float grain) {
   if(h<0.){
     // The deep seafloor is dimly visible through the water. Keep full
@@ -97,10 +101,10 @@ vec3 surface(float h, float wet, float lat, float grain) {
   vec3 dry=mix(vec3(.82,.62,.39),vec3(.72,.67,.43),smoothstep(.0,.28,m));
   vec3 humid=mix(vec3(.32,.49,.26),vec3(.058,.258,.174),smoothstep(.4,.96,m));
   vec3 land=mix(dry,humid,smoothstep(.15,.55,m));
-  float cold=h+4500.*pow(lat,3.)+430.*grain;
+  float cold=h+latitudeCooling(lat)+430.*grain;
   land=mix(land,vec3(.56,.51,.39),smoothstep(1450.,3100.,cold));
   land=mix(land,vec3(.40,.37,.352),smoothstep(2000.,3400.,cold));
-  land=mix(land,vec3(.85,.89,.93),smoothstep(3210.,3830.,cold));
+  land=mix(land,vec3(.85,.89,.93),smoothstep(2930.,3390.,cold));
   return mix(vec3(.78,.765,.535),land,smoothstep(0.,55.,h))+.088*grain;
 }
 ${overlays}
@@ -205,12 +209,23 @@ void main(){
     c=mix(c,vec3(.85,.38,.225),smoothstep(200.,500.,m));
     c=mix(c,vec3(1.,.945,.88),smoothstep(500.,1000.,m));
     if(h<0. || lake>.5)c=vec3(.05,.12,.19);
-  }else{
+  }else if(layer==9){
     vec2 rock=texture(origins,p).xy;
     c=level<0.?vec3(.04,.1,.17):vec3(.26,.32,.36);
     c=mix(c,vec3(.72,.49,.98),smoothstep(0.,900.,rock.x));
     c=mix(c,vec3(.95,.36,.19),smoothstep(0.,1300.,geo.x-rock.y));
     c=mix(c,vec3(1.,.86,.24),smoothstep(0.,530.,rock.y));
+  }else{
+    // Keep snow-covered land on the moisture scale. Blue marks water.
+    float m=terrain.w*4.;
+    c=mix(vec3(.74,.29,.145),vec3(.96,.69,.28),clamp(m,0.,1.));
+    c=mix(c,vec3(.925,.91,.63),clamp(m-1.,0.,1.));
+    c=mix(c,vec3(.375,.785,.51),clamp(m-2.,0.,1.));
+    c=mix(c,vec3(.03,.44,.38),clamp(m-3.,0.,1.));
+    if(level<0. || lake>.5){
+      c=iceCover(p,max(0.,level))>=.5?vec3(.51,.73,.92):vec3(.05,.13,.24);
+      shade=1.;
+    }
   }
   c*=shade*mix(.84+.29*sunlit,.94+.15*sunlit,layer==0?0.:1.);
   if(layer>0){
@@ -282,18 +297,7 @@ export function globe(canvas: HTMLCanvasElement) {
       gl.uniform1ui(uniform('terrainSeed'), world.seed)
       local?.upload(world, main)
       const { grid: { size }, height, base, crust, moisture, distance, uplift, flow, plate, kind } = world
-      // Interpolate signed lake depths across shores. On a bank the
-      // value is negative by the height of the ground above that lake.
-      const depth = world.lakeDepth.slice()
-      for (let i = 0; i < depth.length; i++) {
-        if (depth[i] > 0) continue
-        let level = -Infinity
-        for (let d = 0; d < 8; d++) {
-          const j = world.grid.neighbors[8 * i + d]
-          if (world.lakeDepth[j]) level = Math.max(level, height[j] + world.lakeDepth[j])
-        }
-        depth[i] = level > -Infinity ? Math.min(0, level - height[i]) : -16000
-      }
+      const { depth, level, weight } = lakeFields(world)
       const count = size * size
       const data = new Float32Array(count * 4)
       for (const unit of units) {
@@ -322,12 +326,14 @@ export function globe(canvas: HTMLCanvasElement) {
               data[k + 2] = world.weathering[i]
               data[k + 3] = world.erosion[i] - world.deposition[i]
             } else {
-              data[2 * j] = world.ancient[i]
-              data[2 * j + 1] = world.volcanism[i]
+              data[k] = world.ancient[i]
+              data[k + 1] = world.volcanism[i]
+              data[k + 2] = level[i]
+              data[k + 3] = weight[i]
             }
           }
-          gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, unit === 9 ? gl.RG16F : gl.RGBA16F,
-            size, size, 0, unit === 9 ? gl.RG : gl.RGBA, gl.FLOAT, data)
+          gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RGBA16F,
+            size, size, 0, gl.RGBA, gl.FLOAT, data)
         }
       }
     },

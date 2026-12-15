@@ -132,16 +132,18 @@ function valley(planet: Planet) {
   let start = 0, best = -1
   for (let i = 0; i < height.length; i++) {
     if (flow[i] < 70 || height[i] < 150 || height[i] > 1300 || Math.abs(grid.y[i]) > 0.7 || lakeDepth[i]) continue
-    let j = i, length = 0, score = 0
+    let j = i, length = 0, score = 0, reaches = 0
     while (length < 20 && receiver[j] >= 0 && !lakeDepth[j]) {
       const next = receiver[j]
       const km = reachLength(grid, j, next)
       if ((height[j] - height[next]) > 90 * km) break
       score += Math.min(1200, relief[j]) * km * moisture[j]
       length += km
+      reaches++
       j = next
     }
-    if (!length) continue
+    // Leave enough river ahead to follow past the first waypoint.
+    if (reaches < 2) continue
     score *= flow[i] ** 0.25 * (reachLength(grid, i, j) / length) ** 4
     if (score > best) {
       start = i

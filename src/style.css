@@ -1464,7 +1464,7 @@ body:has(#terrain-map[open]) :is(#hud, #fps, #resume, #crash) {
   bottom: var(--footer);
   flex-direction: column;
 }
-#orbit-origins span {
+#orbit-legend span {
   display: inline-block;
   margin: 0 10px 6px 0;
   padding: 3px 6px;

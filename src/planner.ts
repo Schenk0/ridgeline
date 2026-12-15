@@ -1,6 +1,6 @@
 import { coordinates, course, frameAt, radiusM } from './chart.ts'
 import type { Planet } from './geology.ts'
-import { globe, orientation, originsKey, unproject } from './globe.ts'
+import { globe, moistureKey, orientation, originsKey, unproject } from './globe.ts'
 import { landmarks, names } from './landmarks.ts'
 import { clamp } from './noise.ts'
 import { detailOpacity } from './planetCamera.ts'
@@ -29,13 +29,8 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
   const canvas = document.querySelector<HTMLCanvasElement>('#earth')!
   const marks = document.querySelector<HTMLCanvasElement>('#earth-pins')!
   const ctx = marks.getContext('2d')!
-  const origins = el('orbit-origins')
-  for (const [color, label] of originsKey) {
-    const item = document.createElement('span')
-    item.textContent = label
-    item.style.borderColor = color
-    origins.append(item)
-  }
+  const legend = el('orbit-legend')
+  const climate = document.createElement('div')
   let renderer: ReturnType<typeof globe>
   let view: View
   let lon = 0, lat = 0, zoom = 1, scale = 1, ratio = 1
@@ -65,7 +60,6 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
     // At regional scale use the explorer's overhead terrain, so planning
     // a flight shows the shore and inlets between the global grid points.
     const span = Math.max(width, height) * radiusM / scale
-    origins.hidden = layer.selectedIndex !== 9
     const opacity = detailOpacity(span, layer.selectedIndex)
     displacement = (1 - opacity) / radiusM
     renderer.draw({ frame, scale: scale * ratio, layer: layer.selectedIndex, displacement,
@@ -149,6 +143,11 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
     const degrees = (Math.round(bearing * 180 / Math.PI) + 360) % 360
     el('orbit-fly').textContent = runway ? 'Take off' : 'Fly here'
     el('orbit-location').textContent = airport + coordinates(focus)
+    if (layer.selectedIndex === 10) {
+      const i = cellAt(planet.grid.size, focus[0], focus[1], focus[2])
+      climate.textContent = planet.ocean[i] || planet.lakeDepth[i] ? '' :
+        'Moisture ' + planet.moisture[i].toFixed(2) + ' · Precipitation ' + planet.precipitation[i].toFixed(2)
+    }
     el('orbit-distance').textContent = distance < 1 ? 'Aircraft position' :
       (distance / 1000).toFixed(2) + ' km from aircraft · ' + degrees + '°'
   }
@@ -196,7 +195,18 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
     e.preventDefault()
     move(0, 0, Math.exp(-clamp(e.deltaY * (e.deltaMode ? .06 : .002), -.7, .7)))
   }
-  layer.onchange = draw
+  layer.onchange = () => {
+    const key = layer.selectedIndex === 9 ? originsKey : layer.selectedIndex === 10 ? moistureKey : []
+    legend.hidden = !key.length
+    legend.replaceChildren(...key.map(([color, label]) => {
+      const item = document.createElement('span')
+      item.textContent = label
+      item.style.borderColor = color
+      return item
+    }))
+    if (key === moistureKey) legend.append(climate)
+    draw()
+  }
   places.onchange = () => {
     const { grid } = view.planet
     const site = Number(places.value)

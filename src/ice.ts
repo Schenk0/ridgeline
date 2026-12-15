@@ -1,7 +1,7 @@
 import { smooth } from './noise.ts'
 import { lattice, latticeGLSL } from './relief.ts'
 
-// Same thermal elevation as the planet's snowline. Evaluate the top of
+// Freezing uses the colder annual climate. Evaluate the top of
 // the water column, never the lake bed. Sea level is a salinity proxy.
 const freshwater = 3200, marine = 3500
 const bands = [

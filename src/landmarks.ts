@@ -1,4 +1,5 @@
 import { direction, frameAt, radiusM } from './chart.ts'
+import { latitudeCooling } from './climate.ts'
 import { contact, rock, type Planet } from './geology.ts'
 import { iceCover } from './ice.ts'
 import { cellAt } from './sphere.ts'
@@ -127,7 +128,7 @@ export function landmarks(world: Planet, main: Int32Array) {
         consider(steppe, i, view * (1 - Math.abs(moisture[i] - 0.26)))
       }
     }
-    if (height[i] > 140 && height[i] + 4500 * Math.abs(y[i]) ** 3 < 1450
+    if (height[i] > 140 && height[i] + latitudeCooling(y[i]) < 1450
         && !lakeDepth[i] && flow[i] < 50 && relief[i] < 160 && moisture[i] < 0.09) {
       let basin = 0
       for (let d = 0; d < 8; d++) {

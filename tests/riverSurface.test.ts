@@ -103,6 +103,29 @@ test('a coastal channel continues at sea level past the coarse shoreline', () =>
   assert.equal(w.receiver[j], -1)
 })
 
+test('a diagonal inlet reaches lake level where the banks are already submerged', () => {
+  const w = basin()
+  const n = w.grid.size, i = cellAt(n, 0, 0, 1), j = i + n + 1
+  w.receiver[i] = j
+  w.main[j] = i
+  w.flow[i] = w.flow[j] = 400
+  w.height[i] = 370
+  w.height[j] = 342
+  w.lakeDepth[j] = 3
+  for (const bank of [i + 1, i + n]) {
+    w.height[bank] = 335
+    w.lakeDepth[bank] = 10
+  }
+  // Two thirds along the diagonal, the bed is below 345 m even though
+  // a straight slope between the two endpoints would still be above it.
+  const angle = Math.atan(4 / (3 * n))
+  const size = 129, pixels = new Uint8Array(4 * size * size)
+  riverMap(w, w.main)(orientation(angle, -angle), 512, size, pixels)
+  const k = 4 * Math.floor(size * size / 2)
+  assert.equal(pixels[k], 255)
+  assert.equal(64 * pixels[k + 2] + 0.25 * pixels[k + 3], 345)
+})
+
 test('a stream meets the lake surface and resumes at its outlet without cutting across the lake', () => {
   const w = basin()
   const lake = cellAt(w.grid.size, 0, 0, 1), inlet = lake - 1, outlet = lake + 2

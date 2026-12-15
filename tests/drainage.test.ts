@@ -118,6 +118,13 @@ test('streams on a broad, sloping plain converge without locking onto grid colum
   }
   const sea = Uint8Array.from(bed, h => Number(h <= 0))
   const { receiver, flow } = route(bed, neighbors, area, sea, grid)
+  // Two streams in the same square must join before crossing.
+  for (let y = -20; y < 20; y++) {
+    for (let x = -20; x < 20; x++) {
+      const i = center + y * size + x
+      assert.ok(receiver[i] !== i + size + 1 || receiver[i + 1] !== i + size)
+    }
+  }
   let straight = 0, merged = 0
   for (let x = -12; x <= 12; x++) {
     let i = center + x - 10 * size

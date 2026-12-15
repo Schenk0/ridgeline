@@ -1,5 +1,19 @@
 import { clamp, mix, noise, smooth } from './noise.ts'
 
+// Growing-season cooling expressed in metres of equivalent elevation.
+// The long high-latitude days leave room for tundra below the snowline.
+export function latitudeCooling(y: number) {
+  const u = y * y
+  const v = u * u * u
+  return 2850 * u + 625 * v * v
+}
+
+export const latitudeGLSL = `
+float latitudeCooling(float y){
+  float u=y*y,v=u*u*u;
+  return 2850.*u+625.*v*v;
+}`
+
 // Normalized growing-season warmth, water supply relative to evaporative
 // demand, and the long-term weathering province beneath the vegetation.
 export type Air = { heat: number; moisture: number; sandstone: number; aridity: number }
