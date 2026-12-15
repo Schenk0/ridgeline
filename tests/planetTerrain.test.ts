@@ -38,6 +38,28 @@ test('a diagonal fjord stays open between high banks, including across a cube ed
   }
 })
 
+test('shallow lake arms stay connected at one level without a river carving the bed', () => {
+  const n = grid.area.length, i = cellAt(grid.size, 0, 0, 1)
+  const lake = {
+    ...planet, bedrock: new Uint8Array(n), flow: new Float32Array(n),
+    height: new Float32Array(n).fill(460), ocean: new Uint8Array(n),
+    lakeDepth: new Float32Array(n), relief: new Float32Array(n).fill(440),
+  }
+  const j = i + 1, k = j + 1 + grid.size
+  for (const cell of [i, j, k]) {
+    lake.lakeDepth[cell] = cell === j ? 0.5 : 3
+    lake.height[cell] = 301 - lake.lakeDepth[cell]
+  }
+  const frame = at(j), atlas = { planet: lake, frame }
+  for (const cell of [i, k]) {
+    const end = project(frame, [grid.x[cell], grid.y[cell], grid.z[cell]])
+    for (let t = 0; t <= 1; t += 1 / 64) {
+      const { h, water } = planetSample(atlas, end.x * t, end.z * t)
+      assert.ok(h < water && Math.abs(water - 301) < 0.001, `bed ${h}, water ${water} at ${t}`)
+    }
+  }
+})
+
 test('a river waters its low floodplain while the surrounding steppe stays dry', () => {
   const n = grid.area.length, i = cellAt(grid.size, 0, 0, 1)
   const river = {

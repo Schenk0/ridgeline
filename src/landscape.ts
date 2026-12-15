@@ -12,6 +12,7 @@ const R = radius * 1000
 // onto the adjacent face, keeping it at the center of the next texel.
 export const regionalGLSL = `
 uniform samplerCube inlets;
+bool flooded(vec4 cell){return cell.x<=0. || cell.y>0.;}
 vec3 foldEdge(vec3 q,vec3 normal,float edge){
   vec3 onFace=clamp(q,-edge,edge);
   vec3 over=q-onFace;
@@ -36,13 +37,15 @@ vec4 interpolate(samplerCube data,vec3 p,bool bed){
   vec4 D=textureLod(data,foldEdge(base+du+dv,normal,edge),0.);
   vec4 value=mix(mix(A,B,f.x),mix(C,D,f.x),f.y);
   if(!bed || min(abs(start.x+.5),abs(start.y+.5))==edge)return value;
-  bool along=A.x<=0.;
-  if(along!=(D.x<=0.) || along==(B.x<=0.) || along==(C.x<=0.))return value;
+  bool along=flooded(A);
+  if(along!=flooded(D) || along==flooded(B) || along==flooded(C))return value;
   float w=f.x*f.y;
   vec2 banks=along?f-w:vec2(1.-f.x-f.y+w,w);
-  float channel=along?mix(A.x,D.x,(f.x+f.y)*.5):mix(B.x,C.x,(1.-f.x+f.y)*.5);
+  // Use the same weights for the bed and signed lake depth. Their
+  // sum stays at the spill level even across a diagonal passage.
+  vec2 channel=along?mix(A.xy,D.xy,(f.x+f.y)*.5):mix(B.xy,C.xy,(1.-f.x+f.y)*.5);
   float across=(banks.x-banks.y)/max(1e-8,banks.x+banks.y);
-  value.x=mix(channel,value.x,smoothstep(0.,1.,abs(across)));
+  value.xy=mix(channel,value.xy,smoothstep(0.,1.,abs(across)));
   return value;
 }
 vec4 terrainAt(vec3 p,bool fine){
@@ -198,11 +201,10 @@ void main(){
   vec4 spur=landform(twist*point/390.+hill.xyz*.33);
   vec4 ledge=landform(point/132.+spur.xyz*.47);
   float inlet=textureLod(inlets,p,0.).x;
-  vec3 warp=(hill.xyz*152.+spur.xyz*57.+ledge.xyz*15.)*(1.-.7*alpine)*(1.-smoothstep(.75,1.,inlet));
+  vec3 warp=(hill.xyz*152.+spur.xyz*57.+ledge.xyz*15.)*(1.-.7*alpine)*(1.-smoothstep(.25,.5,inlet));
   vec3 site=normalize(p+warp/R);
   vec4 base=terrainAt(site);
   float h=base.x;
-  vec4 geo=regional(geology,site);
   // Round the joins between adjacent regional cells. Use the same
   // axes on both sides of a cube edge, even at the poles.
   float softened=0.;
@@ -211,7 +213,7 @@ void main(){
     d[i]=325./R;
     softened+=terrainAt(site+d).x+terrainAt(site-d).x;
   }
-  h=mix(h,softened/6.,.89*smoothstep(40.,430.,h)*(1.-smoothstep(-230.,0.,geo.y)));
+  h=mix(h,softened/6.,.89*smoothstep(40.,430.,h)*(1.-smoothstep(-230.,0.,base.y)));
   float wet=base.w;
   float coast=1.-smoothstep(10.,260.,abs(h));
 
@@ -219,7 +221,7 @@ void main(){
   float reliefGain=1.1+rough*47.+mountain*112.;
   float thermalHeight=base.x+latitudeCooling(p.y);
   float cold=max(ice,smoothstep(2150.,3350.,thermalHeight));
-  float exposure=(1.-.82*cold)*(1.-smoothstep(5.,45.,geo.y));
+  float exposure=(1.-.82*cold)*(1.-smoothstep(5.,45.,base.y));
   float cliffs=rough*rock.x, karst=rock.y*(.23+.77*carved)*exposure;
   // Hard crests emerge where tilted beds intersect the surface. In
   // limestone the residuals stand above depressions along intersecting joints.
@@ -255,9 +257,9 @@ void main(){
     float vent=regional(beds,site).z+.02*ledge.x+.038*spur.y;
     h+=smoothstep(.57,.68,vent)*155.-smoothstep(.665,.91,vent)*665.;
   }
-  float exposed=smoothstep(0.,6.,-geo.y);
+  float exposed=smoothstep(0.,6.,-base.y);
   float sand=(1.-smoothstep(.09,.18,wet))*(1.-rough)*(1.-smoothstep(1450.,2400.,thermalHeight))
-    *smoothstep(25.,135.,base.x)*smoothstep(0.,8000.,-geo.y);
+    *smoothstep(25.,135.,base.x)*smoothstep(0.,8000.,-base.y);
   if(sand>0.){
     float east=atan(p.x,p.z)/6.28318530718;
     float shift=atan(hill.x,hill.w)/6.28318530718;
@@ -280,14 +282,15 @@ void main(){
   }
   h+=scar*(.60*exposed+gain*.17+cliffs*13.+karst*16.+coast*4.5);
   h+=coast*(4.*ledge.z+1.6*spur.x);
-  h=mix(h,min(h,base.x),smoothstep(0.,.5,inlet)*(1.-smoothstep(0.,40.,base.x)));
   // Match planetSample. Keep the signed depth for landforms above, but
   // exclude shared ridge cells when recovering either lake's water level.
   vec2 lakeData=regional(origins,site).zw;
-  float lake=geo.y==0.?0.:base.x+geo.y;
+  float lake=base.y==0.?0.:base.x+base.y;
   if(lakeData.y>0. && lakeData.y<1.)lake=min(lake,lakeData.x/lakeData.y);
-  h=max(h,mix(base.x,h,smoothstep(0.,.2,lakeData.y)));
   float water=max(0.,lake);
+  float scour=water>0.?rough*(4.+2.5*spur.x+1.5*ledge.z):0.;
+  h=mix(h,min(h,base.x-scour),smoothstep(0.,.5,inlet)*(1.-smoothstep(0.,40.,base.x-water)));
+  h=max(h,mix(base.x,h,smoothstep(0.,.2,lakeData.y)));
   vec2 st=xy/riverSpan+.5;
   vec4 river=texture(rivers,st);
   float fade=1.-smoothstep(.28,.50,max(abs(st.x-.5),abs(st.y-.5)));

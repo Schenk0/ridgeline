@@ -79,7 +79,9 @@ Seawater can reach the head of a fjord through cells that touch only at a corner
 
 Excavated river material travels downstream by volume. When slope decreases, a river can carry less. The excess can settle on low banks or in lakes. Deposits stop below the level that would block tributaries. The pass limits vertical incision to 300 m and deposits to 60 m per cell. These tuning choices prevent extreme changes in one step. Sediment that reaches the sea leaves the model. Ice and weathering losses are outside the river budget.
 
-A final routing pass finds new outlets on the changed terrain. **Drainage** shows that final network. A tributary descends along its regional course and levels off as the bed meets the lake or sea. At close range, a ridge between two lakes keeps their water levels separate. The distant mesh still approximates those shores.
+A final routing pass finds new outlets on the changed terrain. **Drainage** shows that final network. The model routes runoff through a lake to its outlet to count downstream flow. It draws and carves channels only where they enter or leave the lake and on land. A tributary descends along its regional course and levels off as the bed meets the lake or sea.
+
+Lake arms use the same diagonal crossings as fjords. The bed and water depth share interpolation weights so their sum stays at lake level. At shallow crossings the terrain detail can lower the bed but cannot dam the channel. The effect fades out 40 m above the lake. Rocky shores allow up to 8 m of additional local scour to form coves. Both heights are visual estimates. At close range, a ridge between two lakes keeps their water levels separate. The distant mesh still approximates those shores.
 
 **Sediment paths** follows the earlier network over visible land, showing rivers with at least 100 km² of catchment and 0.1 km³ transported in this pass. Those display thresholds keep the map readable. The inspector reports local thickness in metres and the volume that left the cell in km³. Volumes cover the entire modeled event. No duration or annual rate is implied.
 

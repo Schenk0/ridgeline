@@ -133,18 +133,18 @@ export function cubemap({ size: n, neighbors }: ReturnType<typeof sphere>) {
     return field[a] * (1 - u - v + w) + field[b] * (u - w) + field[c] * (v - w) + field[d] * w
   }
 
-  // The ocean flood crosses diagonals. At a saddle, bilinear filtering
+  // The flood crosses diagonals. At a saddle, bilinear filtering
   // gives the two dry banks half the weight right in the channel. Recover
   // the submerged grade on the axis and meet the original bed on all edges.
-  function bed(height: Float32Array, ocean: Uint8Array) {
-    const h = get(height)
-    if (ocean[a] !== ocean[d] || ocean[b] !== ocean[c] || ocean[a] === ocean[b] || !w) return h
-    const along = ocean[a]
+  function bed(field: Float32Array, water: Uint8Array) {
+    const h = get(field)
+    if (water[a] !== water[d] || water[b] !== water[c] || water[a] === water[b] || !w) return h
+    const along = water[a]
     const left = along ? u - w : 1 - u - v + w
     const right = along ? v - w : w
     const floor = along
-      ? mix(height[a], height[d], (u + v) / 2)
-      : mix(height[b], height[c], (1 - u + v) / 2)
+      ? mix(field[a], field[d], (u + v) / 2)
+      : mix(field[b], field[c], (1 - u + v) / 2)
     const across = Math.abs(left - right) / (left + right)
     return mix(floor, h, smooth(0, 1, across))
   }

@@ -140,9 +140,9 @@ function channels(cargo: boolean) {
   for (let i = 0; i < receiver.length; i++) {
     const j = receiver[i]
     if (j < 0 || volume[i] < low) continue
-    if (world.lakeDepth[i] >= 1 || (cargo && world.sedimentCatchment[i] < 100)) continue
+    if ((world.lakeDepth[i] && world.lakeDepth[j]) || (cargo && world.sedimentCatchment[i] < 100)) continue
     groups[volume[i] >= low * 100 ? 2 : volume[i] >= low * 10 ? 1 : 0].push(i)
-    if (main[j] < 0 || volume[main[j]] < volume[i]) main[j] = i
+    if (!world.lakeDepth[i] && (main[j] < 0 || volume[main[j]] < volume[i])) main[j] = i
   }
   return { groups, main, receiver }
 }
@@ -361,7 +361,8 @@ function drawChannels({ groups, main, receiver }: Network, width: number, height
       if (x < -pad || x > width + pad || y < -pad || y > height + pad) continue
       if (surface && (frozen(i) || frozen(j))) continue
       const u = coordinate(j, 0), v = coordinate(j, 3)
-      const a = main[i] < 0 ? i : main[i], b = receiver[j] < 0 ? j : receiver[j]
+      const a = main[i] < 0 || world.lakeDepth[i] ? i : main[i]
+      const b = receiver[j] < 0 || world.lakeDepth[j] ? j : receiver[j]
       // Thin out downstream arrows and hide them at globe scale.
       if (cargo && camera.zoom >= 5 && group > 0 && i % 7 === 0) {
         const length = Math.hypot(u - x, v - y)

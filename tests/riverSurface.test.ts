@@ -126,7 +126,7 @@ test('a diagonal inlet reaches lake level where the banks are already submerged'
   assert.equal(64 * pixels[k + 2] + 0.25 * pixels[k + 3], 345)
 })
 
-test('a stream meets the lake surface and resumes at its outlet without cutting across the lake', () => {
+test('a stream enters a shallow lake and resumes at its outlet without cutting across the lake', () => {
   const w = basin()
   const lake = cellAt(w.grid.size, 0, 0, 1), inlet = lake - 1, outlet = lake + 2
   for (let i = inlet; i <= outlet; i++) {
@@ -135,8 +135,11 @@ test('a stream meets the lake surface and resumes at its outlet without cutting 
   }
   w.main[lake] = inlet
   w.height[inlet] = 230
-  w.height[lake] = w.height[lake + 1] = 40
-  w.lakeDepth[lake] = w.lakeDepth[lake + 1] = 135.25
+  w.height[lake] = 172.25
+  w.lakeDepth[lake] = 3
+  w.drift[3 * lake + 1] = 1
+  w.height[lake + 1] = 174.75
+  w.lakeDepth[lake + 1] = 0.5
   w.height[outlet] = 175.25
   w.height[outlet + 1] = 145
   w.flow[outlet + 1] = 150

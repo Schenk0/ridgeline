@@ -3,7 +3,7 @@ import { landscape, regionalGLSL, type CloseView } from './landscape.ts'
 import { type Planet, type Vector } from './geology.ts'
 import { iceGLSL } from './ice.ts'
 import { lakeFields } from './riverSurface.ts'
-import { radius, straits } from './sphere.ts'
+import { radius } from './sphere.ts'
 
 export const originsKey = [['#b87dfa', 'Older collision'], ['#f25c30', 'Active uplift'], ['#ffdb3d', 'Volcanic deposits']]
 export const moistureKey = [['#bd4a25', 'Dry · 0'], ['#f5b047', '0.25'], ['#ece8a1', '0.5'], ['#60c882', '0.75'], ['#087061', 'Wet · 1']]
@@ -59,7 +59,8 @@ void main(){
   direction=normalize(face==0?vec3(1,-v,-u):face==1?vec3(-1,-v,u):
     face==2?vec3(u,1,v):face==3?vec3(u,-1,-v):
     face==4?vec3(u,-v,1):vec3(-u,-v,-1));
-  float height=terrainAt(direction,false).x+max(0.,textureLod(geology,direction,0.).y);
+  vec2 bed=terrainAt(direction,false).xy;
+  float height=bed.x+max(0.,bed.y);
   vec3 pos=(direction*frame)*(1.+max(0.,height)*displacement);
   gl_Position=vec4((pos.xy*scale+pixelShift)*2./viewport,-pos.z*.9,1.);
 }`
@@ -112,7 +113,7 @@ ${overlays}
 ${regionalGLSL}
 float ground(vec3 p){
   if(stage==0)return terrainAt(p,false).x;
-  float h=texture(relief,p).y;
+  float h=texture(geology,p).y;
   if(stage>=2)h+=texture(geology,p).x;
   if(stage>=3)h-=texture(processes,p).z;
   if(stage>=4)h-=texture(processes,p).y;
@@ -144,9 +145,10 @@ void main(){
   vec4 id=texture(ids,p);
   vec4 change=texture(processes,p);
   bool before=stage>0;
-  float h=ground(p);
-  float lake=before?0.:smoothstep(0.,2.,geo.y);
-  float level=h+(before?0.:max(0.,geo.y));
+  vec2 bed=terrainAt(p,false).xy;
+  float h=before?ground(p):bed.x;
+  float lake=before?0.:smoothstep(0.,2.,bed.y);
+  float level=h+(before?0.:max(0.,bed.y));
   float fine=noise(197.*p)+.54*noise(457.*p)+.30*noise(1109.*p);
   // Shading detail only. No extra mountains or changes to the waterline.
   float rugged=before?.25:.32*smoothstep(20.,220.,change.x)+.68*smoothstep(200.,1000.,change.x);
@@ -171,7 +173,7 @@ void main(){
       // Ice hides both the seafloor relief and the sun's reflection.
       float cover=iceCover(p,max(0.,level));
       float mask=cover>=.5 && level<0.?1.:lake;
-      vec3 water=cover>=.5?iceColor(p,cover):vec3(.05,.29,.41)+.07*(1.-smoothstep(0.,180.,geo.y));
+      vec3 water=cover>=.5?iceColor(p,cover):vec3(.05,.29,.41)+.07*(1.-smoothstep(0.,180.,bed.y));
       c=mix(c,water,mask);
       shade=mix(shade,1.,mask);
     }
@@ -298,8 +300,7 @@ export function globe(canvas: HTMLCanvasElement) {
       gl.uniform1ui(uniform('terrainSeed'), world.seed)
       local?.upload(world, main)
       const { grid: { size }, height, base, crust, moisture, distance, uplift, flow, plate, kind } = world
-      const { depth, level, weight } = lakeFields(world)
-      const inlets = straits(world.grid, world.ocean)
+      const { depth, level, weight, inlets } = lakeFields(world)
       const count = size * size
       const data = new Float32Array(count * 4)
       for (const unit of units) {
@@ -314,12 +315,12 @@ export function globe(canvas: HTMLCanvasElement) {
             const i = face * count + j, k = 4 * j
             if (unit === 0) {
               data[k] = height[i]
-              data[k + 1] = base[i]
+              data[k + 1] = depth[i]
               data[k + 2] = crust[i]
               data[k + 3] = moisture[i]
             } else if (unit === 1) {
               data[k] = uplift[i]
-              data[k + 1] = depth[i]
+              data[k + 1] = base[i]
               data[k + 2] = Math.min(60, distance[i])
               data[k + 3] = (plate[i] < world.other[i] ? 1 : -1) * Math.min(6, distance[i])
             } else if (unit === 2) {

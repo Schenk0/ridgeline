@@ -1,17 +1,23 @@
 import type { Planet } from './geology.ts'
 import { clamp, mix, noise, smooth } from './noise.ts'
-import { diagonalBanks, radius } from './sphere.ts'
+import { diagonalBanks, radius, straits } from './sphere.ts'
 
 type Rivers = Pick<Planet, 'grid' | 'drift' | 'lakeDepth' | 'flow' | 'height' | 'receiver' | 'seed'>
 
 // Extend the signed depth up the banks for terrain and biome transitions.
 // One dry ridge cell can border two lakes at very different altitudes.
 // Keep it in the terrain filter but omit it from the water level average.
-export function lakeFields({ grid, height, lakeDepth }: Rivers) {
+export function lakeFields({ grid, height, lakeDepth, ocean }: Planet) {
   const depth = lakeDepth.slice(), level = new Float32Array(depth.length)
   const weight = new Uint8Array(depth.length)
+  const water = ocean.slice(), inlets = straits(grid, ocean)
   for (let i = 0; i < depth.length; i++) {
-    if (!lakeDepth[i]) {
+    if (lakeDepth[i]) {
+      // Protect shallow lake arms and tributary mouths from the same
+      // fine relief that can strand a narrow ocean inlet.
+      water[i] = 1
+      inlets[i] = 255
+    } else {
       let high = -16000, low = Infinity
       for (let k = 0; k < 8; k++) {
         const j = grid.neighbors[i * 8 + k]
@@ -26,7 +32,7 @@ export function lakeFields({ grid, height, lakeDepth }: Rivers) {
     weight[i] = 1
     level[i] = height[i] + depth[i]
   }
-  return { depth, level, weight }
+  return { depth, level, weight, water, inlets }
 }
 
 // Keep the same tangent through a confluence in the globe and every local chart.
@@ -38,7 +44,7 @@ export function mainTributaries(world: Planet) {
   const main = new Int32Array(receiver.length).fill(-1)
   for (let i = 0; i < receiver.length; i++) {
     const j = receiver[i]
-    if (j < 0 || flow[i] < 28 || lakeDepth[i] >= 1) continue
+    if (j < 0 || flow[i] < 28 || lakeDepth[i]) continue
     if (main[j] < 0 || flow[main[j]] < flow[i]) main[j] = i
   }
   channels.set(world, main)
@@ -53,10 +59,14 @@ export function channelProjection({ grid: { x, y, z, area }, drift, lakeDepth }:
     return x[i] * frame[axis] + y[i] * frame[axis + 1] + z[i] * frame[axis + 2]
   }
   return (i: number, axis: number) => {
+    // Migration belongs to the old riverbed. Keep the final mouth
+    // anchored in water when a lake has flooded that bend.
+    const center = project(i, axis)
+    if (lakeDepth[i]) return center
     const offset = (drift[3 * i] * frame[axis] + drift[3 * i + 1] * frame[axis + 1]
       + drift[3 * i + 2] * frame[axis + 2]) * migration * Math.sqrt(area[i]) / radius
-    const a = main[i], b = receiver[i], center = project(i, axis)
-    return offset + (a < 0 || b < 0 || lakeDepth[i] >= 1 ? center
+    const a = main[i], b = receiver[i]
+    return offset + (a < 0 || b < 0 ? center
       : (project(a, axis) + 4 * center + project(b, axis)) / 6)
   }
 }
@@ -69,8 +79,8 @@ export function riverMap(world: Rivers, main: Int32Array) {
   const reaches: number[] = []
   const junctions = new Set<number>()
   // The two coastal detail bands can expose nearly six metres of shoal.
-  // Follow the lake outlet across shallows. At sea the drainage graph
-  // ends, so continue only the local cut toward the deepest wet neighbor.
+  // At sea the drainage graph ends, so continue only the local cut
+  // toward the deepest wet neighbor.
   const shallows = 6
   for (let i = 0; i < receiver.length; i++) {
     if (flow[i] < 28) continue
@@ -85,8 +95,10 @@ export function riverMap(world: Rivers, main: Int32Array) {
         }
       }
     }
-    if (j < 0 || (lakeDepth[i] >= shallows && lakeDepth[j] >= 1)) continue
-    if (main[j] !== i || lakeDepth[j] >= 1) junctions.add(j)
+    // Inside a lake the receiver chain routes runoff to the spillway.
+    // Only the reaches entering and leaving the lake need a channel.
+    if (j < 0 || (lakeDepth[i] && lakeDepth[j])) continue
+    if (main[j] !== i || lakeDepth[j]) junctions.add(j)
     reaches.push(i, j)
   }
   const metres = radius * 1000
@@ -164,7 +176,8 @@ export function riverMap(world: Rivers, main: Int32Array) {
       if (x[i] * frame[6] + y[i] * frame[7] + z[i] * frame[8] <= visible) continue
       const u = project(i, 0), v = project(i, 3)
       if (Math.abs(u) > bound || Math.abs(v) > bound) continue
-      const a = main[i] < 0 ? i : main[i], b = receiver[j] < 0 ? j : receiver[j]
+      const a = main[i] < 0 || lakeDepth[i] ? i : main[i]
+      const b = receiver[j] < 0 || lakeDepth[j] ? j : receiver[j]
       const dx = project(j, 0) - u, dy = project(j, 3) - v
       const length = Math.hypot(dx, dy)
       if (!length) continue
@@ -181,7 +194,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
         shore = Math.min(shore, drop / (drop - mid + Math.sqrt(mid * mid + drop * (end - height[j]))))
       }
       const joins = junctions.has(j), leaves = junctions.has(i)
-      const source = main[i] < 0 && !leaves && lakeDepth[i] < 1
+      const source = main[i] < 0 && !leaves && !lakeDepth[i]
       const width = halfWidth(i), next = Math.min(1.3 * width, halfWidth(j))
       const steps = Math.max(4, Math.ceil(length * metres / Math.max(16, 1.5 * pixel)))
       // The cubic tangents match the globe's Bézier controls.
@@ -190,7 +203,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
       const slope = (start - end) / (length * radius)
       const run = (receiver[j] < 0 ? shore : 1) * length * metres, reachSeed = seed ^ i
       const wavelength = clamp(9 * width, 110, 285)
-      const pin = joins || leaves || lakeDepth[i] >= 1 ? run * 0.25 : Math.min(run * 0.3, wavelength)
+      const pin = joins || leaves || lakeDepth[i] ? run * 0.25 : Math.min(run * 0.3, wavelength)
       const amplitude = Math.min(run * 0.06, wavelength * (0.28 + 0.2 * smooth(75, 4, slope)))
       const narrow = 0.32 * smooth(25, 180, slope)
       // Slow the descent near confluences. At a free end the Bézier
