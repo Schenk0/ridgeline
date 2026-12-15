@@ -8,6 +8,50 @@ import { random, smooth } from './noise.ts'
 
 const R = radius * 1000
 
+// Mirror cubemap.bed in flight. On an edge fold the off-face sample
+// onto the adjacent face, keeping it at the center of the next texel.
+export const regionalGLSL = `
+uniform samplerCube inlets;
+vec3 foldEdge(vec3 q,vec3 normal,float edge){
+  vec3 onFace=clamp(q,-edge,edge);
+  vec3 over=q-onFace;
+  // A missing fourth corner samples the mean of the three faces.
+  return dot(over,over)>.25?onFace:onFace-normal*length(over);
+}
+vec4 interpolate(samplerCube data,vec3 p,bool bed){
+  float edge=float(textureSize(data,0).x)*.5;
+  vec3 a=abs(p);
+  float major=max(a.x,max(a.y,a.z));
+  vec3 du=a.x==major?vec3(0,0,1):vec3(1,0,0);
+  vec3 dv=a.y==major&&a.x!=major?vec3(0,0,1):vec3(0,1,0);
+  vec3 normal=sign(p)*(1.-du-dv);
+  vec3 q=p*(edge/major);
+  vec2 uv=vec2(dot(q,du),dot(q,dv));
+  vec2 start=floor(uv-.5)+.5;
+  vec2 f=uv-start;
+  vec3 base=normal*edge+du*start.x+dv*start.y;
+  vec4 A=textureLod(data,foldEdge(base,normal,edge),0.);
+  vec4 B=textureLod(data,foldEdge(base+du,normal,edge),0.);
+  vec4 C=textureLod(data,foldEdge(base+dv,normal,edge),0.);
+  vec4 D=textureLod(data,foldEdge(base+du+dv,normal,edge),0.);
+  vec4 value=mix(mix(A,B,f.x),mix(C,D,f.x),f.y);
+  if(!bed || min(abs(start.x+.5),abs(start.y+.5))==edge)return value;
+  bool along=A.x<=0.;
+  if(along!=(D.x<=0.) || along==(B.x<=0.) || along==(C.x<=0.))return value;
+  float w=f.x*f.y;
+  vec2 banks=along?f-w:vec2(1.-f.x-f.y+w,w);
+  float channel=along?mix(A.x,D.x,(f.x+f.y)*.5):mix(B.x,C.x,(1.-f.x+f.y)*.5);
+  float across=(banks.x-banks.y)/max(1e-8,banks.x+banks.y);
+  value.x=mix(channel,value.x,smoothstep(0.,1.,abs(across)));
+  return value;
+}
+vec4 terrainAt(vec3 p,bool fine){
+  bool inlet=textureLod(inlets,p,0.).x>0.;
+  if(fine || inlet)return interpolate(relief,p,inlet);
+  return textureLod(relief,p,0.);
+}
+`
+
 // The map and the oblique view share one height field. Only its sampling
 // density varies with zoom. The grid and the orbit use metres.
 const common = `
@@ -89,24 +133,10 @@ float duneRidge(float phase){
   float s=t<.24?1.-t/.24:(t-.24)/.76;
   return s*s*(2.-s);
 }
+${regionalGLSL}
+vec4 terrainAt(vec3 p){return terrainAt(p,minSpacing()<=8.);}
 vec4 regional(samplerCube data,vec3 p){
-  if(minSpacing()>8.)return textureLod(data,p,0.);
-  float edge=float(textureSize(data,0).x)*.5;
-  vec3 a=abs(p);
-  float major=max(a.x,max(a.y,a.z));
-  vec3 du=a.x==major?vec3(0,0,1):vec3(1,0,0);
-  vec3 dv=a.y==major&&a.x!=major?vec3(0,0,1):vec3(0,1,0);
-  // Use the seamless face edge as a shared sample half a texel away.
-  vec3 q=p*(edge/major);
-  vec2 uv=vec2(dot(q,du),dot(q,dv));
-  vec2 start=floor(uv-.5)+.5;
-  vec2 lo=max(vec2(-edge),start),hi=min(vec2(edge),start+1.);
-  vec2 f=(uv-lo)/(hi-lo);
-  vec3 base=q+du*(lo.x-uv.x)+dv*(lo.y-uv.y);
-  du*=hi.x-lo.x;
-  dv*=hi.y-lo.y;
-  return mix(mix(textureLod(data,base,0.),textureLod(data,base+du,0.),f.x),
-             mix(textureLod(data,base+dv,0.),textureLod(data,base+du+dv,0.),f.x),f.y);
+  return minSpacing()>8.?textureLod(data,p,0.):interpolate(data,p,false);
 }
 // Short wavelets aligned across the gradient. Interpolating phases from
 // all eight lattice corners lets a gully bend without sliding over the
@@ -128,8 +158,8 @@ float incision(vec3 p,vec3 pt,float stepSize,float strength){
   vec3 east=normalize(cross(abs(p.y)<.98?vec3(0,1,0):vec3(1,0,0),p));
   vec3 north=cross(p,east);
   vec3 dx=east*(460./R),dy=north*(460./R);
-  vec3 rise=east*(regional(relief,p+dx).x-regional(relief,p-dx).x)
-           +north*(regional(relief,p+dy).x-regional(relief,p-dy).x);
+  vec3 rise=east*(terrainAt(p+dx).x-terrainAt(p-dx).x)
+           +north*(terrainAt(p+dy).x-terrainAt(p-dy).x);
   vec3 grad=twist*(rise/920.),up=twist*p;
   float amplitude=.63*strength*smoothstep(.02,.38,length(grad));
   float width=1320.,cut=0.;
@@ -167,9 +197,10 @@ void main(){
   vec4 hill=landform(point/1100.);
   vec4 spur=landform(twist*point/390.+hill.xyz*.33);
   vec4 ledge=landform(point/132.+spur.xyz*.47);
-  vec3 warp=(hill.xyz*152.+spur.xyz*57.+ledge.xyz*15.)*(1.-.7*alpine);
+  float inlet=textureLod(inlets,p,0.).x;
+  vec3 warp=(hill.xyz*152.+spur.xyz*57.+ledge.xyz*15.)*(1.-.7*alpine)*(1.-smoothstep(.75,1.,inlet));
   vec3 site=normalize(p+warp/R);
-  vec4 base=regional(relief,site);
+  vec4 base=terrainAt(site);
   float h=base.x;
   vec4 geo=regional(geology,site);
   // Round the joins between adjacent regional cells. Use the same
@@ -178,7 +209,7 @@ void main(){
   for(int i=0;i<3;i++){
     vec3 d=vec3(0.);
     d[i]=325./R;
-    softened+=regional(relief,site+d).x+regional(relief,site-d).x;
+    softened+=terrainAt(site+d).x+terrainAt(site-d).x;
   }
   h=mix(h,softened/6.,.89*smoothstep(40.,430.,h)*(1.-smoothstep(-230.,0.,geo.y)));
   float wet=base.w;
@@ -249,6 +280,7 @@ void main(){
   }
   h+=scar*(.60*exposed+gain*.17+cliffs*13.+karst*16.+coast*4.5);
   h+=coast*(4.*ledge.z+1.6*spur.x);
+  h=mix(h,min(h,base.x),smoothstep(0.,.5,inlet)*(1.-smoothstep(0.,40.,base.x)));
   // Match planetSample. Keep the signed depth for landforms above, but
   // exclude shared ridge cells when recovering either lake's water level.
   vec2 lakeData=regional(origins,site).zw;
@@ -602,7 +634,7 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
   const cover = groundCover(gl, compile, common + cameraShader)
   for (const program of [bake, render, air, meadow, cover.program]) {
     gl.useProgram(program)
-    const samplers = ['relief', 'geology', 'ids', 'processes', 'beds', 'rivers', 'grain', 'groundMap', 'materialMap', 'origins']
+    const samplers = ['relief', 'geology', 'ids', 'processes', 'beds', 'rivers', 'grain', 'groundMap', 'materialMap', 'origins', 'inlets']
     samplers.forEach((name, unit) => gl.uniform1i(gl.getUniformLocation(program, name), unit))
   }
   function texture(unit: number, target: number, wrap: number = gl.CLAMP_TO_EDGE) {

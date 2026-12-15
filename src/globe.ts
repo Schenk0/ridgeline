@@ -1,9 +1,9 @@
 import { latitudeGLSL } from './climate.ts'
-import { landscape, type CloseView } from './landscape.ts'
+import { landscape, regionalGLSL, type CloseView } from './landscape.ts'
 import { type Planet, type Vector } from './geology.ts'
 import { iceGLSL } from './ice.ts'
 import { lakeFields } from './riverSurface.ts'
-import { radius } from './sphere.ts'
+import { radius, straits } from './sphere.ts'
 
 export const originsKey = [['#b87dfa', 'Older collision'], ['#f25c30', 'Active uplift'], ['#ffdb3d', 'Volcanic deposits']]
 export const moistureKey = [['#bd4a25', 'Dry · 0'], ['#f5b047', '0.25'], ['#ece8a1', '0.5'], ['#60c882', '0.75'], ['#087061', 'Wet · 1']]
@@ -47,6 +47,7 @@ uniform float scale, displacement;
 uniform int n;
 uniform bool globe;
 out vec3 direction;
+${regionalGLSL}
 void main(){
   if(!globe){
     gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
@@ -58,7 +59,7 @@ void main(){
   direction=normalize(face==0?vec3(1,-v,-u):face==1?vec3(-1,-v,u):
     face==2?vec3(u,1,v):face==3?vec3(u,-1,-v):
     face==4?vec3(u,-v,1):vec3(-u,-v,-1));
-  float height=textureLod(relief,direction,0.).x+max(0.,textureLod(geology,direction,0.).y);
+  float height=terrainAt(direction,false).x+max(0.,textureLod(geology,direction,0.).y);
   vec3 pos=(direction*frame)*(1.+max(0.,height)*displacement);
   gl_Position=vec4((pos.xy*scale+pixelShift)*2./viewport,-pos.z*.9,1.);
 }`
@@ -108,10 +109,10 @@ vec3 surface(float h, float wet, float lat, float grain) {
   return mix(vec3(.78,.765,.535),land,smoothstep(0.,55.,h))+.088*grain;
 }
 ${overlays}
+${regionalGLSL}
 float ground(vec3 p){
-  vec4 terrain=texture(relief,p);
-  if(stage==0)return terrain.x;
-  float h=terrain.y;
+  if(stage==0)return terrainAt(p,false).x;
+  float h=texture(relief,p).y;
   if(stage>=2)h+=texture(geology,p).x;
   if(stage>=3)h-=texture(processes,p).z;
   if(stage>=4)h-=texture(processes,p).y;
@@ -264,9 +265,9 @@ export function globe(canvas: HTMLCanvasElement) {
   const program = compile(gl,vertex,fragment)
   gl.useProgram(program)
   const uniform = (name: string) => gl.getUniformLocation(program, name)
-  const units = ['relief', 'geology', 'ids', 'processes', 'origins'].map((name, i) => {
+  const units = ['relief', 'geology', 'ids', 'processes', 'origins', 'inlets'].map((name, i) => {
     // Units 4 through 8 belong to the close terrain renderer.
-    const unit = name === 'origins' ? 9 : i
+    const unit = i < 4 ? i : i + 5
     const texture = gl.createTexture()
     gl.activeTexture(gl.TEXTURE0 + unit)
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture)
@@ -298,11 +299,17 @@ export function globe(canvas: HTMLCanvasElement) {
       local?.upload(world, main)
       const { grid: { size }, height, base, crust, moisture, distance, uplift, flow, plate, kind } = world
       const { depth, level, weight } = lakeFields(world)
+      const inlets = straits(world.grid, world.ocean)
       const count = size * size
       const data = new Float32Array(count * 4)
       for (const unit of units) {
         gl.activeTexture(gl.TEXTURE0 + unit)
         for (let face = 0; face < 6; face++) {
+          if (unit === 10) {
+            gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.R8,
+              size, size, 0, gl.RED, gl.UNSIGNED_BYTE, inlets, face * count)
+            continue
+          }
           for (let j = 0; j < count; j++) {
             const i = face * count + j, k = 4 * j
             if (unit === 0) {

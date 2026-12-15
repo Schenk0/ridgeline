@@ -4,12 +4,39 @@ import { direction, frameAt, project } from '../src/chart.ts'
 import { generatePlanet } from '../src/geology.ts'
 import { startingFrame } from '../src/planetSites.ts'
 import { planetSample } from '../src/planetTerrain.ts'
-import { cellAt, sphere } from '../src/sphere.ts'
+import { cellAt, diagonalBanks, sphere } from '../src/sphere.ts'
 import { bake, createWorld, generateDistant, generatePage, pageRegion, pageRows } from '../src/terrain.ts'
 
 const grid = sphere(80)
 const planet = generatePlanet(458, grid)
 const at = (i: number) => frameAt([grid.x[i], grid.y[i], grid.z[i]])
+
+test('a diagonal fjord stays open between high banks, including across a cube edge', () => {
+  const n = grid.area.length
+  for (const [x, diagonal] of [[0, 7], [0.999, 5]]) {
+    const fjord = {
+      ...planet, bedrock: new Uint8Array(n), flow: new Float32Array(n),
+      height: new Float32Array(n).fill(1000), ocean: new Uint8Array(n),
+      lakeDepth: new Float32Array(n), relief: new Float32Array(n).fill(1300),
+      glacial: new Float32Array(n).fill(25),
+    }
+    const i = cellAt(grid.size, x, 0, 1), j = grid.neighbors[8 * i + diagonal]
+    fjord.ocean[i] = fjord.ocean[j] = 1
+    fjord.height[i] = -12
+    fjord.height[j] = -14
+    const frame = at(i), atlas = { planet: fjord, frame }
+    const end = project(frame, [grid.x[j], grid.y[j], grid.z[j]])
+    for (let k = 0; k <= 64; k++) {
+      const { h, water } = planetSample(atlas, end.x * k / 64, end.z * k / 64)
+      assert.ok(h < water && water === 0, `dry sill at ${k}/64 from ${i} to ${j}, bed ${h} m`)
+    }
+    const banks = diagonalBanks(grid.neighbors, i, j)
+    assert.ok(banks)
+    for (const bank of banks) {
+      assert.ok(planetSample({ planet: fjord, frame: at(bank) }, 0, 0).h > 800)
+    }
+  }
+})
 
 test('a river waters its low floodplain while the surrounding steppe stays dry', () => {
   const n = grid.area.length, i = cellAt(grid.size, 0, 0, 1)

@@ -1,3 +1,5 @@
+import { mix, smooth } from './noise.ts'
+
 export const radius = 320 // km
 
 // WebGL cubemap order (+X, -X, +Y, -Y, +Z, -Z). Rows run in increasing texture t.
@@ -86,6 +88,20 @@ export function diagonalBanks(neighbors: Int32Array, i: number, j: number) {
   }
 }
 
+// Mark the wet ends of diagonal passages between two dry banks. On
+// their centerlines the interpolated mask is at least half strength.
+export function straits({ neighbors }: ReturnType<typeof sphere>, ocean: Uint8Array) {
+  const mask = new Uint8Array(ocean.length)
+  for (let i = 0; i < ocean.length; i++) {
+    if (!ocean[i]) continue
+    for (let d = 0; d < 4; d++) {
+      if (ocean[neighbors[8 * i + (d & 1)]] || ocean[neighbors[8 * i + 2 + (d >> 1)]]) continue
+      if (ocean[neighbors[8 * i + 4 + d]]) mask[i] = 255
+    }
+  }
+  return mask
+}
+
 // Bilinear lookup in the same cubemap as globe.ts. Neighbors are already
 // connected across faces, including where crossing an edge swaps the axes.
 export function cubemap({ size: n, neighbors }: ReturnType<typeof sphere>) {
@@ -116,5 +132,21 @@ export function cubemap({ size: n, neighbors }: ReturnType<typeof sphere>) {
   function get(field: ArrayLike<number>) {
     return field[a] * (1 - u - v + w) + field[b] * (u - w) + field[c] * (v - w) + field[d] * w
   }
-  return { locate, get }
+
+  // The ocean flood crosses diagonals. At a saddle, bilinear filtering
+  // gives the two dry banks half the weight right in the channel. Recover
+  // the submerged grade on the axis and meet the original bed on all edges.
+  function bed(height: Float32Array, ocean: Uint8Array) {
+    const h = get(height)
+    if (ocean[a] !== ocean[d] || ocean[b] !== ocean[c] || ocean[a] === ocean[b] || !w) return h
+    const along = ocean[a]
+    const left = along ? u - w : 1 - u - v + w
+    const right = along ? v - w : w
+    const floor = along
+      ? mix(height[a], height[d], (u + v) / 2)
+      : mix(height[b], height[c], (1 - u + v) / 2)
+    const across = Math.abs(left - right) / (left + right)
+    return mix(floor, h, smooth(0, 1, across))
+  }
+  return { locate, get, bed }
 }

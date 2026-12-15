@@ -1,4 +1,4 @@
-import { cubemap } from './sphere.ts'
+import { cubemap, straits } from './sphere.ts'
 import { direction, radiusM, transport, type Atlas } from './chart.ts'
 import { latitudeCooling, waterDeficit } from './climate.ts'
 import { rock, type Planet } from './geology.ts'
@@ -40,7 +40,7 @@ function fields(world: Planet) {
     if (bedrock[i] === rock.volcanic) vents[i] = world.vents[i] ? 1 : 0.5
   }
   return {
-    ...cubemap(grid), ...lakeFields(world), cap, karst, fold, vents,
+    ...cubemap(grid), ...lakeFields(world), cap, karst, fold, vents, inlets: straits(grid, world.ocean),
     ...grain(world.seed), raster: riverMap(world, mainTributaries(world)),
   }
 }
@@ -122,10 +122,12 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
     spur,
   )
   noise(u / 132 + 0.47 * spur[0], v / 132 + 0.47 * spur[1], w / 132 + 0.47 * spur[2], ledge)
-  const warp = (k: number) => (152 * hill[k] + 57 * spur[k] + 15 * ledge[k]) * (1 - 0.7 * alpine) / radiusM
+  const inlet = get(f.inlets) / 255
+  const warpScale = (1 - 0.7 * alpine) * (1 - smooth(0.75, 1, inlet)) / radiusM
+  const warp = (k: number) => (152 * hill[k] + 57 * spur[k] + 15 * ledge[k]) * warpScale
   const sx = a + warp(0), sy = b + warp(1), sz = c + warp(2)
   locate(sx, sy, sz)
-  const base = get(world.height), moisture = get(world.moisture)
+  const base = f.bed(world.height, world.ocean), moisture = get(world.moisture)
   const vent = get(f.vents) + 0.02 * ledge[0] + 0.038 * spur[1]
   const weight = get(f.weight), lakeDepth = get(f.depth)
   let datum = base + lakeDepth
@@ -141,11 +143,11 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
     for (let sign = -1; sign <= 1; sign += 2) {
       const d = sign * 325 / radiusM
       locate(sx + d, sy, sz)
-      sum += get(world.height)
+      sum += f.bed(world.height, world.ocean)
       locate(sx, sy + d, sz)
-      sum += get(world.height)
+      sum += f.bed(world.height, world.ocean)
       locate(sx, sy, sz + d)
-      sum += get(world.height)
+      sum += f.bed(world.height, world.ocean)
     }
     h = mix(h, sum / 6, soften)
   }
@@ -206,6 +208,8 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
     h += 68 * dune
   }
   h += coast * (4 * ledge[2] + 1.6 * spur[0])
+  // Fine detail can expose a shallow sill even after the banks agree.
+  if (inlet) h = mix(h, Math.min(h, base), smooth(0, 0.5, inlet) * (1 - smooth(0, 40, base)))
   // Protect the narrow divide between competing lakes from local dips.
   // A real outlet can still cut through it below.
   if (weight < 0.2) h = Math.max(h, mix(base, h, smooth(0, 0.2, weight)))
