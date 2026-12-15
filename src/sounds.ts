@@ -1,3 +1,4 @@
+import { blast, metal, splash, type Impact } from './impacts.ts'
 import { mix, random, tau } from './noise.ts'
 
 const rate = 24000
@@ -46,7 +47,7 @@ function tone(pitch: Curve, level: Curve, phase = 0): Layer {
   }
 }
 
-// Short resonances when a surface is struck or a bubble breaks.
+// Short, decaying rings from the pump and the gear latches.
 function ring(time: number, pitch: number, level: number, decay: number): Layer {
   return data => {
     const start = (time - 5) * rate / 1000
@@ -61,11 +62,20 @@ function ring(time: number, pitch: number, level: number, decay: number): Layer 
   }
 }
 
-// Very short breaks in the noise separate individual fragments and drops.
-function accents(level: number[]): Layer {
-  const amplitude = envelope(level)
+// Each resonance has its own pitch and a Gaussian amplitude envelope.
+// Start and stop four widths from the peak, where the level is down 69 dB.
+function strikes(notes: Impact['resonances']): Layer {
   return data => {
-    for (let i = 0; i < data.length; i++) data[i] *= amplitude(i * 1000 / rate)
+    for (const [time, hz, width, db, phase] of notes) {
+      const first = Math.max(0, (time - 4 * width) * rate / 1000)
+      const end = Math.min(data.length, (time + 4 * width) * rate / 1000)
+      const amplitude = gain(db)
+      for (let i = first; i < end; i++) {
+        const ms = i * 1000 / rate - time
+        const window = Math.exp(-0.5 * (ms / width) ** 2)
+        data[i] += amplitude * window * Math.cos(tau * (hz * ms / 1000 + phase / 16))
+      }
+    }
   }
 }
 
@@ -255,51 +265,14 @@ export function flightSounds() {
       [0,-14, 16,9, 25,12, 39,8, 58,1, 97,-7, 142,2, 186,-11, 240,-16, 380,-50]),
     ring(13, 1640, -21, 44), ring(15, 215, -18, 38), ring(47, 520, -22, 23), ring(141, 1520, -34, 22))
 
-  // Low body impact, buckling panels, then the separate glass and debris hits.
-  const metal = sound(56, 2.08, -18.81, false,
-    noise([26,-66, 65,-51, 130,-49, 260,-53, 390,-55, 530,-70],
-      [0,-3, 61,10, 185,6, 300,0, 406,3, 677,-4, 890,0, 1060,-6, 1160,1, 1280,-7,
-        1370,-2, 1510,-13, 1630,2, 1720,-10, 1770,-5, 1840,-14, 1900,-6, 2080,-49]),
-    noise([320,-70, 478,-54, 775,-52, 980,-56, 1340,-53, 1750,-55, 2070,-60],
-      [0,-2, 49,4, 188,7, 262,1, 375,5, 476,-2, 543,4, 621,-3, 794,1, 877,5, 963,-3,
-        1000,6, 1050,-3, 1160,-1, 1250,-8, 1370,-2, 1500,-15, 1620,1, 1690,-9, 1850,-20, 1940,-13, 2000,-40]),
-    noise([1780,-63, 2100,-56, 2870,-59, 4360,-58, 5010,-62, 6700,-59, 8230,-65, 8900,-84],
-      [0,2, 44,9, 160,6, 224,0, 379,6, 470,-2, 515,5, 610,-4, 736,1, 903,-3,
-        1080,-3, 1114,7, 1140,-6, 1260,-9, 1370,-3, 1500,-14, 1630,-3, 1700,-11,
-        1750,-4, 1820,-14, 1890,-3, 1920,3, 1950,-20, 2010,-18, 2080,-43]),
-    ring(9, 2566, -23, 20), ring(69, 138, -18, 60), ring(335, 1695, -24, 36),
-    ring(404, 1291, -25, 27), ring(538, 2431, -27, 24), ring(644, 5471, -28, 27),
-    ring(867, 1420, -24, 31), ring(998, 902, -26, 34), ring(1093, 4040, -25, 25),
-    ring(1156, 502, -28, 43), ring(1617, 169, -26, 54), ring(1897, 3960, -36, 24),
-    accents([0,0, 20,3, 32,0, 51,-3, 60,0, 372,0, 393,-3, 402,0, 482,0, 506,-4, 518,0,
-      648,0, 655,4, 666,0, 750,0, 761,3, 770,0, 829,0, 842,-5, 863,-4, 876,0, 979,0,
-      996,-6, 1006,0, 1104,0, 1117,-4, 1130,0, 1190,0, 1231,4, 1285,4, 1310,0,
-      1470,0, 1517,3, 1557,-4, 1575,0, 1615,-4, 1635,0, 1850,0, 1883,7, 1903,0, 1920,-8, 1970,0]))
-  const blast = sound(10, 1.46, -11.43, false,
-    noise([24,-65, 85,-49, 117,-34, 149,-37, 187,-43, 225,-61],
-      [0,-16, 87,-11, 130,3, 223,-3, 320,4, 394,8, 470,3, 560,-2, 660,3, 768,-4, 980,-6, 1260,-19, 1460,-38]),
-    noise([145,-65, 205,-32, 262,-39, 320,-36, 440,-43, 511,-40, 672,-46, 1230,-51,
-      2160,-55, 2800,-59, 3390,-62, 4600,-78, 5500,-92],
-      [0,-44, 86,-36, 90,3, 145,5, 226,4, 310,3, 430,0, 600,1, 799,-2, 1010,-3, 1200,-9, 1340,-16, 1460,-37]),
-    ring(218, 350, -10, 72), ring(319, 220, -11, 55))
-
-  // Displaced water, a second breaking wave and the finer spray that lingers.
-  const splash = sound(31, 1.76, -19.7, false,
-    noise([32,-70, 90,-46, 141,-45, 206,-49, 277,-46, 355,-55, 440,-72],
-      [0,-17, 52,-6, 113,8, 168,2, 221,9, 369,1, 450,5, 575,4, 718,-12, 785,-6, 990,-12, 1250,-20, 1500,-23, 1760,-44]),
-    noise([264,-68, 435,-51, 824,-54, 964,-58, 1260,-64],
-      [0,3, 60,-4, 106,6, 174,-1, 225,5, 410,-2, 495,1, 536,9, 618,5, 694,-3, 786,4, 890,1, 956,-6, 1200,-9, 1510,-13, 1760,-32]),
-    noise([745,-79, 1100,-56, 1670,-57, 2400,-62, 3030,-61, 4100,-63, 6500,-66, 8350,-81, 9070,-88],
-      [0,4, 70,-6, 110,6, 190,-2, 368,-2, 498,-1, 524,8, 638,5, 709,0, 878,2, 988,-4, 1210,-6, 1320,-4, 1450,0, 1560,-6, 1760,-30]),
-    ring(7, 795, -21, 23), ring(116, 285, -18, 32), ring(203, 143, -18, 53),
-    ring(532, 670, -19, 40), ring(599, 447, -21, 36), ring(767, 482, -25, 23),
-    ring(890, 864, -23, 28), ring(1426, 1393, -34, 28),
-    accents([0,0, 20,0, 35,-8, 52,0, 86,3, 97,0, 144,0, 157,4, 190,-3, 215,0, 241,3,
-      265,-3, 275,0, 321,3, 340,0, 550,0, 572,-3, 580,0, 650,-3, 670,0, 807,0, 822,-4,
-      840,0, 1169,2, 1220,0, 1398,0, 1411,-7, 1426,0, 1550,0, 1650,4, 1760,0]))
+  function impact({ seed, seconds, rms, bands, resonances }: Impact) {
+    const layers = bands.map(({ spectrum, level }) => noise(spectrum, level))
+    return sound(seed, seconds, rms, false, ...layers, strikes(resonances))
+  }
 
   return {
     turbine, whine, roar, burner, propeller, ridge, gust, rolling, skid,
-    touchdown, strut, hydraulic, latch, metal, blast, splash,
+    touchdown, strut, hydraulic, latch,
+    metal: impact(metal), blast: impact(blast), splash: impact(splash),
   }
 }
