@@ -11,9 +11,11 @@ The standalone game embeds short mono MP3 excerpts from the [CC0 1.0](https://cr
 | ridge | [Gusty wind on a ridge](https://freesound.org/people/craigsmith/sounds/817188/) | craigsmith |
 | gust | [Howling wind](https://freesound.org/people/craigsmith/sounds/438861/) | craigsmith |
 | rolling | [Tires rolling with the engine off](https://freesound.org/people/petruchio_ru/sounds/188507/) | petruchio_ru |
-| skid | [Car peeling out](https://freesound.org/people/therisingorder/sounds/271337/) | therisingorder |
-| touchdown | [737 landing](https://freesound.org/people/courter/sounds/447826/) | courter |
-| strut | [Wheel hitting a pothole](https://freesound.org/people/bsumusictech/sounds/62532/) | bsumusictech |
+| rolling | [Car rolling on asphalt](https://freesound.org/people/orlandorizo/sounds/591079/) | orlandorizo |
+| rolling, touchdown | [Rubber tire impacts](https://freesound.org/people/DDT197/sounds/445781/) | DDT197 |
+| skid | [Tire squeals on pavement](https://freesound.org/people/craigsmith/sounds/438638/) | craigsmith |
+| touchdown | [Airplane tire skid on tarmac](https://freesound.org/people/craigsmith/sounds/479498/) | craigsmith |
+| strut | [Spring oscillation](https://freesound.org/people/Espinho123/sounds/767546/) | Espinho123 |
 | hydraulic | [Hydraulic machinery](https://freesound.org/people/qubodup/sounds/871227/) | qubodup, from a recording by kyles |
 | latch | [Mechanical lever](https://freesound.org/people/BMacZero/sounds/94127/) | BMacZero |
 | metal | [Metal and glass crash](https://freesound.org/people/magnuswaker/sounds/592388/) | magnuswaker |

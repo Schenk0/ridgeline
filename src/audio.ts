@@ -201,7 +201,7 @@ export async function soundscape(
       const burn = smooth(0.53, 0.98, power)
       const jets = jet && running ? (pilot ? 0.72 : 1) : 0
       const pitch = (deep ? 0.42 : 0.58) + spool * (deep ? 0.53 : 0.72)
-      fan(pitch, jets * (deep ? 0.28 : 0.36) * (0.65 + spool), 0.17)
+      fan(pitch, jets * (deep ? 0.28 : 0.27) * (0.65 + spool), 0.17)
       compressor(pitch * 0.91, jets * (deep ? 0.13 : 0.19) * (1 - 0.35 * burn), 0.24)
       exhaust(0.29 + pitch * 0.25, jets * (deep ? 0.61 : 0.78) * (0.12 + power + burn * 0.36))
       rumble(0.32 + pitch * 0.45, jets * (deep ? 0.94 : 0.55) * (0.24 + 0.5 * spool + burn * 0.49))
@@ -224,9 +224,9 @@ export async function soundscape(
       buffet(0.34 + flow * 0.12, 0.67 * turbulence)
       vortex(0.94 - 0.44 * turbulence, (0.22 + 0.4 * turbulence) * turbulence, 0.15)
 
-      const rollLevel = ground ? Math.sqrt(clamp(speed / 65)) : 0
+      const rollLevel = ground ? Math.sqrt(clamp(speed / 100)) : 0
       const friction = vec3.length(f.loads.friction) / gravity
-      tires(0.78 + rollLevel * 0.78, 0.5 * rollLevel)
+      tires(0.5 + rollLevel * 0.59, 0.63 * rollLevel)
       hydraulics(0.71 + 0.17 * f.gearExtension, moving && !off ? 0.32 : 0)
       const alert = enabled && f.stallWarning > 0.5
       warning.gain.setTargetAtTime(alert ? 0.075 : 0, t, 0.01)
@@ -250,12 +250,12 @@ export async function soundscape(
         if (off && previous !== 'crashed' && f.impact) crash(t, f.impact.effect)
         if (ground && previous === 'flying' && descent > 0 && speed > 1) {
           const weight = clamp(descent / 5)
-          const length = 0.31 + 0.39 * rollLevel
-          hit(touchdown, t, 1, 0.24 + 0.38 * weight)
-          hit(strut, t + 0.06, 0.94, 0.13 + 0.24 * weight)
-          hit(skid, t + 0.012, 1.15 + 0.14 * rollLevel, 0.96 * rollLevel,
-            Math.random() * 0.15, length)
-          nextSkid = t + length * 0.8
+          const length = 0.2 + 0.32 * rollLevel
+          hit(touchdown, t, 1, 0.36 + 0.5 * weight)
+          hit(strut, t + 0.065, 1, 0.15 + 0.26 * weight)
+          // Let the rubber strike first, then play the rising squeal as the wheels spin up.
+          hit(skid, t + 0.055, 2.08 + 0.31 * rollLevel, 0.78 * rollLevel, Math.random() * 0.09, length)
+          nextSkid = t + length
         }
         if (gearMoving && !moving && !off) {
           thump(t, 0.23, 140, 0.19)
@@ -267,10 +267,10 @@ export async function soundscape(
       const braking = rollLevel * smooth(0.06, 0.65, friction)
       scrub.gain.setTargetAtTime(braking, t, 0.02)
       if (enabled && braking > 0 && t >= nextSkid) {
-        const length = 0.22 + Math.random() * 0.32
-        const rate = 0.9 + 0.26 * rollLevel + Math.random() * 0.24
+        const length = 0.16 + Math.random() * 0.26
+        const rate = 1.92 + 0.31 * rollLevel + Math.random() * 0.31
         const offset = Math.random() * (skid.duration - rate * length)
-        hit(skid, t, rate, 0.49 + Math.random() * 0.22, offset, length, scrub)
+        hit(skid, t, rate, 0.37 + Math.random() * 0.18, offset, length, scrub)
         nextSkid = t + length * (0.7 + Math.random() * 0.42)
       }
       previous = f.status
