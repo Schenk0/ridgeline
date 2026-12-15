@@ -64,6 +64,7 @@ function horizon(pitch: number, bank: number) {
 export function drawAttitude(pitch: number, bank: number, throttle: number) {
   dial.clearRect(-90, -90, 180, 180)
   arc(74, ink, 14)
+  arc(81, '#93adbd99', 1.5)
   horizon(pitch, bank)
   arc(69, '#ffffff99', 1)
   dial.save()
@@ -82,9 +83,14 @@ export function drawAttitude(pitch: number, bank: number, throttle: number) {
   dial.stroke(wings)
   dial.restore()
 
-  // Throttle sweeps up the right edge from idle to full.
-  const end = 45 * degree
-  arc(85, ink, 8, -end, end)
-  arc(85, '#ffffff55', 4, -end, end)
-  arc(85, gold, 4, end - 2 * end * throttle, end)
+  // The thumb follows the linear height of the vertical throttle input.
+  const end = Math.PI / 4
+  const angle = Math.asin((1 - 2 * throttle) * Math.sin(end))
+  arc(85, ink, 9, -end, end)
+  arc(85, '#ffffff55', 5, -end, end)
+  arc(85, gold, 5, angle, end)
+  dial.beginPath()
+  dial.arc(85 * Math.cos(angle), 85 * Math.sin(angle), 4, 0, circle)
+  dial.fillStyle = gold
+  dial.fill()
 }

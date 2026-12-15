@@ -54,32 +54,33 @@ const throttle = document.querySelector<HTMLInputElement>('#throttle')!
 const gear = document.getElementById('gear')!
 const signed = new Intl.NumberFormat('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 0 })
 
+function gearState(f: Flight) {
+  if (f.kind === 'cub') return 'Fixed'
+  if (f.gearExtension === 1) return 'Down'
+  if (f.gearExtension === 0) return 'Up'
+  return f.gearDown ? 'Lowering' : 'Raising'
+}
+
 export function orientation(f: Flight, turn?: number) {
   const degrees = 360 / tau
   readout('pitch', signed.format(f.pitch * degrees) + '°')
   readout('roll', signed.format(f.bank * degrees) + '°')
-  readout('yaw-rate', signed.format(f.yawRate * degrees) + '°/s')
   readout('speed', String(speedKmh(f.speed)))
   readout('alt', aboveGround(f.agl))
-  readout('vertical-speed', signedTenths.format(f.climb))
+  readout('vertical-speed', signedTenths.format(f.climb) + ' m/s')
   readout('g-load', signedTenths.format(f.normalG) + ' G')
   const power = Math.round(f.throttle * 100)
   if (throttle.valueAsNumber !== power) throttle.valueAsNumber = power
   readout('power', power + '%')
+  const state = gearState(f)
   const locked = f.status !== 'flying' || f.kind === 'cub'
-  gear.toggleAttribute('disabled', locked)
-  readout(
-    'gear',
-    f.kind === 'cub'
-      ? 'Gear fixed'
-      : f.gearExtension === 1
-        ? 'Gear down'
-        : f.gearExtension === 0
-          ? 'Gear up'
-          : f.gearDown
-            ? 'Gear extending'
-            : 'Gear retracting',
-  )
+  if (gear.dataset.state !== state || gear.hasAttribute('disabled') !== locked) {
+    gear.toggleAttribute('disabled', locked)
+    gear.dataset.state = state
+    gear.setAttribute('aria-pressed', String(f.gearDown))
+    gear.title = 'Landing gear ' + state.toLowerCase() + (locked ? '' : ' (G)')
+    gear.setAttribute('aria-label', gear.title)
+  }
   drawAttitude(f.pitch, f.bank, f.throttle)
   compass(f.heading, turn)
 }

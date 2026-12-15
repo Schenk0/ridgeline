@@ -407,72 +407,144 @@ progress {
   }
 }
 #attitude {
-  --side: clamp(120px, 11vw, 165px);
-  --inner: clamp(84px, 7.5vw, 112px);
-  bottom: calc(max(10px, env(safe-area-inset-bottom)) - var(--footer));
+  --side: clamp(284px, 22vw, 322px);
+  --dial: clamp(120px, min(15vw, 19vh), 182px);
+  --panel: 76px;
+  --pad: 16px;
+  --control: 46px;
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) - var(--footer));
   display: grid;
-  grid-template-columns: var(--side) var(--inner) auto var(--inner) var(--side);
+  grid-template-columns: var(--side) var(--dial) var(--side);
   align-items: center;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 3px #071525, 0 0 6px #071525;
+  text-shadow: none;
   white-space: nowrap;
 }
-#attitude canvas {
-  width: clamp(100px, min(15vw, 18.5vh), 194px);
+#attitude::before {
+  content: '';
+  position: absolute;
+  inset: auto 0;
+  height: var(--panel);
+  background: linear-gradient(#142734f5, #0b1925f5);
+  border: 1px solid #96b4c566;
+  border-radius: 9px;
+  box-shadow: 0 3px 9px #0005;
+  z-index: -1;
 }
-.angles,
-.rates {
+.horizon {
+  position: relative;
+}
+.horizon canvas {
+  display: block;
+  width: 100%;
+}
+/* The native vertical slider covers the full sweep of the painted throttle. */
+#throttle {
+  position: absolute;
+  right: -3%;
+  top: 16%;
+  height: 68%;
+  width: 32%;
+  margin: 0;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  appearance: none;
+  background: transparent;
+  touch-action: none;
+  cursor: ns-resize;
+}
+#throttle::-webkit-slider-thumb {
+  appearance: none;
+  height: 1px;
+}
+#throttle::-moz-range-thumb {
+  height: 1px;
+  opacity: 0;
+}
+#power {
+  text-align: center;
+  color: var(--sun);
+  font-size: 13px;
+  font-weight: 700;
+}
+#gear {
+  padding: 0;
+  color: #adc3d2;
+}
+#gear svg {
+  width: 34px;
+  height: 32px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+#gear rect {
+  fill: currentColor;
+}
+#gear[data-state='Up'] .wheels {
+  display: none;
+}
+#gear:is([data-state='Down'], [data-state='Fixed']) {
+  color: #85edb7;
+}
+#gear:is([data-state='Lowering'], [data-state='Raising']) {
+  color: var(--sun);
+}
+#gear:disabled {
+  pointer-events: none;
+}
+.port,
+.starboard {
   display: grid;
-  gap: 12px;
-  font-size: 20px;
+  align-items: center;
+  height: var(--panel);
 }
-.airspeed,
-.angles {
+.port {
+  padding-left: var(--pad);
+  grid-template-columns: 1fr 1fr var(--control);
+}
+.starboard {
+  padding-right: var(--pad);
+  grid-template-columns: var(--control) 1fr 1fr;
+}
+.primary {
+  font-size: 13px;
+  color: #ccdce6;
+}
+.port .primary {
+  grid-area: 1 / 2;
   text-align: right;
 }
-#attitude span,
-#attitude label {
-  display: block;
-  font-size: 11px;
+#attitude span {
+  color: #adc3d2;
+  font-size: 10px;
   font-weight: 650;
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
-#attitude strong {
-  font-size: clamp(28px, 2.5vw, 40px);
-  letter-spacing: -0.045em;
-}
-#attitude small {
-  font-size: 14px;
-}
-#attitude label {
-  margin-top: 6px;
-}
-#power {
-  font-size: 14px;
-  letter-spacing: normal;
-}
-#throttle {
+.primary span {
   display: block;
-  width: 116px;
-  height: 24px;
-  outline-offset: -2px;
-  margin: 0 0 0 auto;
-  touch-action: none;
-  accent-color: var(--sun);
 }
-.climb {
-  font-size: 14px;
+.primary strong {
+  color: white;
+  font-size: 32px;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
 }
-#gear {
-  min-height: 28px;
-  padding: 0;
-  color: var(--sun);
-  font-size: 14px;
-  font-weight: 650;
+.secondary {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  justify-content: space-between;
+  row-gap: 6px;
+  font-size: 15px;
 }
-#gear:disabled {
-  pointer-events: none;
+.secondary b {
+  text-align: right;
+}
+.port .secondary {
+  margin-right: 18px;
 }
 #airframe {
   position: absolute;
@@ -485,65 +557,80 @@ progress {
 #airframe:hover {
   color: var(--sun);
 }
-@media (max-width: 1000px), (max-height: 550px) {
+@media (max-width: 1090px), (max-height: 550px) {
   #attitude {
-    --side: 108px;
-    --inner: 72px;
+    --side: 230px;
+    --dial: 110px;
+    --control: 38px;
+    --pad: 10px;
+    --panel: 66px;
   }
-  #attitude canvas {
-    width: clamp(86px, 18.5vh, 118px);
-  }
-  .angles,
-  .rates {
-    font-size: 16px;
-    gap: 8px;
-  }
-  #attitude span,
-  #attitude label {
-    font-size: 10px;
-  }
-  #attitude strong {
-    font-size: 24px;
-  }
-  #attitude small,
-  #power,
-  #gear,
-  .climb {
-    font-size: 12px;
-  }
-  #throttle {
-    width: 100px;
-  }
-}
-@media (max-width: 800px) {
-  #attitude {
-    --side: min(30vw, 116px);
-    grid-template-columns: var(--side) auto var(--side);
-    column-gap: 8px;
-  }
-  .angles,
-  .rates {
-    grid-row: 2;
-    display: flex;
-    justify-content: space-between;
-    text-align: center;
-  }
-  .rates {
-    grid-column: 3;
-  }
-  #attitude canvas {
-    grid-area: 1 / 2 / 3 / 3;
-    width: min(28vw, 114px);
-  }
-  #attitude span,
-  #attitude label {
+  #attitude span {
     font-size: 9px;
   }
+  .primary strong {
+    font-size: 25px;
+  }
+  .primary,
+  #power {
+    font-size: 11px;
+  }
+  .secondary {
+    font-size: 13px;
+  }
+  .port .secondary {
+    margin-right: 8px;
+  }
+  #gear svg {
+    width: 29px;
+    height: 28px;
+  }
+}
+@media (max-width: 900px) {
   #airframe {
     display: none;
   }
-  #throttle {
-    width: 100%;
+  #attitude {
+    --dial: min(28vw, 114px);
+    --panel: 118px;
+    --side: min(33vw, 134px);
+    --pad: 8px;
+  }
+  .port,
+  .starboard {
+    grid-template-columns: 1fr;
+    grid-template-rows: 46px 37px 35px;
+  }
+  .port .primary {
+    grid-area: auto;
+  }
+  .primary strong {
+    font-size: 22px;
+  }
+  .port .secondary {
+    margin: 0;
+  }
+  .secondary {
+    row-gap: 0;
+    font-size: 12px;
+  }
+  #gear,
+  #power {
+    grid-row: 3;
+    min-height: 34px;
+    display: grid;
+    align-items: center;
+    border-top: 1px solid #aac6d333;
+    border-radius: 0;
+  }
+  #power {
+    font-size: 13px;
+    justify-content: start;
+    padding-left: 6px;
+  }
+  #gear {
+    justify-content: end;
+    padding-right: 6px;
   }
 }
 @media (max-width: 1100px) {
@@ -660,7 +747,7 @@ progress {
     font-size: 11px;
   }
 }
-@media (max-width: 600px) and (min-height: 501px), (max-width: 560px) {
+@media (max-width: 600px) {
   #open-map {
     bottom: 140px;
   }
@@ -679,17 +766,6 @@ progress {
   }
 }
 @media (max-width: 390px) {
-  .angles,
-  .rates {
-    font-size: 14px;
-    gap: 3px;
-  }
-  .rates {
-    margin-left: -6px;
-  }
-  .climb {
-    font-size: 11px;
-  }
   #screen {
     display: none;
   }
