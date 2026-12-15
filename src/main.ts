@@ -6,6 +6,7 @@ import { MapCamera, distanceScale, mapReadings, navigation, type Waypoint } from
 import { layers } from './overlays.ts'
 import { plant, plantRows } from './forest.ts'
 import { soundscape } from './audio.ts'
+import { flightSounds } from './sounds.ts'
 import {
   bake,
   biome,
@@ -300,10 +301,11 @@ opacity.oninput = () => {
 const throttle = document.querySelector<HTMLInputElement>('#throttle')!
 const locationSelect = document.querySelector<HTMLSelectElement>('#start')!
 const aircraftSelect = document.querySelector<HTMLSelectElement>('#aircraft')!
-const levels = { music: 1, engine: 1, wind: 1, effects: 1 }
+const levels = { engine: 1, wind: 1, effects: 1 }
 let mixing = false
 let kind: Kind = 'raptor'
 let startPoint: Start = 'runway'
+let sounds: ReturnType<typeof flightSounds> | undefined
 let audio: ReturnType<typeof soundscape> | undefined
 let muted = false
 function updateAudio() {
@@ -311,18 +313,19 @@ function updateAudio() {
   audio.update(
     flight,
     !survey && !mapView && !busy && !muted && !document.hidden && (panel.open ? mixing : !paused),
+    cameraMode === 'pilot',
   )
 }
 function enableAudio() {
-  if (muted || !window.AudioContext) return
-  audio ??= soundscape(levels)
+  if (muted || !sounds) return
+  audio ??= soundscape(new AudioContext(), levels, sounds)
   el('mix-mute').textContent = 'Mute all'
   if (audio.ctx.state === 'suspended') void audio.ctx.resume()
   el('sound').setAttribute('aria-pressed', 'true')
   el('waves').setAttribute('d', 'M16 9q3 3 0 6m3-9q6 6 0 12')
   updateAudio()
 }
-for (const name of ['music', 'engine', 'wind', 'effects'] as const) {
+for (const name of ['engine', 'wind', 'effects'] as const) {
   const slider = document.querySelector<HTMLInputElement>('#' + name)!
   slider.oninput = () => {
     levels[name] = slider.valueAsNumber / 100
@@ -1261,6 +1264,9 @@ async function start() {
     if (!busy) render()
   })
   await generate()
+  // Synthesize while the GPU finishes the first draw. Only a user gesture
+  // should open the audio device.
+  if (window.AudioContext && window.AudioBuffer) sounds = flightSounds()
   // The first real draw may compile GPU pipelines lazily. Leave the
   // loading screen up until that frame is ready and start the clock there.
   const firstFrame = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)

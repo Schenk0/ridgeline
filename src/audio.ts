@@ -1,255 +1,258 @@
+import { vec3 } from 'gl-matrix'
+import { densityRatio, gravity } from './aerodynamics.ts'
 import type { Flight } from './flight.ts'
+import { clamp, smooth, tau } from './noise.ts'
+import type { flightSounds } from './sounds.ts'
 
-// D major in 6/8. Each bar has four bowed parts, then a horn phrase
-// written as [eighth-note offset, MIDI note, duration in eighths].
-type Bar = [[number, number, number, number], ...[number, number, number][]]
-// prettier-ignore
-const score: Bar[] = [
-  [[38, 45, 54, 64], [0, 57, 2], [2, 62, 1], [3, 66, 3]],
-  [[37, 45, 52, 61], [0, 64, 4], [4, 61, 2]],
-  [[35, 42, 57, 62], [0, 62, 5]],
-  [[31, 43, 54, 59], [1, 59, 2], [3, 57, 2]],
-  [[30, 45, 54, 62], [0, 57, 2], [2, 62, 1], [3, 66, 3]],
-  [[31, 43, 55, 59], [0, 67, 3], [3, 71, 2], [5, 69, 1]],
-  [[33, 45, 52, 62], [0, 69, 5]],
-  [[33, 45, 52, 61]],
-  [[35, 42, 54, 62], [0, 66, 3], [3, 69, 2], [5, 71, 1]],
-  [[33, 45, 52, 61], [0, 73, 3], [3, 69, 3]],
-  [[31, 43, 54, 59], [0, 71, 4], [4, 67, 2]],
-  [[30, 45, 54, 62], [0, 66, 4], [4, 62, 2]],
-  [[28, 47, 55, 62], [0, 64, 3], [3, 67, 3]],
-  [[31, 43, 55, 59], [0, 69, 2], [2, 67, 1], [3, 62, 3]],
-  [[33, 45, 52, 61], [0, 64, 4], [4, 61, 2]],
-  [[38, 45, 54, 62], [0, 62, 5]],
-]
+export function soundscape(
+  ctx: AudioContext,
+  levels: Record<'engine' | 'wind' | 'effects', number>,
+  sounds: ReturnType<typeof flightSounds>,
+) {
+  const { abs, random, sin, sqrt } = Math
+  // Choose once per sound or loop cycle, never per animation frame.
+  const nudge = (amount = 0.03) => 1 + (2 * random() - 1) * amount
 
-function timbre(ctx: AudioContext, harmonics: number[]) {
-  return ctx.createPeriodicWave(new Float32Array(harmonics.length), new Float32Array(harmonics))
-}
-
-function music(ctx: AudioContext, bus: AudioNode) {
-  const section = ctx.createGain()
-  const mix = ctx.createGain()
-  mix.gain.value = 0
-  section.connect(mix).connect(bus)
-
-  // A stereo hall impulse, with progressively darker late reflections.
-  const hall = ctx.createConvolver()
-  const impulse = ctx.createBuffer(2, Math.floor(ctx.sampleRate * 2.7), ctx.sampleRate)
-  for (let channel = 0; channel < 2; channel++) {
-    const samples = impulse.getChannelData(channel)
-    let reflection = 0
-    for (let i = Math.floor(ctx.sampleRate * 0.034); i < samples.length; i++) {
-      const t = i / samples.length
-      reflection += (Math.random() * 2 - 1 - reflection) * (0.32 - 0.27 * t)
-      samples[i] = reflection * Math.exp(-5 * t)
-    }
-  }
-  hall.buffer = impulse
-  const wet = ctx.createGain()
-  wet.gain.value = 0.32
-  section.connect(hall).connect(wet).connect(mix)
-
-  const strings = timbre(
-    ctx,
-    [0, 1, 0.52, 0.31, 0.19, 0.16, 0.08, 0.1, 0.054, 0.05, 0.06, 0.04, 0.025, 0.02],
-  )
-  const horn = timbre(ctx, [0, 1, 0.58, 0.34, 0.18, 0.07, 0.032, 0.015])
-  const harp = timbre(ctx, [0, 1, 0.24, 0.12, 0.07, 0.08, 0.025])
-  const eighth = 0.51
-  const bow = 6 * eighth + 0.62
-  let bar = 0
-  let next = 0
-  function note(
-    wave: PeriodicWave,
-    key: number,
-    at: number,
-    hold: number,
-    level: number,
-    pan: number,
-    cents = 0,
-  ) {
-    const source = ctx.createOscillator()
-    source.setPeriodicWave(wave)
-    source.frequency.value = 440 * 2 ** ((key - 69) / 12)
-    if (wave !== harp) {
-      // Slightly different vibrato rates keep the bowed parts from locking together.
-      const bend = Float32Array.from({ length: 128 }, (_, i) => {
-        const t = (hold * i) / 127
-        if (wave === horn) return -9 * Math.exp(-t * 15) + 6 * Math.min(1, t) * Math.sin(t * 29)
-        return cents + 3 * Math.sin(t * (26 + cents * 0.35))
-      })
-      source.detune.setValueCurveAtTime(bend, at, hold)
-    }
-    const voice = ctx.createGain()
-    const attack = wave === harp ? 0.012 : wave === horn ? 0.22 : 1.15
-    const end = at + hold + (wave === horn ? 0.67 : 1.42)
-    voice.gain.setValueAtTime(0, at)
-    voice.gain.linearRampToValueAtTime(level, at + attack)
-    if (wave !== harp) voice.gain.linearRampToValueAtTime(level * 0.79, at + hold)
-    voice.gain.exponentialRampToValueAtTime(0.00001, end)
-    const seat = ctx.createStereoPanner()
-    seat.pan.value = pan
-    source.connect(voice).connect(seat).connect(section)
-    source.start(at)
-    source.stop(end)
-  }
-  return (gain: number) => {
-    const now = ctx.currentTime
-    mix.gain.setTargetAtTime(gain, now, gain ? 0.48 : 0.12)
-    // The animation loop queues entire bars on the audio clock. During a
-    // long pause, resume with the next phrase instead of playing catch-up.
-    if (!gain || next > now + 0.35) return
-    const [chord, ...melody] = score[bar % score.length]
-    const start = Math.max(now + 0.03, next)
-    for (const [i, key] of chord.entries()) {
-      const seat = [0.24, -0.24, 0.52, -0.53][i]
-      const level = [0.053, 0.037, 0.033, 0.031][i]
-      note(strings, key, start, bow, level, seat, -4)
-      note(strings, key, start + 0.042, bow, level * 0.78, -seat, 5)
-    }
-    const reprise = bar % (score.length * 2) >= score.length
-    // A quieter harp interlude leaves space before the octave-doubled return.
-    for (const [offset, key, duration] of melody) {
-      if (reprise && bar % score.length < 8) break
-      if (reprise) note(horn, key - 12, start + offset * eighth + 0.02, duration * eighth, 0.062, 0.21)
-      note(horn, key, start + offset * eighth, duration * eighth, 0.105, -0.14)
-    }
-    // A brighter answering line on alternate passes through the theme.
-    const picking = reprise ? [1, 2, 3, 2, 3, 1] : [1, 3, 2]
-    for (const [i, part] of picking.entries()) {
-      note(harp, chord[part] + 12, start + (i * 6 * eighth) / picking.length, 0.85, 0.048, 0.43)
-    }
-    next = start + 6 * eighth
-    bar++
-  }
-}
-
-// All sound is synthesized locally. Browsers require a gesture to start audio.
-export function soundscape(levels: Record<'music' | 'engine' | 'wind' | 'effects', number>) {
-  const ctx = new AudioContext()
-  const bus = ctx.createGain()
-  bus.gain.value = 0
-  bus.connect(ctx.destination)
-  function channel(level: number) {
+  function volume(output: AudioNode, level = 0) {
     const node = ctx.createGain()
     node.gain.value = level
-    node.connect(bus)
+    node.connect(output)
     return node
   }
+  const masterLevel = 0.59
+  const master = volume(ctx.destination)
+  const canopy = ctx.createBiquadFilter()
+  canopy.frequency.value = 14000
+  canopy.connect(master)
   const channels = {
-    music: channel(levels.music),
-    engine: channel(levels.engine),
-    wind: channel(levels.wind),
-    effects: channel(levels.effects),
+    engine: volume(canopy, levels.engine),
+    wind: volume(canopy, levels.wind),
+    effects: volume(master, levels.effects),
   }
-  const play = music(ctx, channels.music)
-  const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate)
-  const samples = buffer.getChannelData(0)
-  for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
-  function noise(type: BiquadFilterType, cutoff: number, output: AudioNode) {
-    const src = ctx.createBufferSource(),
-      filter = ctx.createBiquadFilter(),
-      gain = ctx.createGain(),
-      stereo = ctx.createStereoPanner()
-    src.buffer = buffer
-    src.loop = true
-    filter.type = type
-    filter.frequency.value = cutoff
-    filter.Q.value = 0.65
-    gain.gain.value = 0
-    src.connect(filter).connect(gain).connect(stereo).connect(output)
-    src.start(0, Math.random() * buffer.duration)
-    return { gain: gain.gain, cutoff: filter.frequency, pan: stereo.pan }
-  }
-  const wind = noise('bandpass', 900, channels.wind),
-    tires = noise('lowpass', 210, channels.effects),
-    rumble = noise('lowpass', 500, channels.engine),
-    exhaust = noise('bandpass', 430, channels.engine)
+  const { engine, wind, effects } = channels
 
-  function tone(harmonics: number[], output = channels.engine) {
+  function player(clip: AudioBuffer, loop = false) {
+    const node = ctx.createBufferSource()
+    node.buffer = clip
+    node.loop = loop
+    return node
+  }
+
+  let fade = 0.045
+  function loop(clip: AudioBuffer, output: AudioNode, pan = 0) {
+    const source = player(clip, true)
+    const stereo = ctx.createStereoPanner()
+    stereo.pan.value = pan
+    stereo.connect(output)
+    const gain = volume(stereo)
+    source.connect(gain)
+    source.start(0, random() * clip.duration)
+    // Ease toward a new target on each audible start and roughly once per loop.
+    let next = 0, pitch = 1, strength = 1
+    return (rate: number, level: number, lag = 0.08) => {
+      const t = ctx.currentTime
+      if (!level) next = 0
+      else if (t >= next) {
+        pitch = nudge(clip === sounds.hydraulic ? 0.012 : 0.003)
+        strength = nudge()
+        next = t + clip.duration / rate
+      }
+      source.playbackRate.setTargetAtTime(rate * pitch, t, lag)
+      gain.gain.setTargetAtTime(level * strength, t, fade)
+    }
+  }
+
+  const prop = loop(sounds.propeller, engine)
+  const fan = loop(sounds.turbine, engine, -0.16)
+  const compressor = loop(sounds.whine, engine, 0.16)
+  const exhaust = loop(sounds.roar, engine, 0.08)
+  const rumble = loop(sounds.burner, engine, -0.08)
+  const rush = loop(sounds.ridge, wind, -0.45)
+  const slipstream = loop(sounds.ridge, wind, 0.45)
+  const direction = ctx.createStereoPanner()
+  direction.connect(wind)
+  const buffet = loop(sounds.ridge, direction)
+  const vortex = loop(sounds.gust, direction)
+  const tires = loop(sounds.rolling, effects)
+  const scrub = volume(effects)
+  let nextSkid = 0
+  const hydraulics = loop(sounds.hydraulic, effects)
+
+  // Loop one beep and its pause on the audio clock, starting on the first warning frame.
+  const warning = volume(effects)
+  const pulse = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.38), ctx.sampleRate)
+  const samples = pulse.getChannelData(0)
+  for (let i = 0; i < samples.length; i++) {
+    const time = i / ctx.sampleRate
+    const envelope = clamp(Math.min(time, 0.16 - time) / 0.008)
+    samples[i] = envelope * sin(tau * 820 * time)
+  }
+  let horn: AudioBufferSourceNode | undefined
+
+  let hits: GainNode
+  function hit(
+    clip: AudioBuffer,
+    at: number,
+    rate: number,
+    level: number,
+    offset = 0,
+    duration?: number,
+    output = hits,
+  ) {
+    const source = player(clip)
+    rate *= nudge(0.018)
+    level *= nudge()
+    source.playbackRate.value = rate
+    const gain = volume(output, level)
+    source.connect(gain)
+    if (clip === sounds.breakup) {
+      // The stereo mix already includes its own attack and decay.
+      source.start(at)
+      return
+    }
+    const length = duration ?? (clip.duration - offset) / rate
+    if (output === scrub) offset = random() * (clip.duration - rate * length)
+    gain.gain.setValueAtTime(0, at)
+    gain.gain.linearRampToValueAtTime(level, at + (output === scrub ? 0.065 : 0.004))
+    gain.gain.setValueAtTime(level, at + length * 0.58)
+    gain.gain.linearRampToValueAtTime(0, at + length)
+    source.start(at, offset)
+    source.stop(at + length)
+  }
+
+  function splash(at: number) {
+    const length = 0.46 * nudge()
     const source = ctx.createOscillator()
-    source.setPeriodicWave(timbre(ctx, harmonics))
-    const volume = ctx.createGain()
-    volume.gain.value = 0
-    source.connect(volume).connect(output)
-    source.start()
-    return { frequency: source.frequency, gain: volume.gain }
+    const gain = volume(hits)
+    source.frequency.setValueAtTime(96 * nudge(0.018), at)
+    source.frequency.exponentialRampToValueAtTime(35, at + length * 0.45)
+    gain.gain.setValueAtTime(0.32 * nudge(), at)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + length)
+    source.connect(gain)
+    source.start(at)
+    source.stop(at + length)
+    hit(sounds.splash, at, 0.89, 0.86)
+    hit(sounds.splash, at + 0.15 * nudge(), 1.2, 0.31, 0.45)
   }
-  const prop = tone([0, 0.66, 1, 0.43, 0.72, 0.24, 0.31, 0.16, 0.19, 0.09, 0.08, 0.05, 0.06])
-  const turbine = tone([0, 1, 0.33, 0.24, 0.08, 0.035])
-  const warning = tone([0, 1, 0.12], channels.effects)
-  warning.frequency.value = 720
 
-  function touchdown(impact?: Flight['impact']) {
-    const crash = !!impact
-    const water = impact?.effect === 'splash'
-    const blast = impact?.effect === 'explosion'
-    const t = ctx.currentTime
-    const src = ctx.createBufferSource()
-    const filter = ctx.createBiquadFilter()
-    const hit = ctx.createGain()
-    const duration = blast ? 2.4 : crash ? 1.2 : 0.6
-    src.buffer = buffer
-    filter.frequency.setValueAtTime(water ? 950 : crash ? 6300 : 1300, t)
-    if (water) filter.frequency.exponentialRampToValueAtTime(3400, t + 0.18)
-    filter.frequency.exponentialRampToValueAtTime(85, t + duration * 0.7)
-    hit.gain.setValueAtTime(crash ? 0.58 : 0.43, t)
-    hit.gain.exponentialRampToValueAtTime(0.001, t + duration)
-    src.connect(filter).connect(hit).connect(channels.effects)
-    src.start()
-    src.stop(t + duration)
-    const thud = ctx.createOscillator()
-    const level = ctx.createGain()
-    thud.frequency.setValueAtTime(blast ? 160 : crash ? 115 : 80, t)
-    thud.frequency.exponentialRampToValueAtTime(32, t + 0.18)
-    level.gain.setValueAtTime(blast ? 0.5 : crash ? 0.32 : 0.25, t)
-    level.gain.exponentialRampToValueAtTime(0.001, t + duration * 0.4)
-    thud.connect(level).connect(channels.effects)
-    thud.start()
-    thud.stop(t + duration * 0.4)
+  function gear(t: number, down: boolean, locked: boolean) {
+    if (!locked) {
+      hit(sounds.latch, t, down ? 1.12 : 0.92, 0.31, 0, 0.18)
+      return
+    }
+    // The downlock snaps into place. Stowing ends with a lower door closure.
+    hit(sounds.latch, t, down ? 0.94 : 0.71, down ? 0.59 : 0.45)
+    hit(sounds.latch, t + (down ? 0.068 : 0.13) * nudge(), down ? 1.22 : 0.83, 0.27)
   }
-  let previous: Flight['status'] = 'flying'
+
+  let flight: Flight | undefined
+  let previous: Flight['status']
+  let gearMoving = false
+  let descent = 0
   return {
     ctx,
     setLevel(name: keyof typeof channels, level: number) {
       channels[name].gain.setTargetAtTime(level, ctx.currentTime, 0.018)
     },
-    update(f: Flight, enabled: boolean) {
+    update(f: Flight, enabled: boolean, pilot: boolean) {
       const t = ctx.currentTime
       const off = f.status === 'crashed'
+      // Clear space for the initial blast even at full throttle in a bank.
+      fade = off && f.impact?.effect === 'explosion' ? 0.003 : 0.045
+      const ground = f.status === 'landed'
       const jet = f.kind !== 'cub'
       const deep = f.kind === 'blackbird'
-      const speed = Math.min(2, f.speed / f.profile.cruise)
-      const load = Math.min(
-        1,
-        Math.abs(f.rollRate) * 0.32 + Math.abs(f.right[1]) * 0.55 + Math.abs(f.pitchRate) * 0.48,
-      )
       const power = f.power
-      bus.gain.setTargetAtTime(enabled ? 0.76 : 0, t, 0.035)
-      const soaring = Math.min(1, Math.max(0, f.agl / 950 + f.climb / 150))
-      play(enabled && levels.music > 0 && !off ? 0.62 + 0.32 * soaring : 0)
-      prop.frequency.setTargetAtTime(18 + 30 * power + 6 * speed + 0.21 * Math.sin(t * 9.1), t, 0.09)
-      prop.gain.setTargetAtTime(off || jet ? 0 : 0.055 + 0.088 * power, t, 0.075)
-      turbine.frequency.setTargetAtTime(
-        (deep ? 125 : 205) + (deep ? 240 : 390) * power + speed * 52,
-        t,
-        0.24,
-      )
-      turbine.gain.setTargetAtTime(off || !jet ? 0 : 0.012 + 0.011 * power, t, 0.1)
-      rumble.cutoff.setTargetAtTime((deep ? 80 : 155) + power * (jet ? 185 : 290), t, 0.16)
-      rumble.gain.setTargetAtTime(off ? 0 : jet ? 0.41 + 0.67 * power : 0.13 + 0.21 * power, t, 0.08)
-      exhaust.cutoff.setTargetAtTime((deep ? 210 : 330) + 580 * power, t, 0.17)
-      exhaust.gain.setTargetAtTime(off || !jet ? 0 : 0.09 + 0.24 * power ** 2, t, 0.085)
-      wind.gain.setTargetAtTime(off ? 0 : Math.min(0.25, speed * (0.078 + 0.085 * load)), t, 0.13)
-      wind.cutoff.setTargetAtTime(460 + speed * (jet ? 980 : 590) + 750 * load, t, 0.1)
-      wind.pan.setTargetAtTime(0.55 * f.right[1], t, 0.14)
-      tires.gain.setTargetAtTime(f.status === 'landed' ? Math.min(0.4, f.speed * 0.009) : 0, t, 0.06)
-      warning.gain.setTargetAtTime(0.045 * f.stallWarning ** 2, t, 0.13)
-      if (previous !== f.status && (off || (f.status === 'landed' && f.speed > 0)) && enabled) {
-        touchdown(f.impact)
+      const speed = off ? 0 : f.speed
+      const moving = f.gearExtension > 0 && f.gearExtension < 1
+      master.gain.setTargetAtTime(enabled ? masterLevel : 0, t, 0.025)
+      canopy.frequency.setTargetAtTime(pilot ? 1150 : 14000, t, 0.07)
+
+      // Zero throttle cuts the engine even while the aircraft is still moving.
+      // Let the whine lag behind thrust and bring up the exhaust with the flame.
+      const running = !off && f.throttle > 0
+      const spool = sqrt(power)
+      const burn = smooth(0.53, 0.98, power)
+      const jets = jet && running ? (pilot ? 0.72 : 1) : 0
+      const pitch = (deep ? 0.42 : 0.58) + spool * (deep ? 0.53 : 0.72)
+      fan(pitch, jets * (deep ? 0.135 : 0.126) * (0.65 + spool), 0.17)
+      compressor(pitch * 0.91, jets * (deep ? 0.13 : 0.19) * (1 - 0.35 * burn), 0.24)
+      exhaust(0.29 + pitch * 0.25, jets * (deep ? 0.61 : 0.78) * (0.12 + power + burn * 0.36))
+      rumble(0.32 + pitch * 0.45, jets * (deep ? 0.94 : 0.55) * (0.24 + 0.5 * spool + burn * 0.49))
+      prop(0.72 + 1.23 * spool + 0.12 * clamp(speed / 55), !jet && running ? 0.41 + 0.84 * power : 0)
+
+      const flow = clamp(speed * sqrt(densityRatio(f.y)) / f.profile.cruise, 0, 1.65)
+      const roll = f.rollRate / f.profile.rollSpeed
+      const slip = vec3.dot(f.track, f.right)
+      const load = smooth(1.15, 4, abs(f.normalG))
+      const drag = smooth(2, 10, vec3.length(f.loads.drag))
+      const bank = smooth(0.45, 0.96, abs(f.right[1]))
+      const strain = abs(roll) + 0.8 * bank + load + 3 * abs(slip)
+      const turbulence = ground ? 0 : clamp(flow * 1.6) * clamp(strain + drag * 0.6 + f.stallWarning)
+      const pan = clamp(roll * 0.42 - f.right[1] * 0.3 + slip, -0.75, 0.75)
+      direction.pan.setTargetAtTime(pan, t, 0.09)
+      // Slightly different rates keep the gusts from repeating in lockstep.
+      const breeze = flow * (0.19 + 0.07 * f.gearExtension)
+      rush(0.64 + flow * 0.32, breeze)
+      slipstream(0.77 + flow * 0.35, breeze)
+      buffet(0.34 + flow * 0.12, 0.67 * turbulence)
+      vortex(0.94 - 0.44 * turbulence, (0.22 + 0.4 * turbulence) * turbulence, 0.15)
+
+      const rollLevel = ground ? sqrt(clamp(speed / 100)) : 0
+      const friction = vec3.length(f.loads.friction) / gravity
+      const wheelLoad = ground ? clamp(vec3.length(f.loads.support) / gravity) : 0
+      tires(0.6 + rollLevel * 0.55, 0.3 * rollLevel * wheelLoad)
+      const travel = f.gearDown ? f.gearExtension : 1 - f.gearExtension
+      const pressure = sin(Math.PI * travel)
+      const drive = f.gearDown ? 1.02 - 0.29 * travel : 0.74 + 0.25 * travel
+      hydraulics(drive + 0.11 * pressure, moving && !off ? 0.16 + 0.25 * pressure : 0)
+      const alert = enabled && f.stallWarning > 0.5
+      // Vary the warning level without shifting its frequency or cadence.
+      if (alert && !horn) {
+        warning.gain.setTargetAtTime(0.075 * nudge(), t, 0.01)
+        horn = player(pulse, true)
+        horn.connect(warning)
+        horn.start()
+      } else if (!alert && horn) {
+        warning.gain.setTargetAtTime(0, t, 0.01)
+        horn.stop(t + 0.05)
+        horn = undefined
+      }
+
+      if (flight !== f) {
+        hits?.gain.setTargetAtTime(0, t, 0.015)
+        hits = volume(effects, 1)
+        nextSkid = 0
+        flight = f
+      } else if (enabled) {
+        if (off && previous !== 'crashed' && f.impact) {
+          if (f.impact.effect === 'splash') splash(t)
+          else hit(sounds.breakup, t, 1, 1 / masterLevel)
+        }
+        if (ground && previous === 'flying' && descent > 0 && speed > 1) {
+          const weight = clamp(descent / 5)
+          const length = 0.16 + 0.28 * rollLevel
+          // Stagger the two tire skids as the main wheels take the load.
+          hit(sounds.skid, t, 0.94 + 0.09 * rollLevel, 0.74 * rollLevel, 0, length)
+          hit(sounds.skid, t + 0.085 * nudge(), 0.92 + 0.07 * rollLevel, 0.42 * rollLevel, 0.56, length * 0.9)
+          hit(sounds.touchdown, t, 1, 0.13 + 0.32 * weight)
+          hit(sounds.strut, t + 0.035 * nudge(), 1, 0.045 + 0.21 * weight)
+          nextSkid = t + length
+        }
+        if (moving !== gearMoving && !off) gear(t, f.gearDown, !moving)
+      }
+
+      // Overlap longer scrapes so braking is continuous while the tires slip.
+      const braking = rollLevel * smooth(0.06, 0.65, friction)
+      scrub.gain.setTargetAtTime(braking, t, 0.02)
+      if (enabled && braking > 0 && t >= nextSkid) {
+        const length = 0.51 + random() * 0.39
+        hit(sounds.skid, t, 0.93 + 0.105 * rollLevel, 0.38 + random() * 0.12, 0, length, scrub)
+        nextSkid = t + length * 0.72
       }
       previous = f.status
+      gearMoving = moving
+      descent = -f.climb
     },
   }
 }

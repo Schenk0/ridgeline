@@ -42,7 +42,7 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 
 Press **V** once from chase to enter **Horizon**. The camera follows your flight path through turns and climbs while the horizon stays level. Look around with the mouse or the right stick. Let go and the camera eases back behind the plane.
 
-**Num** means the numeric keypad. Tap **Z** or **X** to set the throttle to 100% or 0% instantly. Engine power still takes time to respond.
+**Num** means the numeric keypad. Tap **Z** or **X** to set the throttle to 100% or 0% instantly. Engine power still takes time to respond. At 0% the engine goes quiet, but you can still hear wind and rolling tires while moving.
 
 On a touchscreen, drag to steer. With a gamepad, use the left stick to fly, the bumpers for rudder and the triggers for throttle.
 
@@ -76,7 +76,7 @@ Drag to pan, scroll to zoom and right-drag to orbit. Press **C** again to resume
 - [Watersheds](src/watershed.ts), [erosion](src/erosion.ts) and [climate](src/climate.ts) shape riverbeds, rain shadows and forests. [God view](src/overlays.ts) exposes the fields behind the scenery.
 - The [WebGL 2 renderer](src/renderer.ts) draws a detailed mesh near the camera and coarser terrain toward the horizon. The [shaders](src/shaders.ts) add rock, snow, vegetation and water.
 - The [flight model](docs/flight.md) uses moving control surfaces, airspeed and angle of attack to calculate how each aircraft turns, climbs and stalls. [Collision checks](src/landing.ts) track the wheels and airframe against the terrain and obstacles.
-- [Web Audio](src/audio.ts) synthesizes the engine, wind, alerts and music in the browser.
+- [Web Audio](src/audio.ts) mixes [procedural sounds](src/sounds.ts) made from sine waves and filtered noise. The browser generates them once, then varies pitch, volume and stereo position with the flight. No audio files are needed.
 
 ## Measure flight performance
 
