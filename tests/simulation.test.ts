@@ -29,7 +29,7 @@ import {
   biome,
 } from '../src/terrain.ts'
 import { Flight, input, departure, type Kind } from '../src/flight.ts'
-import { densityRatio, gravity } from '../src/aerodynamics.ts'
+import { densityRatio, gravity, loading, profiles, propulsion, trim } from '../src/aerodynamics.ts'
 import { blockIndex, blockSize, plant, hitsTree } from '../src/forest.ts'
 const world = mountains(458)
 const strip = world.airports.nearest(0, 0)
@@ -751,6 +751,24 @@ test('the erosion overlay distinguishes removal, no change and deposition', () =
   assert.ok(values[0] < values[1] && values[1] < values[2])
   assert.equal(values[1], 128)
   assert.notDeepEqual(world.initial, range)
+})
+
+test('the Blackbird outruns the Raptor from the valley up and peaks near 17 km', () => {
+  function excessThrust(kind: 'blackbird' | 'raptor', height: number, speed: number) {
+    const p = profiles[kind]
+    const density = densityRatio(height)
+    const level = trim(p, loading(p, speed, density), 0, 0, speed)
+    return propulsion(p, speed, density) - level.thrust
+  }
+
+  // At each speed only the Blackbird should still accelerate in level flight.
+  for (const [height, speed] of [[0, 480], [2000, 520], [10000, 700], [18000, 900]]) {
+    assert.ok(excessThrust('blackbird', height, speed) > 0, String(height))
+    assert.ok(excessThrust('raptor', height, speed) < 0, String(height))
+  }
+  assert.ok(excessThrust('blackbird', 17000, 950) > 0)
+  assert.ok(excessThrust('blackbird', 17000, 990) < 0)
+  assert.ok(excessThrust('blackbird', 40000, 950) < 0)
 })
 
 test('jets keep their bank on release and pull toward the top of the cockpit', () => {

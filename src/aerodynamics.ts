@@ -62,7 +62,7 @@ export const profiles = {
     approach: 82,
     thrust: 289000,
     propPower: 0,
-    ramGain: 1.53,
+    ramGain: 3,
     incidence: 0.012,
     critical: 0.32,
     parasite: 0.017,
@@ -149,9 +149,10 @@ export function loading(p: Profile, speed: number, density: number) {
 }
 
 export function propulsion(p: Profile, speed: number, density: number) {
-  // Propeller thrust becomes power-limited. The Blackbird gains inlet
-  // thrust at supersonic speeds, particularly in the thin upper atmosphere.
-  const ram = p.ramGain * (1 - density) * smooth(300, 880, speed)
+  // Give the Blackbird inlet thrust just after liftoff, even in the valley.
+  // Above about 17 km, thinning air limits the gain instead of increasing it.
+  const inlet = Math.min(1 - 0.4 * density, 6 * density)
+  const ram = p.ramGain * inlet * smooth(115, 240, speed)
   const thrust = p.propPower
     ? p.propPower / Math.hypot(speed, p.propPower / p.thrust)
     : p.thrust * (1 + ram)
