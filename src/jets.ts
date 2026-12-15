@@ -6,6 +6,13 @@ const titanium: V = [0.32, 0.34, 0.36]
 const glow: V = [1.45, 0.57, 0.23]
 const sides = [-1, 1]
 
+const blackbirdHeight = (x: number) => 0.031 - (x - 1) * 0.012
+const raptorHeight = (x: number) => 0.177 - 0.0065 * x * x
+export const wingtips = {
+  blackbird: { x: 8.462, y: blackbirdHeight(8.462), z: 10.353 },
+  raptor: { x: 6.796, y: raptorHeight(6.796), z: 3.736 },
+}
+
 // Paired chines are part of the fuselage cross section, so the nose
 // transitions continuously from a narrow point to the broad delta.
 export function blackbird(mesh: Airframe) {
@@ -121,10 +128,10 @@ export function blackbird(mesh: Airframe) {
       [8.294, 9.535, 10.965, 0.143],
       [8.406, 9.834, 10.757, 0.128],
       [8.45, 10.037, 10.524, 0.093],
-      [8.462, 10.201, 10.353, 0.067],
+      [wingtips.blackbird.x, 10.201, wingtips.blackbird.z, 0.067],
     ]
     mesh.foil(
-      wing.map(([u, front, back, h]) => [s * u, 0.031 - (u - 1) * 0.012, front, back, h]),
+      wing.map(([u, front, back, h]) => [s * u, blackbirdHeight(u), front, back, h]),
       (i, j) => {
         if ((i === 2 || i === 9) && (j === 2 || j === 3)) return red
         if (j === 4 || j === 7) return seam
@@ -436,10 +443,10 @@ export function raptor(mesh: Airframe) {
       [2.718, 5.43, 0.439],
       [4.288, 4.957, 0.329],
       [6.04, 4.416, 0.227],
-      [6.796, 3.736, 0.123],
+      [wingtips.raptor.x, wingtips.raptor.z, 0.123],
     ]
     mesh.foil(
-      wing.map(([u, back, h]) => [s * u, 0.177 - 0.0065 * u * u, 0.9 * u - 3.55, back, h]),
+      wing.map(([u, back, h]) => [s * u, raptorHeight(u), 0.9 * u - 3.55, back, h]),
       (_, j) => (j === 0 || j === 12 || j === 7 ? edge : j >= 8 ? panel : skin),
       false,
       { surface: s < 0 ? 'left' : 'right', spans: [[2, 4]] },

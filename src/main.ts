@@ -507,6 +507,7 @@ function resetControls() {
     ' to take off.'
   locationSelect.value = startPoint
   time = 0
+  world.trails.reset()
   impactTime = 0
   pause(false)
   render()
@@ -1214,12 +1215,16 @@ function tick(now: number) {
   countFrame(now, !busy && !panel.open && (flight.status === 'crashed' ? impactTime < 1.35 : !paused))
   if (panel.open && mixing) updateAudio()
   if (!busy && !paused && !panel.open && flight.status !== 'crashed' && delta > 0) {
-    time += delta
     stream()
     advanceRain(delta)
     const steps = Math.ceil(delta * 120)
     const stick = readStick()
-    for (let i = 0; i < steps; i++) flight.advance(terrain, delta / steps, stick)
+    const dt = delta / steps
+    for (let i = 0; i < steps; i++) {
+      flight.advance(terrain, dt, stick)
+      time += dt
+      world.trails.record(flight, time)
+    }
     render()
   }
   if (!busy && !panel.open && flight.status === 'crashed' && impactTime < 1.35) {
