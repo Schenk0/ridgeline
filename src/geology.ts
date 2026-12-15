@@ -73,13 +73,13 @@ export function displacement(kind: number, speed: number, d: number, overriding:
       return strength * (1950 * band(0, 26) + (2090 + 1500 * rough) * band(0, 12))
     case contact.subduction:
     case contact.arc: {
-      const arc = kind === contact.subduction ? 3420 : 4840
-      return strength * ((overriding ? (arc + 2200 * rough) * band(13, 7.5) : 0) - 2800 * band(0, 4))
+      const arc = kind === contact.subduction ? 3180 : 4410
+      return strength * ((overriding ? Math.max(0, arc + 2450 * rough) * band(13, 8) : 0) - 1860 * band(0, 5.2))
     }
     case contact.rift:
-      return strength * (800 * band(8, 6) - 1350 * band(0, 4))
+      return strength * (680 * band(8, 6) - 1100 * band(0, 4))
     case contact.ridge:
-      return strength * (2000 * band(0, 18) + 620 * band(0, 4))
+      return strength * (1560 * band(0, 20) + 420 * band(0, 6))
     default:
       return 0
   }
@@ -128,11 +128,12 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     const seafloor = -4030 + 570 * noise(4, 20) + 240 * folds
     const shelf = -180 + 500 * (continent - 0.04) + 130 * folds
 
-    // Inherited geology predates today's plate motion. Folded strata
-    // outcrop as parallel ridges along a broad, gently bending old belt.
+    // Sample the rock column at the depth exposed by folding. Layers
+    // vary faster with depth than along the belt, and can pinch out.
     const belt = smooth(0.01, 0.68, noise(4, 26) + 0.26 * noise(9, 27))
-    const strike = noise(2.8, 34) + 0.06 * noise(7, 35)
-    const ribs = smooth(-0.45, 0.86, Math.sin(48 * strike))
+    const fold = noise(2.8, 34) + 0.075 * noise(7, 35) + 0.024 * noise(15, 44)
+    const beds = noise3(22 * fold, 6 * a + 4 * c, 7 * b - 3 * c, 1, seed + 45)
+    const ribs = smooth(-0.49, 0.55, beds + 0.23 * rough[i])
     const highland = noise(3, 29)
     const platform = 145 + 210 * noise(2, 22) + 560 * smooth(0.08, 0.72, highland)
     // An old sedimentary platform can carry resistant sandstone or more
@@ -143,7 +144,10 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     // shallow grades without covering the plains in short steep hills.
     const alluvium = 5 * noise(66, 42) + 1.8 * noise(142, 43)
     const plain = platform + 140 * interior + 18 * noise(8, 28) + 9 * folds + (1 - belt) * alluvium
-    const inland = plain + 820 * cap + belt * (1 - 0.8 * cap) * (410 + 360 * ribs + 220 * rough[i] + 85 * folds)
+    // Older platforms retain broad warping, even where today's climate
+    // is too dry for much weathering. Leave low alluvial plains gentle.
+    const plateau = 820 + 180 * noise(5, 46) + 100 * noise(15, 47) + 64 * folds
+    const inland = plain + plateau * cap + belt * (1 - 0.8 * cap) * (435 + 310 * ribs + 220 * rough[i] + 85 * folds)
     bedrock[i] = cap > 0.5 ? (carbonate > 0.5 ? rock.limestone : rock.sandstone)
       : belt > 0.35 ? rock.folded : rock.sediment
     erodibility[i] = mix(mix(1.45, 1.2 - 0.82 * ribs, belt), 0.38 + 0.42 * carbonate, cap)
@@ -219,16 +223,28 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     }
     const d = distance[i]
     if (d > 54) continue
-    // Extension varies along the rift. The steep border fault can switch
-    // sides between adjacent basins, with a gentler ramp across the valley.
-    let across = d, relief = 1
+    // Vary the width of the deforming belt and how much plate motion
+    // becomes relief. Use continuous fields so segments blend together.
+    const spread = noise3(x[i], y[i], z[i], 11, seed + 48)
+    const coupling = noise3(wx[i], wy[i], wz[i], 8, seed + 49)
+    let across = d * (1 + 0.32 * spread)
+    let relief = 0.9 + 0.28 * coupling
     if (kind[i] === contact.rift) {
+      // The steep border fault can switch sides between basins.
       const segment = noise3(x[best], y[best], z[best], 8, seed + 41)
-      const tilt = segment * (plate[i] < other[i] ? 1 : -1)
-      across *= 1 + 0.62 * tilt
-      relief = 0.45 + 0.95 * Math.abs(segment) + 0.22 * tilt
+      const side = plate[i] < other[i] ? 1 : -1
+      const tilt = segment * side
+      // The active valley steps between overlapping faults within the belt.
+      const offset = noise3(x[i], y[i], z[i], 20, seed + 50)
+      across = Math.abs(across + side * 6 * offset) * (1 + 0.5 * tilt)
+      relief *= 0.33 + 0.86 * Math.abs(segment) + 0.2 * tilt
+    } else if (kind[i] === contact.arc && overriding[best]) {
+      // Volcanism clusters on parts of the upper plate. Leave gaps along
+      // the arc without changing the boundary or the sinking side.
+      const activity = noise3(wx[i], wy[i], wz[i], 19, seed + 51)
+      relief *= 1 + 0.54 * activity * smooth(3, 10, d)
     }
-    uplift[i] = relief * displacement(kind[i], Math.abs(opening[i]), across, !!overriding[best], rough[i])
+    uplift[i] = relief * (1 - smooth(40, 54, d)) * displacement(kind[i], Math.abs(opening[i]), across, !!overriding[best], rough[i])
     for (let j = 0; j < 8; j++) {
       const neighbor = neighbors[8 * i + j]
       if (source[neighbor] >= 0 || plate[neighbor] !== plate[i]) continue
@@ -274,7 +290,8 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     // Two families of joints form connected weak zones in wet uplands.
     const joint = (f: number, k: number) => Math.abs(noise3(wx[i], wy[i], wz[i], f, seed + k))
     const gap = Math.min(joint(13, 37), joint(18, 38))
-    const wet = smooth(0.15, 0.75, moisture[i])
+    // A small inherited component represents earlier wet periods.
+    const wet = 0.16 + 0.84 * smooth(0.15, 0.75, moisture[i])
     // Dissolution broadens fissures in limestone, isolating residual hills.
     // Resistant sandstone sheds blocks along a narrower set of fractures.
     const fracture = 1 - smooth(0.015, 0.19, gap)

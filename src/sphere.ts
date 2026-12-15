@@ -69,3 +69,8 @@ export function sphere(size: number) {
   }
   return { size, x, y, z, area, neighbors }
 }
+
+// Chord length in kilometres between neighboring cell centers.
+export function reachLength({ x, y, z }: ReturnType<typeof sphere>, i: number, j: number) {
+  return radius * Math.hypot(x[i] - x[j], y[i] - y[j], z[i] - z[j])
+}

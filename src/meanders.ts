@@ -1,11 +1,7 @@
 import { clamp, smooth } from './noise.ts'
-import { radius, type sphere } from './sphere.ts'
+import { reachLength, type sphere } from './sphere.ts'
 
 type Grid = ReturnType<typeof sphere>
-
-export function reachLength({ x, y, z }: Grid, i: number, j: number) {
-  return radius * Math.hypot(x[i] - x[j], y[i] - y[j], z[i] - z[j])
-}
 
 // One lateral migration step. Vectors point toward the eroding outer bank.
 // Express them in world space so the two sides don't swap at a cube edge.

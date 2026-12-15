@@ -1,6 +1,6 @@
 import { route } from './drainage.ts'
 import { smooth } from './noise.ts'
-import { radius, type sphere } from './sphere.ts'
+import { radius, reachLength, type sphere } from './sphere.ts'
 
 type Grid = ReturnType<typeof sphere>
 
@@ -29,8 +29,12 @@ export function oceanMask(height: Float32Array, neighbors: Int32Array) {
 // Reuse preglacial valleys as ice paths. Flux is effective accumulation area
 // in km², with melt below the snowline. This represents one past cold period.
 export function carveIce(grid: Grid, height: Float32Array, moisture: Float32Array, erodibility: Float32Array) {
-  const { x, y, z, area, neighbors } = grid
+  const { y, area, neighbors } = grid
   const { receiver, order } = route(height, neighbors, area, oceanMask(height, neighbors))
+  // The spill surface keeps the downhill ordering valid even at a basin.
+  const surface = new Float32Array(height.length)
+  for (const i of order) surface[i] = Math.max(height[i], surface[receiver[i]] ?? 0)
+  const weights = new Float64Array(8)
   const ice = new Float32Array(height.length)
   const cut = new Float32Array(height.length)
   for (let k = order.length - 1; k >= 0; k--) {
@@ -39,7 +43,24 @@ export function carveIce(grid: Grid, height: Float32Array, moisture: Float32Arra
     const snow = smooth(-320, 420, height[i] - snowline)
     const balance = snow * moisture[i] - (1 - snow) * 0.43
     ice[i] = Math.max(0, ice[i] + area[i] * balance)
-    if (j >= 0) ice[j] += ice[i]
+    if (!ice[i] || j < 0) continue
+    // An ice sheet can feed several downslope neighbors. Weight by slope
+    // so the flow still converges where a valley confines it.
+    let total = 0
+    for (let d = 0; d < 8; d++) {
+      const b = neighbors[8 * i + d]
+      // At a cube corner a diagonal repeats an edge neighbor.
+      if (d >= 4 && neighbors.indexOf(b, 8 * i) < 8 * i + d) {
+        weights[d] = 0
+        continue
+      }
+      const drop = surface[i] - surface[b]
+      weights[d] = drop > 0 ? drop / reachLength(grid, i, b) : 0
+      total += weights[d]
+    }
+    if (total) {
+      for (let d = 0; d < 8; d++) ice[neighbors[8 * i + d]] += ice[i] * weights[d] / total
+    } else ice[j] += ice[i]
   }
 
   // At the coast a thick trunk can scour below sea level. Decrease the
@@ -48,21 +69,24 @@ export function carveIce(grid: Grid, height: Float32Array, moisture: Float32Arra
   for (const i of order) {
     const j = receiver[i]
     if (j < 0) continue
-    const km = radius * Math.hypot(x[i] - x[j], y[i] - y[j], z[i] - z[j])
+    const km = reachLength(grid, i, j)
     length[i] = length[j] + km
     if (ice[i] <= 5) continue
     const strength = 1 - Math.exp((5 - ice[i]) / 48)
     const reach = 1 - smooth(18, 60, length[i])
-    const scour = strength * (0.78 + 0.24 * erodibility[i])
-    const floor = 145 - 500 * scour * reach
+    // Slow ice over a level basin does little work. Preserve some of
+    // the original grade even where a thick trunk reaches its depth limit.
+    const slope = (surface[i] - surface[j]) / km
+    const scour = strength * (0.78 + 0.24 * erodibility[i]) * (1 - Math.exp(-slope / 22))
+    const floor = 0.28 * height[i] - 475 * scour * reach
     const depth = Math.min(height[i] - floor, scour * (570 + 950 * reach))
     if (depth <= 0) continue
     cut[i] = Math.max(cut[i], depth)
-    const width = 1.25 + 2.1 * smooth(10, 160, ice[i])
+    const width = 2.2 + 1.45 * smooth(10, 160, ice[i])
     for (let k = 0; k < 8; k++) {
       const b = neighbors[i * 8 + k]
       if (height[b] <= 0) continue
-      const r = radius * Math.hypot(x[i] - x[b], y[i] - y[b], z[i] - z[b])
+      const r = reachLength(grid, i, b)
       const wall = 1 - smooth(0.35 * width, width, r)
       cut[b] = Math.max(cut[b], Math.min(depth, height[b] - floor) * wall)
     }

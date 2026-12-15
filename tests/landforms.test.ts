@@ -71,3 +71,28 @@ test('a bend migrates outward on soft banks and stops at a cliff', () => {
   height[outer] = 400
   assert.equal(bankSide(grid, migrate(), i, outer), 0)
 })
+
+test('ice spreads across an open slope instead of cutting alternating slots a cell apart', () => {
+  const grid = sphere(320)
+  const { size, area } = grid
+  const bed = new Float32Array(area.length).fill(-3000)
+  const center = 2 * size ** 2 + size * (size + 1) / 2
+  // A polar ramp with shallow undulations. Neighboring columns drain
+  // toward the same coast, with no intervening mountain divides.
+  for (let y = -26; y <= 7; y++) {
+    for (let x = -24; x <= 24; x++) {
+      bed[center + y * size + x] = 445 - 55 * y + 10 * Math.sin(x * 1.52 + y * 0.5) + 17 * Math.cos(x * 0.79 + y * 0.27)
+    }
+  }
+  const cut = carveIce(grid, bed, new Float32Array(area.length).fill(0.78), new Float32Array(area.length).fill(1.2))
+  let jump = 0, peak = 0
+  for (let y = -14; y <= 6; y++) {
+    for (let x = -13; x <= 14; x++) {
+      const i = center + y * size + x
+      peak = Math.max(peak, cut[i])
+      jump = Math.max(jump, Math.abs(cut[i] - cut[i - 1]))
+    }
+  }
+  assert.ok(peak > 100)
+  assert.ok(jump < 300, `neighboring ice cuts differ by ${Math.round(jump)} m`)
+})

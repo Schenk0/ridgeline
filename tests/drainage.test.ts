@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { drain, route } from '../src/drainage.ts'
+import { sphere } from '../src/sphere.ts'
 
 // Repeat edges to exercise the duplicate neighbors at cube corners.
 function mesh(edges: number[][]) {
@@ -105,4 +106,29 @@ test('a lake changes outlets when the softer divide wears below the harder one',
   assert.ok(height[3] < height[1])
   assert.equal(receiver[2], 3)
   assert.ok(Math.abs(height[2] + lakeDepth[2] - height[3]) < 0.001)
+})
+
+test('streams on a broad, sloping plain converge without locking onto grid columns', () => {
+  const grid = sphere(96)
+  const { size, area, neighbors } = grid
+  const bed = new Float32Array(area.length).fill(-4000)
+  const center = 4 * size ** 2 + size * (size + 1) / 2
+  for (let y = -20; y <= 20; y++) {
+    for (let x = -20; x <= 20; x++) bed[center + y * size + x] = 300 - 8 * y + x
+  }
+  const sea = Uint8Array.from(bed, h => Number(h <= 0))
+  const { receiver, flow } = route(bed, neighbors, area, sea, grid)
+  let straight = 0, merged = 0
+  for (let x = -12; x <= 12; x++) {
+    let i = center + x - 10 * size
+    const start = i
+    for (let step = 0; step < 16; step++) {
+      const j = receiver[i]
+      assert.ok(bed[i] > bed[j])
+      i = j
+    }
+    if (i - start === 16 * size) straight++
+    if (flow[i] > 45 * area[i]) merged++
+  }
+  assert.ok(straight < 12 && merged > 0, `${straight} unshifted, ${merged} joined larger channels`)
 })

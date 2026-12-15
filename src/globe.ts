@@ -33,7 +33,9 @@ float noise(vec3 p){
 }
 vec3 surface(float h, float wet, float lat, float grain) {
   if(h<0.){
-    vec3 deep=mix(vec3(.015,.046,.106),vec3(.035,.18,.32),smoothstep(-6600.,-1800.,h));
+    // The deep seafloor is dimly visible through the water. Keep full
+    // trench contrast for the elevation and tectonic maps.
+    vec3 deep=mix(vec3(.022,.106,.206),vec3(.035,.18,.32),smoothstep(-3200.,-1550.,h));
     vec3 shelf=mix(vec3(.04,.275,.42),vec3(.23,.66,.68),smoothstep(-700.,0.,h));
     return mix(deep,shelf,smoothstep(-1700.,-15.,h))+.018*grain;
   }
@@ -44,7 +46,7 @@ vec3 surface(float h, float wet, float lat, float grain) {
   float cold=h+4500.*pow(lat,3.)+430.*grain;
   land=mix(land,vec3(.56,.51,.39),smoothstep(1450.,3100.,cold));
   land=mix(land,vec3(.40,.37,.352),smoothstep(2000.,3400.,cold));
-  land=mix(land,vec3(.94,.965,.985),smoothstep(3210.,3830.,cold));
+  land=mix(land,vec3(.85,.89,.93),smoothstep(3210.,3830.,cold));
   return mix(vec3(.78,.765,.535),land,smoothstep(0.,55.,h))+.088*grain;
 }
 vec3 elevation(float h){
@@ -85,7 +87,7 @@ void main(){
   float level=h+(before?0.:max(0.,geo.y));
   float fine=noise(197.*p)+.54*noise(457.*p)+.30*noise(1109.*p);
   // Shading detail only. No extra mountains or changes to the waterline.
-  float rugged=before?.25:smoothstep(20.,900.,change.x);
+  float rugged=before?.25:.32*smoothstep(20.,220.,change.x)+.68*smoothstep(200.,1000.,change.x);
   float px=${radius}.0/scale;
   // Measure slope over a fixed ground distance at close zoom. Derivatives
   // of individual bilinear texels would draw the cubemap grid as cliffs.
@@ -94,12 +96,14 @@ void main(){
   vec2 slope=vec2(ground(p+east)-ground(p-east),ground(p+north)-ground(p-north))/(2000.*span);
   slope+=vec2(dFdx(fine),dFdy(fine))*(h<0.?10.:mix(2.,108.,rugged))/(1000.*px);
   float contrast=layer==0?1.:.6;
-  float reliefLight=dot(normalize(vec3(-slope*(h<0.?.86:mix(1.7,3.2,rugged)),1.)),sun);
+  float gain=h<0.?.86:mix(3.8,2.7,rugged);
+  if(h<0. && layer==0) gain=.24*smoothstep(-3200.,-300.,h);
+  float reliefLight=dot(normalize(vec3(-slope*gain,1.)),sun);
   float shade=1.+contrast*(reliefLight-sun.z)*(.39+.40*z);
   float sunlit=dot(normal,sun);
   vec3 c;
   if(layer==0){
-    c=surface(h,terrain.w,abs(p.y),fine*mix(.19,1.,rugged));
+    c=surface(h,terrain.w,abs(p.y),fine*mix(.38,1.,rugged));
     if(!before){
       vec3 water=mix(vec3(.05,.29,.41)+.07*(1.-smoothstep(0.,180.,geo.y)),vec3(.64,.81,.87),smoothstep(.86,.96,abs(p.y)));
       c=mix(c,water,lake);

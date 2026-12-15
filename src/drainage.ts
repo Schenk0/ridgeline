@@ -1,16 +1,17 @@
-import { bankSide, bends, reachLength } from './meanders.ts'
-import type { sphere } from './sphere.ts'
-import { smooth } from './noise.ts'
+import { bankSide, bends } from './meanders.ts'
+import { reachLength, type sphere } from './sphere.ts'
+import { hash, smooth } from './noise.ts'
 
 // Route runoff over a closed globe. Flow is contributing land area in km².
-// The erosion scratch field holds the steepest drop per cell width.
+// The erosion scratch field holds the chosen drop per cell width.
 // The eight neighbors per cell list the four cardinal directions first.
 export function route(height: Float32Array, neighbors: Int32Array, area: Float32Array,
-  ocean: Uint8Array = Uint8Array.from(height, h => Number(h <= 0))) {
+  ocean: Uint8Array = Uint8Array.from(height, h => Number(h <= 0)), grid?: ReturnType<typeof sphere>) {
   const n = height.length
   const flow = new Float32Array(n)
   const receiver = new Int32Array(n).fill(-1)
   const erosion = new Float32Array(n)
+  const best = new Float32Array(n)
   const order = new Int32Array(n)
   const heap = new Int32Array(n)
   let size = 0
@@ -41,17 +42,31 @@ export function route(height: Float32Array, neighbors: Int32Array, area: Float32
     return first
   }
 
+  // Prefer steep descents. A fixed sub-cell resistance for each outlet
+  // lets comparable slopes compete instead of routing parallel columns.
+  // The chosen edge's actual grade drives incision, never the perturbation.
+  function descend(i: number, j: number, drop: number, direction: number) {
+    const grade = grid ? drop * Math.sqrt(area[i]) / reachLength(grid, i, j)
+      : drop * (direction < 4 ? 1 : Math.SQRT1_2)
+    const score = grid ? grade * (0.55 + hash(i, j, 731) / 4294967296) : grade
+    if (score <= best[i]) return
+    best[i] = score
+    receiver[i] = j
+    erosion[i] = Math.min(drop, grade)
+  }
+
   // Seed Priority-Flood at the shores. Use sea level, regardless of ocean depth.
   for (let i = 0; i < n; i++) {
     if (ocean[i]) continue
     for (let d = 0; d < 8; d++) {
       const j = neighbors[8 * i + d]
       if (!ocean[j]) continue
-      receiver[i] = j
-      flow[i] = area[i]
-      erosion[i] = height[i] * (d < 4 ? 1 : Math.SQRT1_2)
-      push(i)
-      break
+      if (!flow[i]) {
+        flow[i] = area[i]
+        receiver[i] = j
+        push(i)
+      }
+      descend(i, j, height[i], d)
     }
   }
   // On a dry planet the deepest basin is the outlet.
@@ -75,17 +90,14 @@ export function route(height: Float32Array, neighbors: Int32Array, area: Float32
       for (let d = 0; d < 8; d++) {
         const j = neighbors[8 * i + d]
         if (ocean[j]) continue
-        const drop = (height[j] - level) * (d < 4 ? 1 : Math.SQRT1_2)
+        const drop = height[j] - level
         if (!flow[j]) {
           flow[j] = area[j]
           receiver[j] = i
           if (drop > 0) push(j)
           else order[tail++] = j
         }
-        if (drop > erosion[j]) {
-          erosion[j] = drop
-          receiver[j] = i
-        }
+        if (drop > 0) descend(j, i, drop, d)
       }
     }
   }
@@ -100,7 +112,7 @@ export function route(height: Float32Array, neighbors: Int32Array, area: Float32
 // Erosion, deposition and the remaining lake depth are positive metres.
 export function drain(height: Float32Array, neighbors: Int32Array, area: Float32Array,
   terrain?: { ocean: Uint8Array, erodibility: Float32Array, moisture: Float32Array, grid?: ReturnType<typeof sphere> }) {
-  const { flow, receiver, erosion, order } = route(height, neighbors, area, terrain?.ocean)
+  const { flow, receiver, erosion, order } = route(height, neighbors, area, terrain?.ocean, terrain?.grid)
   // Catchment remains a geometric area. Use moisture-weighted discharge
   // for incision and transport so a wet headwater can feed a dry valley.
   const runoff = terrain ? new Float32Array(height.length) : flow
@@ -212,7 +224,7 @@ export function drain(height: Float32Array, neighbors: Int32Array, area: Float32
   for (const i of order) height[i] += deposition[i]
   // Incision can open a lower outlet across a divide. Re-route over the
   // finished bed before filling lakes and displaying the river network.
-  const final = route(height, neighbors, area, terrain?.ocean)
+  const final = route(height, neighbors, area, terrain?.ocean, terrain?.grid)
   lakeDepth.fill(0)
   for (const i of final.order) {
     if (final.receiver[i] >= 0) fill(i, final.receiver[i])
