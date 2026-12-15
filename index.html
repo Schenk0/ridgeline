@@ -90,41 +90,30 @@
       <footer>
         <section id="attitude" aria-label="Flight instruments">
           <div class="port">
-            <div class="primary">
-              <span>Airspeed</span>
-              <strong id="speed"></strong> km/h
-            </div>
-            <div class="secondary">
-              <span>Pitch</span><b id="pitch"></b>
-              <span>Roll</span><b id="roll"></b>
+            <span>Airspeed</span>
+            <div><strong id="speed"></strong> km/h</div>
+            <span id="speed-rate" title="Change in airspeed"></span>
+          </div>
+          <canvas width="640" height="384" aria-label="Artificial horizon, throttle and G scale"></canvas>
+          <div class="starboard">
+            <span>Above ground</span>
+            <div><strong id="alt"></strong> m</div>
+            <span id="height-rate" title="Change in ground clearance"></span>
+          </div>
+          <div class="gauges">
+            <div class="power">
+              <output id="power" for="throttle"></output>
+              <input id="throttle" type="range" min="0" max="100" step="1" aria-label="Throttle" title="Drag left or right to adjust throttle" />
             </div>
             <button id="gear" aria-label="Landing gear" aria-keyshortcuts="G">
-              <svg viewBox="0 0 40 36" aria-hidden="true">
-                <path d="M20 3v7M2 11l13 3m10 0 13-3M5 11v-1m30 1v-1"/>
-                <ellipse cx="20" cy="15" rx="5" ry="5.5"/>
-                <g class="wheels">
-                  <path d="M10 14v10m20-10v10m-10-3v6"/>
-                  <rect x="7.5" y="23" width="5" height="8" rx="2"/>
-                  <rect x="27.5" y="23" width="5" height="8" rx="2"/>
-                  <rect x="18" y="27" width="4" height="6" rx="2"/>
-                </g>
+              <svg viewBox="-18 -18 36 36" aria-hidden="true">
+                <circle r="16" stroke="currentColor" stroke-width="2.6" fill="#09131d"/>
+                <circle r="9.5" fill="currentColor"/>
+                <path d="M0 -6h.01M5.7 -1.85h.01M3.53 4.85h.01M-3.53 4.85h.01M-5.7 -1.85h.01" stroke="#09131d" stroke-width="3.6"/>
+                <circle r="2.5" stroke="#09131d" stroke-width="1.7"/>
               </svg>
             </button>
-          </div>
-          <div class="horizon">
-            <canvas width="360" height="360" aria-label="Artificial horizon"></canvas>
-            <input id="throttle" type="range" min="0" max="100" step="1" aria-label="Throttle" title="Drag up or down to adjust throttle" />
-          </div>
-          <div class="starboard">
-            <output id="power" for="throttle"></output>
-            <div class="primary">
-              <span>Above ground</span>
-              <strong id="alt"></strong> m
-            </div>
-            <div class="secondary">
-              <span title="Vertical speed">V/S</span><b id="vertical-speed"></b>
-              <span>Load</span><b id="g-load"></b>
-            </div>
+            <span id="g-load"></span>
           </div>
         </section>
         <div id="guide">
@@ -135,7 +124,10 @@
           </button>
           <button hidden id="brake">Hold to brake</button>
           <div id="notice"></div>
-          <div class="desktop" id="takeoff" hidden><kbd>Shift</kbd> throttle up · <kbd>S</kbd> pull back</div>
+          <div id="takeoff" hidden>
+            <span class="desktop"><kbd>Shift</kbd> throttle up · <kbd>S</kbd> pull back</span>
+            <span class="touch">Drag THR right to add power</span>
+          </div>
           <div id="hint">
             <span class="desktop"
               ><span id="flight-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to fly · <span id="mouse-hint"></span></span
