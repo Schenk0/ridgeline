@@ -1214,7 +1214,7 @@ function tick(now: number) {
     requestAnimationFrame(tick)
     return
   }
-  const impactDuration = flight.impact?.effect === 'explosion' ? 2.4 : 1.35
+  const impactDuration = 2.4
   const playing = flight.status === 'crashed' ? impactTime < impactDuration : !paused
   countFrame(now, !busy && !panel.open && playing)
   if (panel.open && mixing) updateAudio()
