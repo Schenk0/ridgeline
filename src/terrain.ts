@@ -1,4 +1,5 @@
-import { airportNetwork, fieldMargin, gradeSite, localPoint } from './airports.ts'
+import { airportNetwork, fieldMargin, gradeSite, localPoint, type Airport } from './airports.ts'
+import type { Atlas } from './chart.ts'
 import {
   drylandStage,
   forestStage,
@@ -12,6 +13,8 @@ import {
 } from './climate.ts'
 import { regionalErosion } from './erosion.ts'
 import { clamp, gx, gz, hash, mix, noise, random, smooth } from './noise.ts'
+import { planetAirports } from './planetSites.ts'
+import { planetSample } from './planetTerrain.ts'
 import { relief, shoreRelief } from './relief.ts'
 import { ridgePattern } from './ridges.ts'
 import { watershed } from './watershed.ts'
@@ -33,7 +36,7 @@ export function pageRegion(page: Page): Region {
   return { x: (page.x * tile) & mask, z: (page.z * tile) & mask, width: tile, height: tile }
 }
 export type World = ReturnType<typeof createWorld>
-export function createWorld(seed: number, drops = 220000) {
+export function createWorld(seed: number, drops = 220000, atlas?: Atlas) {
   const h = new Float32Array(N * N)
   const map = () => new Uint8Array(N * N)
   const maps = {
@@ -49,19 +52,22 @@ export function createWorld(seed: number, drops = 220000) {
     suitability: map(),
     treeChance: new Uint8Array(4 * N * N),
   }
-  const rng = random(seed ^ 0x73ad)
-  const patterns = Array.from({ length: 8 }, () => ridgePattern(rng))
-  const crust = { seed, drainage: watershed(seed), patterns }
-  const climateAt = regionalClimate(seed, (x, z, air) => landform(crust, x, z, air))
-  const region = { ...crust, climateAt }
+  const region = atlas
+    ? { shape: (x: number, z: number) => planetSample(atlas, x, z), airports: planetAirports(atlas) }
+    : planarRegion(seed)
   return {
-    ...region,
-    airports: airportNetwork(seed, cell, (x, z) => survey(region, x, z)),
-    geology: regionalErosion(seed, cell * 4, tile, (x, z) => survey(region, x, z)),
+    seed, atlas, ...region,
+    geology: atlas ? undefined : regionalErosion(seed, cell * 4, tile, region.shape),
     far: new Uint8Array(512 * 512 * 4),
     farWater: new Uint8Array(512 * 512 * 2),
     farSlots: new Array<Page | undefined>(64),
     drops,
+    erosion: {
+      base: new Float32Array(width ** 2),
+      datum: new Float32Array(width ** 2),
+      sediment: new Float32Array(width ** 2),
+      flow: new Float32Array(width ** 2),
+    },
     h,
     water: h.slice(),
     geography: new Uint8Array(N * N * 4),
@@ -77,6 +83,15 @@ export function createWorld(seed: number, drops = 220000) {
     pixels: new Uint8Array(N * N * 4),
     slots: new Array<Page | undefined>(pages * pages),
   }
+}
+
+function planarRegion(seed: number) {
+  const rng = random(seed ^ 0x73ad)
+  const patterns = Array.from({ length: 8 }, () => ridgePattern(rng))
+  const crust = { seed, drainage: watershed(seed), patterns }
+  const climateAt = regionalClimate(seed, (x, z, air) => landform(crust, x, z, air))
+  const shape = (x: number, z: number) => landform(crust, x, z, climateAt(x, z))
+  return { shape, airports: airportNetwork(seed, cell, shape) }
 }
 
 type Crust = {
@@ -128,14 +143,9 @@ function vent(x: number, z: number, seed: number) {
   }
 }
 
-// Cheap bedrock estimate for scouting. Detailed drainage runs on demand
-// when the region enters the terrain cache.
-export function survey(
-  w: Crust & { climateAt: ReturnType<typeof regionalClimate> },
-  x: number,
-  z: number,
-) {
-  return landform(w, x, z, w.climateAt(x, z))
+// Scout the original surface, independent of which pages are resident.
+export function survey(w: World, x: number, z: number) {
+  return w.shape(x, z)
 }
 
 function landform(w: Crust, x: number, z: number, air: Air) {
@@ -325,10 +335,16 @@ function landform(w: Crust, x: number, z: number, air: Air) {
 // drop that crosses a page edge follows the same path from either side.
 const halo = 16,
   width = tile + 2 * halo
-const base = new Float32Array(width ** 2),
-  datum = base.slice(),
-  sediment = base.slice(),
-  flow = base.slice()
+
+// Keep the graded runway clear even when a small stream meanders into
+// the footprint between two dry regional samples.
+function fieldWater(a: Airport, x: number, z: number, h: number, level: number) {
+  const limit = Math.max(0, Math.min(a.y, h) - 5)
+  if (level <= limit) return level
+  const { across, aft } = localPoint(a, x, z)
+  return mix(limit, level, smooth(35, 185, fieldMargin(a, across, aft)))
+}
+
 export function generatePage(w: World, page: Page, progress = 1) {
   const job = pageRows(w, page, progress)
   while (!job.next().done) {
@@ -337,7 +353,7 @@ export function generatePage(w: World, page: Page, progress = 1) {
   w.slots[pageIndex(page.x, page.z)] = page
 }
 
-// Only one page at a time owns the shared erosion scratch arrays. Invalidate
+// Only one page per chart at a time owns its erosion scratch arrays. Invalidate
 // the old slot before writing. The caller publishes the slot once the page
 // and any associated uploads are finished, even if a turn interrupts streaming.
 export function* pageRows(w: World, page: Page, progress = 1) {
@@ -345,8 +361,12 @@ export function* pageRows(w: World, page: Page, progress = 1) {
   const ox = page.x * tile,
     oz = page.z * tile
   const { seed, maps, climate } = w
-  yield* w.geology.prepare((ox - halo) / 4, (oz - halo) / 4, width / 4)
-  const site = yield* w.airports.prepare(ox * cell, oz * cell)
+  const { base, datum, sediment, flow } = w.erosion
+  // The planet already carries the regional erosion and drainage solution.
+  if (w.geology) yield* w.geology.prepare((ox - halo) / 4, (oz - halo) / 4, width / 4)
+  const site = w.atlas
+    ? w.airports.at((ox + tile / 2) * cell, (oz + tile / 2) * cell)
+    : yield* w.airports.prepare(ox * cell, oz * cell)
   // Skip the grading pass entirely on pages outside the approach clearing.
   const airport =
     site &&
@@ -377,7 +397,7 @@ export function* pageRows(w: World, page: Page, progress = 1) {
       }
       const {
         h,
-        water,
+        water: level,
         continentality,
         volcanic,
         pool,
@@ -395,7 +415,8 @@ export function* pageRows(w: World, page: Page, progress = 1) {
         dune,
         shelf,
       } = survey(w, x, z)
-      const natural = h + w.geology.incision(x, z, h - water)
+      const natural = w.geology ? h + w.geology.incision(x, z, h - level) : h
+      const water = w.atlas && airport ? fieldWater(airport, x, z, h, level) : level
       const grade = airport && gradeSite(airport, x, z, natural, water)
       base[i] = grade?.height ?? natural
       datum[i] = water
@@ -406,7 +427,7 @@ export function* pageRows(w: World, page: Page, progress = 1) {
       w.hydrology[2 * k] = 255 * pool
       // Carry the signed sediment bias into the slope pass.
       w.hydrology[2 * k + 1] = Math.round(127 + 127 * bend)
-      const packed = Math.round(water * 32)
+      const packed = clamp(Math.round(water * (w.atlas ? 8 : 32)), 0, 65535)
       w.geography[k * 4] = packed >> 8
       w.geography[k * 4 + 1] = packed & 255
       w.geography[k * 4 + 2] = 255 * continentality
@@ -442,10 +463,11 @@ export function* pageRows(w: World, page: Page, progress = 1) {
       // At a cut bank or a rocky headland the joints stay exposed.
       const bend = (w.hydrology[2 * k + 1] - 127) / 127
       w.hydrology[2 * k + 1] = 255 * smooth(0.018, 0.285, slope - 0.12 * bend)
-      climate[k * 4 + 3] =
-        255 *
-        weight *
-        Math.max(0.029 + 0.971 * smooth(0.055, 1.04, slope), 0.91 * smooth(630, 1340, base[i]))
+      // On an elevated plain, exposed rock still follows the local slope.
+      const exposure = w.atlas
+        ? 0.71 * (maps.mountains[k] / 255) * smooth(0.06, 0.44, slope)
+        : 0.91 * smooth(630, 1340, base[i])
+      climate[k * 4 + 3] = 255 * weight * Math.max(0.029 + 0.971 * smooth(0.055, 1.04, slope), exposure)
       // Compare the site with the surrounding 336 m of terrain. Sheltered
       // hollows retain moisture while crests shed soil and expose stone.
       const shelter =
@@ -468,7 +490,7 @@ export function* pageRows(w: World, page: Page, progress = 1) {
       // Long channels follow the regional fall line. Rain cuts finer
       // tributaries into their sides, leaving ribs between them.
       const strength = smooth(45, 490, base[i]) * smooth(0.12, 0.78, slope)
-      const channels = strength > 0 ? gullies(ox + col, oz + row, i, seed) * strength : 0
+      const channels = strength > 0 ? gullies(base, ox + col, oz + row, i, seed) * strength : 0
       const incision = wooded * smooth(0.06, 0.38, slope) * smooth(0, 32, shelter)
       const cut =
         weathering *
@@ -522,7 +544,7 @@ export function* pageRows(w: World, page: Page, progress = 1) {
             climate[k * 4 + 1] / 255,
             climate[k * 4 + 2] / 255,
             climate[k * 4 + 3] / 255,
-            w.eroded[k],
+            w.eroded[k] - (w.atlas ? 1200 : 0),
             w.eroded[k] - datum[i],
           ),
       )
@@ -533,7 +555,7 @@ export function* pageRows(w: World, page: Page, progress = 1) {
 
 // Blend four local, slope-oriented drainage patterns. Both the anchors
 // and their gradients lie within the apron of every tile using them.
-function gullies(x: number, z: number, index: number, seed: number) {
+function gullies(base: Float32Array, x: number, z: number, index: number, seed: number) {
   const step = 9,
     reach = 5
   const i = Math.floor(x / step) * step,
@@ -563,6 +585,7 @@ function gullies(x: number, z: number, index: number, seed: number) {
 }
 
 function* erode(ox: number, oz: number, w: World) {
+  const { base, datum, sediment, flow } = w.erosion
   for (let j = 0; j < width; j += 8)
     for (let i = 0; i < width; i += 8) {
       if (!i && j && j % 32 === 0) yield
@@ -708,8 +731,8 @@ export function biome(world: World, x: number, z: number) {
   }
   if (y < 7 && world.geography[i + 2] < 139) return 'Coast'
   if (world.geography[i + 3] > 65) return 'Volcanic'
-  if (y > 1200 + 900 * t || t < 0.107) return 'Ice and snow'
-  if (y > treeline(t)) return 'Alpine'
+  if (t < 0.107 || (!world.atlas && y > 1200 + 900 * t)) return 'Ice and snow'
+  if (world.atlas ? t < 0.21 : y > treeline(t)) return 'Alpine'
   if (w > 0.8 && y - water < 8 && world.climate[i + 3] < 38) return 'Wetland'
   if (world.climate[i + 3] > 185) return 'Rock face'
   const aridity = drylandStage(d)
@@ -720,7 +743,7 @@ export function biome(world: World, x: number, z: number) {
     if (t > 0.74 && w > 0.62 && y < 1030) return 'Rainforest'
     return t > 0.49 ? 'Woodland' : 'Pine forest'
   }
-  if (t < 0.32 || y > treeline(t) - 260) {
+  if (t < 0.32 || (!world.atlas && y > treeline(t) - 260)) {
     if (stage >= 0.5) return 'Forest tundra'
     if (t < 0.25 || y > treeline(t) - 150) return 'Tundra'
   }
@@ -748,7 +771,7 @@ export function bake(w: World, area: Region = full) {
   for (let z = area.z; z < area.z + area.height; z++)
     for (let x = area.x; x < area.x + area.width; x++) {
       const i = (x & mask) + N * (z & mask)
-      const packed = Math.min(65535, Math.round((h[i] + 256) * 12))
+      const packed = clamp(Math.round((h[i] + 256) * (w.atlas ? 8 : 12)), 0, 65535)
       pixels[i * 4] = packed >> 8
       pixels[i * 4 + 1] = packed & 255
       let relief = 0,
@@ -808,11 +831,40 @@ export function* distantRows(w: World, page: Page) {
   w.farSlots[(page.x & 7) + 8 * (page.z & 7)] = undefined
   const ox = page.x * tile,
     oz = page.z * tile
-  const { horizon, water } = yield* w.geology.block(page.x, page.z)
-  for (let row = 0; row < tile; row++) {
-    const k = 4 * ((ox & 511) + 512 * ((oz + row) & 511))
-    w.far.set(horizon.subarray(4 * row * tile, 4 * (row + 1) * tile), k)
-    w.farWater.set(water.subarray(2 * row * tile, 2 * (row + 1) * tile), k / 2)
-  }
+  if (w.geology) {
+    const { horizon, water } = yield* w.geology.block(page.x, page.z)
+    for (let row = 0; row < tile; row++) {
+      const k = 4 * ((ox & 511) + 512 * ((oz + row) & 511))
+      w.far.set(horizon.subarray(4 * row * tile, 4 * (row + 1) * tile), k)
+      w.farWater.set(water.subarray(2 * row * tile, 2 * (row + 1) * tile), k / 2)
+    }
+  } else yield* planetHorizon(w, ox, oz)
   w.farSlots[(page.x & 7) + 8 * (page.z & 7)] = page
+}
+
+function* planetHorizon(w: World, ox: number, oz: number) {
+  const spacing = 4 * cell
+  const reach = tile * spacing / 2 + 600 // Include the approach clearing past the runway end.
+  const sites = w.airports.nearby((ox + tile / 2) * spacing, (oz + tile / 2) * spacing, reach)
+  for (let row = 0; row < tile; row++) {
+    if (row % 8 === 0) yield
+    for (let col = 0; col < tile; col++) {
+      const x = (ox + col) * spacing, z = (oz + row) * spacing
+      const s = survey(w, x, z)
+      let h = s.h, water = s.water
+      for (const a of sites) {
+        water = fieldWater(a, x, z, h, water)
+        h = gradeSite(a, x, z, h, water).height
+      }
+      const k = 4 * (((ox + col) & 511) + 512 * ((oz + row) & 511))
+      const height = Math.round((h + 256) * 8)
+      const level = clamp(Math.round(water * 8), 0, 65535)
+      w.far[k] = height >> 8
+      w.far[k + 1] = height & 255
+      w.far[k + 2] = s.temp * 255
+      w.far[k + 3] = 128 + Math.round(127 * (Math.max(0, s.wet - 0.365) / 0.635 - s.dry))
+      w.farWater[k / 2] = level >> 8
+      w.farWater[k / 2 + 1] = level & 255
+    }
+  }
 }

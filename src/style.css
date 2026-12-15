@@ -1399,3 +1399,103 @@ body:has(#terrain-map[open]) :is(#hud, #fps, #resume, #crash) {
   color: var(--sun);
   background: #0e171db0;
 }
+
+#orbit {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  overflow: hidden;
+  color: white;
+  background: #070d15;
+  font-variant-numeric: tabular-nums;
+}
+#earth,
+#earth-pins {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+#earth:active {
+  cursor: grabbing;
+}
+#earth-pins {
+  pointer-events: none;
+}
+#orbit-top,
+#orbit-tools,
+#orbit-info {
+  position: absolute;
+  display: flex;
+  gap: 6px;
+  font-size: 13px;
+  text-shadow: 0 1px 5px #000;
+}
+#orbit-top {
+  inset: max(16px, env(safe-area-inset-top)) var(--edge) auto;
+  align-items: center;
+  gap: 12px;
+}
+#orbit-back {
+  margin-left: auto;
+}
+#orbit-tools {
+  top: 50%;
+  right: var(--edge);
+  transform: translateY(-50%);
+  flex-direction: column;
+  gap: 1px;
+}
+#orbit-tools button {
+  width: 38px;
+  font-size: 22px;
+}
+#orbit-info {
+  left: var(--edge);
+  bottom: var(--footer);
+  flex-direction: column;
+}
+#orbit-location {
+  font-size: clamp(16px, 2vw, 22px);
+  font-weight: 650;
+}
+#orbit :is(button, select) {
+  color: white;
+  background-color: #111b23ed;
+}
+#orbit :is(button,select):hover {
+  background-color: #253844;
+}
+#orbit #orbit-fly {
+  color: #141716;
+  background: #ffcd55;
+}
+#orbit #orbit-fly:hover {
+  background: #ffe193;
+}
+@media (max-width: 430px) {
+  #planet-seed { display: none; }
+  .map-actions { gap: 4px; }
+  .map-actions button { padding: 0 8px; }
+}
+#orbit-back, #survey-orbit, #map-orbit {
+  display: flex;
+  gap: 7px;
+}
+#geography, #destinations {
+  max-width: 29%;
+  font: inherit;
+  font-weight: 600;
+  padding: 10px;
+  border: none;
+  border-radius: 6px;
+}

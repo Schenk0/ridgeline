@@ -19,7 +19,11 @@ Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **
 
 ## Explore a tectonic planet
 
-Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. This separate offline experiment shows how rock, plate motion, ice and rivers shape a 320 km radius globe. Flight still uses the existing terrain.
+Press **N** or click the globe in flight, on the local map or in God view. Drag to rotate, scroll or pinch to zoom, and click a spot to center it. **Explore → Fjord coast** finds a drowned glacial valley. Choose **Fly here** to start above it, **God view** to inspect the ground or **Set waypoint** to navigate there. The runway icon finds the nearest suitable airfield. Choose **Take off** to start on its runway.
+
+The game opens on seed **458**. Use **Flight settings → Random seed → Generate terrain** for a new globe. Each planet has a radius of 320 km and a circumference of about 2,011 km. Mountains retain their full heights.
+
+For the geology behind the flight, open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. This offline explorer uses the same planet for the same seed.
 
 On seed **458**, scroll into the center of the globe to descend into an alpine valley. The camera tilts as you approach. Double-click anywhere on the globe to see the terrain there. Press **G** in the valley for eye level and drag to look around. Choose **Map** to stay overhead or **R** to return to orbit. [Read about the controls, model and sources](docs/planet.md).
 
@@ -27,7 +31,7 @@ On seed **458**, scroll into the center of the globe to descend into an alpine v
 
 You start on the runway in an F-22 Raptor. Hold **Shift** to add power. When the prompt changes to **Pull back to take off**, hold **S** to lift the nose. Press **G** to retract the gear once airborne.
 
-For the flight pictured above, open **Flight settings**, choose **Bush plane** and **Alpine valley**, then click **Fly**. The plane follows the river until you take control. Press **P** to hand it back to the guide.
+For a guided river flight, open **Flight settings**, choose **Bush plane** and **Alpine valley**, then click **Fly**. The guide follows a series of downstream bends, then maintains course over the terrain. Press **P** to toggle guidance. The guide steers toward a selected waypoint. Take manual control for sharp turns, steep terrain and landings.
 
 | Action | Controls |
 | --- | --- |
@@ -39,7 +43,7 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 | Air and wheel brakes | Hold B or Num 0 |
 | Toggle jet landing gear | G |
 | Restart in a bush plane, SR-71 Blackbird or F-22 Raptor | 1, 2 or 3 |
-| Open the map, practice a landing | M, L |
+| Planet, local map, landing practice | N, M, L |
 | Cycle through chase, horizon, tail, pilot and cinematic views | V |
 | Look around, zoom in chase, horizon and tail views | Move the mouse, scroll |
 | Toggle force vectors in external views | I |
@@ -70,7 +74,7 @@ The white needle on the right tracks signed G along the aircraft’s up axis. Ex
 
 Press **M** and drag the map until the white circle is over your destination, or select an airport by its name or runway. Choose **Set waypoint** and press **M** to return to flight. Set another waypoint to replace it, or choose **Clear waypoint** on the map.
 
-Turn toward the cyan arrow until the diamond appears on the compass. Center it over the yellow pointer to fly toward the waypoint. The readout shows the bearing and ground distance to the point or airport center. Within 10 km of an airport waypoint, both runway headings appear in runway number order. Line up with the runway and match the heading for your approach.
+Turn toward the cyan arrow until the diamond appears on the compass. Center it over the yellow pointer to fly toward the waypoint. The readout shows the true bearing and great-circle distance to the point or airport center. The bearing can change during flight, especially near a pole. Within 10 km of an airport waypoint, both runway headings appear in runway number order. Line up with the runway and match the heading for your approach.
 
 ## Explore the terrain
 
@@ -80,8 +84,9 @@ Drag to pan, scroll to zoom and right-drag to orbit. Press **C** again to resume
 
 ## How it works
 
-- [Terrain](src/terrain.ts) generates nearby tiles from a seed and replaces them as you fly. Returning to the same coordinates recreates the same landscape.
-- [Watersheds](src/watershed.ts), [erosion](src/erosion.ts) and [climate](src/climate.ts) shape riverbeds, rain shadows and forests. [God view](src/overlays.ts) exposes the fields behind the scenery.
+- [Geology](src/geology.ts), [rain shadows](src/orography.ts) and [drainage](src/drainage.ts) determine global terrain, moisture and river paths. [Airfields](src/planetSites.ts) occupy gentle dry sites with clear approaches.
+- [Local terrain](src/planetTerrain.ts) samples the sphere into [rolling tiles](src/terrain.ts) around the aircraft. [God view](src/overlays.ts) shows local erosion and vegetation. Its before/after control applies to the local rainfall pass.
+- [Navigation](src/chart.ts) transports the aircraft’s local axes over the globe. New terrain charts load during flight. Small gullies and individual trees can shift as the grid changes.
 - The [WebGL 2 renderer](src/renderer.ts) draws a detailed mesh near the camera and coarser terrain toward the horizon. The [shaders](src/shaders.ts) add rock, snow, vegetation and water.
 - The [flight model](docs/flight.md) uses moving control surfaces, airspeed and angle of attack to calculate how each aircraft turns, climbs and stalls. [Collision checks](src/landing.ts) track the wheels and airframe against the terrain and obstacles.
 - [Web Audio](src/audio.ts) mixes [procedural sounds](src/sounds.ts) made from sine waves and filtered noise. The browser generates them once, then varies pitch, volume and stereo position with the flight. No audio files are needed.

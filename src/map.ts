@@ -1,4 +1,5 @@
 import { fieldMargin, localPoint, runwayPair, sectorSize, type Airport } from './airports.ts'
+import { convergence, coordinates, course, direction } from './chart.ts'
 import { Overview } from './overview.ts'
 import {
   biome,
@@ -145,26 +146,29 @@ const degrees = (radians: number) =>
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const el = (id: string) => document.getElementById(id)!
 
-export type Waypoint = { x: number; z: number; airport?: Airport }
+export type Waypoint = { x: number; z: number; airport?: Airport; unit?: number[] }
 
 export function navigation(
   f: Pick<Flight, 'x' | 'z' | 'originX' | 'originZ' | 'heading'>,
   target: Waypoint,
+  frame?: number[],
 ) {
-  const east = target.x - (f.x + f.originX)
-  const south = target.z - (f.z + f.originZ)
-  const distance = Math.hypot(east, south)
-  const bearing = Math.atan2(east, -south)
+  const x = f.x + f.originX, z = f.z + f.originZ
+  const east = target.x - x, south = target.z - z
+  const { distance, bearing } = frame
+    ? course(frame, x, z, target.unit ?? direction(frame, target.x, target.z))
+    : { distance: Math.hypot(east, south), bearing: Math.atan2(east, -south) }
+  const north = frame ? convergence(frame, x, z) : 0
   const delta = bearing - f.heading
   const range = distance < 1000 ? Math.round(distance) + ' m' : (distance / 1000).toFixed(2) + ' km'
   const a = target.airport
   const arrived = distance < 0.5
   return {
     turn: arrived ? undefined : (Math.atan2(Math.sin(delta), Math.cos(delta)) * 360) / tau,
-    label: (a?.name ?? 'Waypoint') + ' · ' + (arrived ? '' : degrees(bearing) + ' · ') + range,
+    label: (a?.name ?? 'Waypoint') + ' · ' + (arrived ? '' : degrees(bearing + north) + ' · ') + range,
     runways:
       a && distance <= 10000
-        ? 'RWY ' + runwayPair(a) + ' · ' + degrees(a.heading) + ' / ' + degrees(a.heading + Math.PI)
+        ? 'RWY ' + runwayPair(a) + ' · ' + degrees(a.trueHeading ?? a.heading) + ' / ' + degrees((a.trueHeading ?? a.heading) + Math.PI)
         : '',
   }
 }
@@ -213,8 +217,8 @@ export function mapReadings(view: MapCamera, w: World, f: Flight, waypoint?: Way
     dz = z - (f.z + f.originZ)
   const distance = Math.hypot(dx, dz)
   const here = distance < 24 * metresPerPixel
-  const course = el('map-course')
-  course.style.transform = `translate(${-dx / metresPerPixel}px, ${-dz / metresPerPixel}px) rotate(${f.heading}rad)`
+  const marker = el('map-course')
+  marker.style.transform = `translate(${-dx / metresPerPixel}px, ${-dz / metresPerPixel}px) rotate(${f.heading}rad)`
   const target = view.airport ?? view
   const selected = waypoint?.x === target.x && waypoint.z === target.z
   const pin = el('map-waypoint')
@@ -228,22 +232,27 @@ export function mapReadings(view: MapCamera, w: World, f: Flight, waypoint?: Way
   el('set-waypoint').textContent = selected ? 'Waypoint set' : 'Set waypoint'
   el('map-target').hidden = selected || !!view.airport || distance === 0
   el('map-flight').textContent =
-    f.profile.name + ' · ' + degrees(f.heading) + '\n' +
+    f.profile.name + ' · ' + degrees(f.trueHeading) + '\n' +
     number.format(f.y) + ' m MSL · ' + aboveGround(f.agl) + ' m AGL'
+  const frame = w.atlas?.frame
+  el('map-north').style.transform = 'rotate(' + (frame ? -convergence(frame, x, z) : 0) + 'rad)'
   const px = Math.floor(x / side),
     pz = Math.floor(z / side)
   const page = w.slots[pageIndex(px, pz)]
   const a = view.airport
   el('map-approach').hidden = !a
   const position = el('map-position')
-  const bearing = (east: number, south: number) =>
-    (Math.hypot(east, south) / 1000).toFixed(2) +
-    ' km from aircraft · ' +
-    degrees(Math.atan2(east, -south))
+  const bearing = (east: number, south: number) => {
+    const sx = f.x + f.originX, sz = f.z + f.originZ
+    const route = frame
+      ? course(frame, sx, sz, direction(frame, sx + east, sz + south))
+      : { distance: Math.hypot(east, south), bearing: Math.atan2(east, -south) }
+    return (route.distance / 1000).toFixed(2) + ' km from aircraft · ' + degrees(route.bearing + f.northOffset)
+  }
   if (a) {
     el('map-place').textContent = a.name + ' · RWY ' + runwayPair(a)
-    const start = degrees(a.heading),
-      end = degrees(a.heading + Math.PI)
+    const start = degrees(a.trueHeading ?? a.heading),
+      end = degrees((a.trueHeading ?? a.heading) + Math.PI)
     position.textContent =
       number.format(a.halfLength * 2) + ' m · ' + start + ' / ' + end + ' · Elev. ' + a.y + ' m'
     if (!here) position.textContent += '\n' + bearing(a.x - (f.x + f.originX), a.z - (f.z + f.originZ))
@@ -256,7 +265,7 @@ export function mapReadings(view: MapCamera, w: World, f: Flight, waypoint?: Way
       place.textContent = 'Elevation ≈ ' + number.format(Math.max(h, water)) + ' m'
     } else place.textContent = ''
     position.textContent = here
-      ? 'X ' + number.format(x) + ' m · Z ' + number.format(z) + ' m'
+      ? frame ? coordinates(direction(frame, x, z)) : 'X ' + number.format(x) + ' m · Z ' + number.format(z) + ' m'
       : bearing(dx, dz)
   }
   distanceScale(el('map-scale'), metresPerPixel, view.width)

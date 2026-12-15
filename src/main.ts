@@ -1,4 +1,8 @@
-import { approachStart, localPoint, type Airport } from './airports.ts'
+import { convergence, coordinates, direction, frameAt, project, transport, type Atlas } from './chart.ts'
+import { generatePlanet } from './geology.ts'
+import { startingFrame } from './planetSites.ts'
+import { planner } from './planner.ts'
+import { localPoint, type Airport } from './airports.ts'
 import { landscapes, findLandscape } from './explore.ts'
 import type { CameraMode } from './camera.ts'
 import { SurveyCamera, surveyGestures, wheelZoom } from './survey.ts'
@@ -15,6 +19,7 @@ import {
   N,
   pageRegion,
   pageIndex,
+  surface,
   clamp,
   createWorld,
   distantPages,
@@ -29,7 +34,7 @@ import {
   type Page,
 } from './terrain.ts'
 import { drawForces } from './vectors.ts'
-import { Flight, departure, input, type Start, type Kind } from './flight.ts'
+import { Flight, departure, input, minimumRunway, type Start, type Kind } from './flight.ts'
 import { renderer } from './renderer.ts'
 import { contours, instruments, readout } from './instruments.ts'
 import { speedKmh, takeoffTarget } from './units.ts'
@@ -46,7 +51,11 @@ const live = document.querySelector<HTMLInputElement>('#live')!
 const progress = document.querySelector('progress')!
 let impactTime = 0
 let flight: Flight
-let practice: Airport | undefined
+let atlas: Atlas
+let home: number[]
+let selection: number[] | undefined
+let savedFrame: number[]
+let preparing: Generator<void> | undefined
 let survey: SurveyCamera | undefined
 let mapView: MapCamera | undefined
 let waypoint: Waypoint | undefined
@@ -56,7 +65,7 @@ let paused = false,
   time = 0
 let terrain: World
 let world: ReturnType<typeof renderer>
-let currentSeed = randomSeed(),
+let currentSeed = 458,
   currentDrops = 220000
 let rainfall = 1
 let streaming: Generator<void> | undefined
@@ -77,11 +86,20 @@ function fill(page: Page) {
   generatePage(terrain, page, rainfall)
   plant(terrain, page)
 }
-function upload() {
+function upload(pixels = bake(terrain)) {
   world.region(terrain, terrain.shade)
-  world.upload(bake(terrain))
+  world.upload(pixels)
   contours(terrain)
   applyOverlay()
+}
+function useChart(next: Atlas, ready?: World) {
+  streaming = preparing = undefined
+  atlas = next
+  terrain = ready ?? createWorld(currentSeed, currentDrops, atlas)
+  if (waypoint?.unit) Object.assign(waypoint, project(atlas.frame, waypoint.unit))
+}
+function chooseStart(start: Start, planet = atlas.planet) {
+  return start === 'globe' && selection ? selection : startingFrame(planet, start)
 }
 async function generate() {
   busy = true
@@ -96,9 +114,10 @@ async function generate() {
   progress.value = 0
   await frame()
   await frame()
-  practice = undefined
   waypoint = undefined
-  terrain = createWorld(currentSeed, currentDrops)
+  const planet = atlas?.planet.seed === currentSeed ? atlas.planet : generatePlanet(currentSeed)
+  home = chooseStart(startPoint, planet)
+  useChart({ planet, frame: survey ? atlas.frame : home })
   if (survey) {
     lastSurvey = undefined
     regenerated = true
@@ -141,11 +160,9 @@ async function loadAround(site: { x: number; z: number }) {
   streaming = undefined
 }
 async function launch() {
-  if (startPoint === 'approach' && !practice) {
-    const { x, z } = flight ? position() : { x: 0, z: 0 }
-    practice = terrain.airports.nearest(x, z)
-  }
-  const site = practice ? approachStart(practice) : departure(terrain, startPoint, kind)
+  preparing = undefined
+  if (atlas.frame !== home) useChart({ planet: atlas.planet, frame: home })
+  const site = departure(terrain, startPoint, kind)
   await loadAround(site)
   flight = new Flight(terrain, startPoint, kind, site)
   resetControls()
@@ -215,6 +232,66 @@ function runStream() {
       streaming = undefined
       break
     }
+  } while (performance.now() < end)
+}
+
+// Build the next chart in the background. Keep the current one live for
+// rendering and physics until the new cache covers the moving aircraft.
+function* nextChart(x: number, z: number) {
+  const { planet, frame } = atlas
+  const next = { planet, frame: transport(frame, direction(frame, x, z)) }
+  const fresh = createWorld(currentSeed, currentDrops, next)
+  let focus
+  for (;;) {
+    const p = position()
+    focus = project(next.frame, direction(frame, p.x, p.z))
+    const jobs = streamingPages(fresh, focus.x, focus.z)
+    if (!jobs.length) {
+      // Spread lighting across frames too. Check clearance and cache
+      // coverage again in case a low approach interrupted the rebuild.
+      for (let row = 0; row < N; row += 32) {
+        bake(fresh, { x: 0, z: row, width: N, height: 32 })
+        yield
+      }
+      const here = position()
+      const current = project(next.frame, direction(frame, here.x, here.z))
+      if (Math.hypot(current.x - focus.x, current.z - focus.z) < pageSpan &&
+          flight.y - surface(fresh, current.x, current.z) > flight.profile.gear + 5) break
+    }
+    for (const { page, far } of jobs) {
+      if (far) yield* distantRows(fresh, page)
+      else {
+        yield* pageRows(fresh, page, 1)
+        yield* plantRows(fresh, page)
+        fresh.slots[pageIndex(page.x, page.z)] = page
+      }
+      yield
+    }
+  }
+  flight.changeFrame(next.frame)
+  useChart(next, fresh)
+  centerX = Math.round(focus.x / pageSpan)
+  centerZ = Math.round(focus.z / pageSpan)
+  horizonX = Math.round(focus.x / (4 * pageSpan))
+  horizonZ = Math.round(focus.z / (4 * pageSpan))
+  world.trails.reset()
+  world.camera.resetShot()
+  upload(fresh.pixels)
+}
+
+function advanceChart() {
+  const { x, z } = position()
+  if (!preparing) {
+    // At 32 km the transverse scale error is still below 0.17%.
+    if (rainfall < 1 || Math.hypot(x, z) < 32000) return
+    preparing = nextChart(x, z)
+  }
+  // Keep the ground fixed during the flare and while taxiing. Reserve
+  // a slice even during near-tile streaming on sustained fast flights.
+  if (flight.status !== 'flying' || flight.agl < flight.profile.gear + 5) return
+  const end = performance.now() + (streaming ? 2 : 5)
+  do {
+    if (preparing.next().done) break
   } while (performance.now() < end)
 }
 
@@ -312,7 +389,7 @@ function updateAudio() {
   if (!audio || !flight) return
   audio.update(
     flight,
-    !survey && !mapView && !busy && !muted && !document.hidden && (panel.open ? mixing : !paused),
+    !orbit.active && !survey && !mapView && !busy && !muted && !document.hidden && (panel.open ? mixing : !paused),
     cameraMode === 'pilot',
   )
 }
@@ -368,7 +445,7 @@ function ignoreWarp() {
   requestAnimationFrame(() => (recentering = false))
 }
 function flightActive() {
-  return !busy && !survey && !mapView && !paused && !panel.open && flight.status !== 'crashed'
+  return !busy && !orbit.active && !survey && !mapView && !paused && !panel.open && flight.status !== 'crashed'
 }
 function unlock() {
   if (document.pointerLockElement === scene) document.exitPointerLock()
@@ -422,7 +499,7 @@ function render() {
   updateForces()
   if (survey) return surveyReadings(survey)
   updateAudio()
-  const route = waypoint && navigation(flight, waypoint)
+  const route = waypoint && navigation(flight, waypoint, atlas.frame)
   instruments(flight, terrain, route?.turn)
   readout('destination', route?.label ?? '')
   readout('runways', route?.runways ?? '')
@@ -498,6 +575,7 @@ function toggleGuide() {
   if (flight.status !== 'flying') return
   release()
   flight.guided = !flight.guided
+  if (flight.guided) flight.destination = waypoint?.unit
   render()
 }
 const nextCamera = {
@@ -560,7 +638,11 @@ panel.onclick = (e) => {
     panel.close()
 }
 function fly(point: Start, airport?: Airport) {
-  practice = airport
+  if (point === 'approach') {
+    const { x, z } = position()
+    const field = airport ?? terrain.airports.nearest(x, z)
+    home = frameAt(direction(atlas.frame, field.x, field.z))
+  } else if (point !== startPoint || point !== 'runway') home = chooseStart(point)
   startPoint = point
   panel.close()
   enableAudio()
@@ -641,7 +723,8 @@ el('raw').onclick = () => preview(0)
 el('eroded').onclick = () => preview(1)
 
 function surveyReadings(view: SurveyCamera) {
-  const degrees = (((((view.yaw * 180) / Math.PI) % 360) + 540) % 360) - 180
+  const yaw = view.yaw + convergence(atlas.frame, view.x, view.z)
+  const degrees = (((((yaw * 180) / Math.PI) % 360) + 540) % 360) - 180
   const heading = Math.round((degrees + 360) % 360) % 360
   if (
     Math.abs(bearing.valueAsNumber - degrees) > 0.51 &&
@@ -678,7 +761,7 @@ function surveyReadings(view: SurveyCamera) {
         percent(terrain.maps.suitability[k]),
     )
   }
-  readout('coordinates', 'X ' + Math.round(view.x) + ' m  ·  Z ' + Math.round(view.z) + ' m')
+  readout('coordinates', coordinates(direction(atlas.frame, view.x, view.z)))
   distanceScale(el('scale'), view.metresPerHeight / scene.clientHeight, scene.clientWidth)
 }
 
@@ -691,6 +774,7 @@ function toggleSurvey() {
   release()
   const entering = !survey
   if (entering) {
+    savedFrame = atlas.frame
     resetSurvey()
     hudHidden = !!el('hud').hidden
     savedRain = rainfall
@@ -736,14 +820,15 @@ async function resumeFlight() {
     contours(terrain)
   }
   if (regenerated) await launch()
-  else await restoreFlight()
+  else {
+    if (atlas.frame !== savedFrame) useChart({ planet: atlas.planet, frame: savedFrame })
+    await restoreFlight()
+  }
 }
 
 async function restoreFlight() {
   const site = position()
   await loadAround(site)
-  // A long pan on the overview can evict airports without moving the terrain.
-  terrain.airports.nearby(site.x, site.z, 8 * pageSpan, true)
   render()
 }
 el('inspect').onclick = el('return').onclick = toggleSurvey
@@ -786,14 +871,15 @@ landscape.onchange = () => {
 }
 el('recenter').onclick = () => {
   if (busy) return
-  const { x, z } = position()
+  if (!regenerated && atlas.frame !== savedFrame) useChart({ planet: atlas.planet, frame: savedFrame })
+  const { x, z } = regenerated ? { x: 0, z: 0 } : position()
   visit(new SurveyCamera(x, z)).catch(error)
 }
 el('vertical').onclick = () => {
   if (survey) survey.tilt = 90
 }
 el('orient').onclick = () => {
-  if (survey) survey.yaw = 0
+  if (survey) survey.yaw = -convergence(atlas.frame, survey.x, survey.z)
 }
 el('closer').onclick = () => survey?.zoom(0.65)
 el('further').onclick = () => survey?.zoom(1 / 0.65)
@@ -801,7 +887,7 @@ angle.oninput = () => {
   if (survey) survey.tilt = angle.valueAsNumber
 }
 bearing.oninput = () => {
-  if (survey) survey.yaw = (bearing.valueAsNumber * Math.PI) / 180
+  if (survey) survey.yaw = (bearing.valueAsNumber * Math.PI) / 180 - convergence(atlas.frame, survey.x, survey.z)
 }
 surveyGestures(
   scene,
@@ -859,11 +945,12 @@ el('map-nearest').onclick = () => {
 el('set-waypoint').onclick = () => {
   if (!mapView) return
   waypoint = mapView.destination(terrain)
+  flight.destination = waypoint.unit = direction(atlas.frame, waypoint.x, waypoint.z)
   mapReadings(mapView, terrain, flight, waypoint)
 }
 el('clear-waypoint').onclick = () => {
   if (!mapView) return
-  waypoint = undefined
+  flight.destination = waypoint = undefined
   mapReadings(mapView, terrain, flight, waypoint)
 }
 function practiceLanding() {
@@ -902,6 +989,70 @@ chart.onpointerup = (e) => {
   }
 }
 
+function resumePlanner() {
+  updateAudio()
+  updateCursor()
+  if (mapView) lastMap = undefined
+  else render()
+}
+const orbit = planner((action, unit) => {
+  if (action === 'waypoint') {
+    const point = project(atlas.frame, unit)
+    const field = terrain.airports.at(point.x, point.z)
+    const airport = field && Math.hypot(point.x - field.x, point.z - field.z) < 400 ? field : undefined
+    if (airport) unit = direction(atlas.frame, airport.x, airport.z)
+    waypoint = { ...project(atlas.frame, unit), unit, airport }
+    flight.destination = unit
+    resumePlanner()
+    return
+  }
+  if (mapView) {
+    mapDialog.close()
+    mapView = undefined
+  }
+  if (action === 'inspect') {
+    if (!survey) toggleSurvey()
+    useChart({ planet: atlas.planet, frame: frameAt(unit) })
+    visit(new SurveyCamera(0, 0)).catch(error)
+  } else {
+    home = frameAt(unit)
+    if (action === 'takeoff') startPoint = 'runway'
+    else {
+      startPoint = 'globe'
+      selection = home
+      el('custom-start').hidden = false
+    }
+    enableAudio()
+    if (survey) {
+      regenerated = true
+      toggleSurvey()
+    } else restart()
+  }
+}, resumePlanner)
+function openPlanet() {
+  if (busy || panel.open || orbit.active) return
+  release()
+  const point = position()
+  const focus = survey ?? mapView ?? point
+  orbit.open({
+    planet: atlas.planet,
+    minRunway: minimumRunway(kind),
+    nearest: (unit) => {
+      const { x, z } = project(atlas.frame, unit)
+      const field = terrain.airports.nearest(x, z, minimumRunway(kind))
+      return direction(atlas.frame, field.x, field.z)
+    },
+    center: direction(atlas.frame, focus.x, focus.z),
+    aircraft: direction(survey ? savedFrame : atlas.frame, point.x, point.z),
+    heading: flight.trueHeading,
+    destination: waypoint?.unit,
+  })
+  updateAudio()
+  updateCursor()
+  countFrame(0, false)
+}
+el('open-orbit').onclick = el('map-orbit').onclick = el('survey-orbit').onclick = openPlanet
+
 const keys = new Set<string>()
 const brake = el('brake')
 brake.onpointerdown = (e) => {
@@ -935,7 +1086,11 @@ function controls() {
     pressed('ControlLeft', 'ControlRight', 'Minus', 'NumpadSubtract')
 }
 window.addEventListener('keydown', (e) => {
-  if (busy || panel.open || e.metaKey || e.altKey) return
+  if (busy || panel.open || orbit.active || e.metaKey || e.altKey) return
+  if (e.code === 'KeyN' && !e.ctrlKey && !e.repeat && e.target !== seed) {
+    openPlanet()
+    return
+  }
   const numpad = /^Numpad([0456789]|Add|Subtract)$/.test(e.code)
   const flightKey = numpad || /^(Key[WASDQEBZX]|Arrow.*|(Shift|Control)(Left|Right))$/.test(e.code)
   if (e.ctrlKey) {
@@ -1211,6 +1366,10 @@ let last = 0
 function tick(now: number) {
   const delta = Math.min(0.08, (now - last) / 1000)
   last = now
+  if (orbit.active) {
+    requestAnimationFrame(tick)
+    return
+  }
   if (mapView || survey) {
     if (mapView) drawMap(mapView)
     else if (survey && !busy) inspect(survey, now)
@@ -1224,6 +1383,7 @@ function tick(now: number) {
   if (!busy && !paused && !panel.open && flight.status !== 'crashed' && delta > 0) {
     stream()
     advanceRain(delta)
+    advanceChart()
     const steps = Math.ceil(delta * 120)
     const stick = readStick(delta)
     const dt = delta / steps

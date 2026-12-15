@@ -9,6 +9,8 @@ import {
   forces,
   type Kind,
 } from './aerodynamics.ts'
+import { advanceOnSphere, convergence, course, direction, radiusM } from './chart.ts'
+import { valleyCourse } from './planetSites.ts'
 import { mix, smooth } from './noise.ts'
 import { quat, vec3 } from 'gl-matrix'
 import { sag, tailDown, contact, finalApproach, groundReaction, landingHint } from './landing.ts'
@@ -34,17 +36,23 @@ function deflect(value: number, target: number, travel: number) {
 
 const command = (v: number) => v * (0.65 + 0.35 * v * v)
 
-export type Start = 'runway' | 'valley' | 'approach' | 'forest' | 'desert' | 'grassland'
+export type Start = 'runway' | 'valley' | 'approach' | 'forest' | 'desert' | 'grassland' | 'globe'
 
-// Survey unbounded, un-eroded terrain before choosing which pages to load.
+// Allow room for the Blackbird's takeoff roll and a delayed pull at high fields.
+export const minimumRunway = (kind: Kind) => kind === 'blackbird' ? 1600 : 0
+
+// Scout a start before choosing the local pages to load.
 export function departure(world: World, start: Start, kind: Kind) {
   if (start === 'runway') {
-    // Allow room for the Blackbird's takeoff roll and a delayed pull at high fields.
-    const a = world.airports.nearest(0, 0, kind === 'blackbird' ? 1600 : 0)
+    const a = world.airports.nearest(0, 0, minimumRunway(kind))
     const d = a.halfLength - 115
     return { x: a.x - d * a.sin, z: a.z + d * a.cos, y: a.y, heading: a.heading }
   }
   if (start === 'approach') return approachStart(world.airports.nearest(0, 0))
+  if (world.atlas || start === 'globe') {
+    const { h, water } = survey(world, 0, 0)
+    return { x: 0, z: 0, y: Math.max(h, water) + (start === 'globe' ? 350 : 210), heading: 0 }
+  }
   if (start === 'valley') return { x: river(1780, world.seed), z: 1780, y: 795, heading: 0 }
   const affinity = ({ wet, dry, terrain, h, water, temp }: ReturnType<typeof survey>) => {
     if (h < 12 || h > 770 || h <= water + 7) return -1
@@ -149,6 +157,17 @@ export class Flight {
   readonly right = vec3.create()
   readonly up = vec3.create()
   private readonly delta = quat.create()
+  private frame?: number[]
+  private route: number[][] = []
+  destination?: number[]
+
+  get northOffset() {
+    return this.frame ? convergence(this.frame, this.x + this.originX, this.z + this.originZ) : 0
+  }
+
+  get trueHeading() {
+    return this.heading + this.northOffset
+  }
 
   // Start with the nose and velocity aligned in heading.
   private alignTrack() {
@@ -202,6 +221,7 @@ export class Flight {
     kind: Kind = 'cub',
     site = departure(world, start, kind),
   ) {
+    this.frame = world.atlas?.frame
     this.kind = kind
     const p = (this.profile = profiles[kind])
     this.speed = p.cruise
@@ -227,6 +247,19 @@ export class Flight {
       this.speed = p.approach / Math.sqrt(densityRatio(site.y))
       this.path = -Math.min(0.047, 2.6 / this.speed)
       this.y = site.y + p.gear - (finalDistance + 108) * Math.tan(this.path)
+    } else if (world.atlas) {
+      // The guide follows actual drainage downstream. Keep its targets on
+      // the sphere so they survive a chart change during long flights.
+      const { frame } = world.atlas
+      if (this.guided) {
+        this.route = valleyCourse(world.atlas).map(({ x, z }) => direction(frame, x, z))
+      } else this.speed = Math.max(p.stall * 1.6, p.cruise * 0.68)
+      const clearance = kind === 'cub' ? 180 : kind === 'raptor' ? 450 : 760
+      for (let d = 0; d <= Math.max(2400, 22 * this.speed); d += 36) {
+        const floor = surface(world, this.x + d * Math.sin(this.heading), this.z - d * Math.cos(this.heading))
+        this.y = Math.max(this.y, floor + clearance)
+      }
+      this.speed = Math.max(this.speed, p.stall * 1.65 / Math.sqrt(densityRatio(this.y)))
     } else if (!this.guided) {
       for (let d = 0; d <= 2400; d += 36)
         this.y = Math.max(
@@ -274,17 +307,39 @@ export class Flight {
     const ahead = this.lookAhead()
     const z = this.z + this.originZ - ahead
     const x = this.x + this.originX
-    const dx = river(z, world.seed, Math.round(x / 20480)) - x
-    const turn = angle(Math.atan2(dx, ahead) - Math.atan2(this.track[0], -this.track[2]))
+    const track = Math.atan2(this.track[0], -this.track[2])
+    let turn = 0, reach = ahead
+    if (this.frame) {
+      const here = this.z + this.originZ
+      if (this.destination) this.route.length = 0
+      while (this.route.length) {
+        const next = course(this.frame, x, here, this.route[0])
+        if (next.distance > ahead && Math.abs(angle(next.bearing - track)) < 1.8) break
+        this.route.shift()
+      }
+      const target = this.destination ?? this.route[0]
+      if (target) {
+        const { bearing, distance } = course(this.frame, x, here, target)
+        if (distance > ahead) turn = angle(bearing - track)
+        else this.destination = undefined
+      }
+    } else {
+      const dx = river(z, world.seed, Math.round(x / 20480)) - x
+      turn = angle(Math.atan2(dx, ahead) - track)
+      reach = Math.hypot(dx, ahead)
+    }
     const bank = clamp(Math.atan((0.52 * this.speed * turn) / gravity), -0.84, 0.84)
     let target = jet ? (this.kind === 'raptor' ? 1510 : 2520) : 615 + 145 * Math.sin(z * 0.00051)
-    for (let d = 0; d <= ahead; d += jet ? 150 : 45) {
+    if (this.frame) target = jet ? 600 : 240
+    const horizon = this.frame ? Math.min(8500, this.speed * 25) : ahead
+    for (let d = 0; d <= horizon; d += jet ? 150 : 45) {
       target = Math.max(
         target,
-        surface(world, this.x + d * Math.sin(this.heading), this.z - d * Math.cos(this.heading)) + 165,
+        surface(world, this.x + d * Math.sin(this.heading), this.z - d * Math.cos(this.heading)) +
+          (this.frame ? (jet ? 460 : 210) - 0.075 * Math.max(0, d - ahead) : 165),
       )
     }
-    const path = clamp(Math.atan2(target - this.y, Math.hypot(dx, ahead)), -0.25, 0.15)
+    const path = clamp(Math.atan2(target - this.y, reach), -0.25, 0.15)
     // Ask the same surfaces for enough lift to hold altitude in a turn.
     const extra = 1 / Math.max(0.5, Math.cos(this.bank)) - 1
     return {
@@ -293,14 +348,35 @@ export class Flight {
     }
   }
 
+  private relocate(x: number, z: number, yaw: number) {
+    this.x = wrap(x)
+    this.z = wrap(z)
+    this.originX = x - this.x
+    this.originZ = z - this.z
+    if (!yaw) return
+    quat.setAxisAngle(this.delta, [0, 1, 0], -yaw)
+    quat.multiply(this.orientation, this.delta, this.orientation)
+    vec3.transformQuat(this.track, this.track, this.delta)
+  }
+
+  changeFrame(frame: number[]) {
+    if (!this.frame) return
+    const { x, z, yaw } = advanceOnSphere(this.frame, this.x + this.originX, this.z + this.originZ, 0, 0, frame)
+    this.relocate(x, z, yaw)
+    this.frame = frame
+    this.readAxes()
+  }
+
   private move(dt: number) {
     const step = this.speed * dt
-    const nextX = this.x + step * this.track[0],
-      nextZ = this.z + step * this.track[2]
-    this.x = wrap(nextX)
-    this.z = wrap(nextZ)
-    this.originX += nextX - this.x
-    this.originZ += nextZ - this.z
+    const east = this.x + this.originX, south = this.z + this.originZ
+    if (this.frame) {
+      // Flight dynamics are local-level. Project horizontal speed at
+      // altitude onto the smaller sphere used for ground distances.
+      const arc = step * radiusM / (radiusM + this.y)
+      const next = advanceOnSphere(this.frame, east, south, arc * this.track[0], arc * this.track[2])
+      this.relocate(next.x, next.z, next.yaw)
+    } else this.relocate(east + step * this.track[0], south + step * this.track[2], 0)
     this.y += this.climb * dt
 
     const x = this.pitchRate,

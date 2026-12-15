@@ -4,6 +4,22 @@ import { radius } from './sphere.ts'
 
 type Rivers = Pick<Planet, 'grid' | 'drift' | 'lakeDepth' | 'flow' | 'height' | 'receiver' | 'seed'>
 
+// Keep the same tangent through a confluence in the globe and every local chart.
+const channels = new WeakMap<Planet, Int32Array>()
+export function mainTributaries(world: Planet) {
+  const cached = channels.get(world)
+  if (cached) return cached
+  const { receiver, flow, lakeDepth } = world
+  const main = new Int32Array(receiver.length).fill(-1)
+  for (let i = 0; i < receiver.length; i++) {
+    const j = receiver[i]
+    if (j < 0 || flow[i] < 28 || lakeDepth[i] >= 1) continue
+    if (main[j] < 0 || flow[main[j]] < flow[i]) main[j] = i
+  }
+  channels.set(world, main)
+  return main
+}
+
 // The map and the terrain use the same displaced junctions. Project world
 // directions first so a bend is continuous across cube faces and the poles.
 export function channelProjection({ grid: { x, y, z, area }, drift, lakeDepth }: Rivers,
@@ -39,7 +55,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
   const level = (i: number) => Math.max(0, height[i] + lakeDepth[i])
   const halfWidth = (i: number) => Math.min(115, 1.9 * flow[i] ** 0.43)
   let nearest = new Float32Array(0)
-  return (frame: number[], span: number, size: number, target: Uint8Array) => {
+  return (frame: number[], span: number, size: number, target: Uint8Array, minRadius = 0) => {
     target.fill(0)
     if (nearest.length !== size * size) nearest = new Float32Array(size * size)
     nearest.fill(Infinity)
@@ -131,7 +147,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
       const entry = leaves ? 0.85 : source ? 0.5 : 0
       const exit = joins ? 0.85 : b === j ? 0.5 : 0
       let x0 = center + u * scale, y0 = center + v * scale
-      let r0 = source ? 0 : width / pixel, h0 = start, bend0 = 0
+      let r0 = source ? 0 : Math.max(minRadius, width / pixel), h0 = start, bend0 = 0
       prevX = prevY = 0
       apron = (115 + 2.4 * width + 365 * smooth(10, 112, slope)) / pixel
       for (let k = 1; k <= Math.ceil(steps * finish); k++) {
@@ -146,7 +162,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
         const variation = 1 + free * (0.35 * noise(distance, 41, wavelength * 0.63, reachSeed + 1) - narrow)
         const s = t / finish
         const taper = source ? 0.4 * smooth(0, 0.13, s) + 0.6 * smooth(0, 0.58, s) : 1
-        const r1 = mix(width, next, t) * variation * taper / pixel
+        const r1 = Math.max(minRadius, mix(width, next, t) * variation / pixel) * taper
         const h1 = mix(start, end, s + s * (1 - s) * mix(-entry, exit, s))
         segment(x0, y0, r0, h0, bend0, x1, y1, r1, h1, bend, t === finish)
         x0 = x1

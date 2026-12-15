@@ -1,0 +1,202 @@
+import { airportName, sectorSize, type Airport } from './airports.ts'
+import { convergence, direction, frameAt, project, radiusM, type Atlas } from './chart.ts'
+import type { Start } from './flight.ts'
+import { rock, type Planet, type Vector } from './geology.ts'
+import { hash, random, tau } from './noise.ts'
+import { channelProjection, mainTributaries } from './riverSurface.ts'
+import { cellAt, reachLength } from './sphere.ts'
+
+function center({ grid }: Planet, i: number): Vector {
+  return [grid.x[i], grid.y[i], grid.z[i]]
+}
+
+function cell({ grid }: Planet, frame: number[], ahead: number) {
+  return cellAt(grid.size, ...direction(frame, 0, -ahead))
+}
+
+type Field = Omit<Airport, 'x' | 'z' | 'heading' | 'sin' | 'cos'> & { unit: Vector; trueHeading: number }
+const fields = new WeakMap<Planet, Field[]>()
+
+// Scout the entire seed once. Sites, pavement heights and designators must
+// survive moving the origin, rotating the chart or returning by another route.
+export function airfields(planet: Planet) {
+  const cached = fields.get(planet)
+  if (cached) return cached
+  const { grid, height, lakeDepth, flow, seed, relief, bedrock } = planet
+  const candidates: number[] = []
+  const unsuitable = (i: number) =>
+    height[i] < 15 || lakeDepth[i] || flow[i] >= Math.max(28, 6 * grid.area[i]) ||
+    bedrock[i] === rock.limestone || bedrock[i] === rock.volcanic
+  sites: for (let i = 0; i < height.length; i++) {
+    if (height[i] < 30 || height[i] > 1050 || Math.abs(grid.y[i]) > 0.82 || relief[i] > 180 || unsuitable(i)) continue
+    for (let k = 0; k < 8; k++) {
+      const j = grid.neighbors[8 * i + k]
+      if (unsuitable(j) || Math.abs(height[i] - height[j]) > 18 * reachLength(grid, i, j)) continue sites
+    }
+    candidates.push(i)
+  }
+  const key = (i: number) => hash(i, 0, seed ^ 0x5bc1)
+  candidates.sort((a, b) => key(a) - key(b))
+  const result: Field[] = []
+  const names = new Set<string>()
+  // A chord test also enforces separation across the edges of cube faces.
+  // Leave room for both runway ends, aprons and the final approach.
+  const excluded = (11000 / radiusM) ** 2
+  fields: for (const i of candidates) {
+    const unit = center(planet, i)
+    for (const { unit: p } of result) {
+      if ((unit[0] - p[0]) ** 2 + (unit[1] - p[1]) ** 2 + (unit[2] - p[2]) ** 2 < excluded) continue fields
+    }
+    let code = key(i)
+    const rng = random(code)
+    const halfLength = result.length ? 600 + 100 * Math.floor(rng() * 8) : 1200
+    const trueHeading = rng() * tau
+    const frame = frameAt(unit, trueHeading)
+    const y = Math.round(height[i])
+    for (const sign of [-1, 1]) {
+      for (let d = 0; d < halfLength + 2400; d += 350) {
+        const j = cell(planet, frame, sign * d)
+        if (d < halfLength + 450) {
+          if (unsuitable(j) || Math.abs(height[j] - y) > 30) continue fields
+          for (let k = 0; k < 8; k++) if (unsuitable(grid.neighbors[8 * j + k])) continue fields
+        }
+        if (height[j] + lakeDepth[j] > y + 15 + Math.max(0, d - halfLength - 500) * 0.04) continue fields
+      }
+    }
+    while (names.has(airportName(code))) code++
+    const name = airportName(code)
+    names.add(name)
+    const halfWidth = halfLength >= 1100 ? 25 : halfLength >= 800 ? 22 : 17
+    result.push({ unit, y, trueHeading, halfLength, halfWidth, code, name })
+  }
+  if (!result.length) throw new Error('No dry airfields on this planet')
+  fields.set(planet, result)
+  return result
+}
+
+export function planetAirports({ planet, frame }: Atlas) {
+  const sites = airfields(planet).map(({ unit, ...field }) => {
+    const { x, z } = project(frame, unit)
+    const heading = field.trueHeading - convergence(frame, x, z)
+    return { ...field, x, z, heading, sin: Math.sin(heading), cos: Math.cos(heading) }
+  })
+  // The biome overlay looks up every sample. Index the neighboring sectors
+  // too, since projected runways can straddle chart sector boundaries.
+  const sectors = new Map<number, typeof sites>()
+  const key = (i: number, j: number) => 65536 * i + j
+  const range = sectorSize / 2
+  for (const site of sites) {
+    const i = Math.floor((site.x - range) / sectorSize)
+    const j = Math.floor((site.z - range) / sectorSize)
+    for (const slot of [key(i, j), key(i + 1, j), key(i, j + 1), key(i + 1, j + 1)]) {
+      const bucket = sectors.get(slot)
+      if (bucket) bucket.push(site)
+      else sectors.set(slot, [site])
+    }
+  }
+  function at(x: number, z: number) {
+    const bucket = sectors.get(key(Math.floor(x / sectorSize), Math.floor(z / sectorSize)))
+    if (bucket) for (const a of bucket) if ((a.x - x) ** 2 + (a.z - z) ** 2 < range ** 2) return a
+  }
+  function* prepare(x: number, z: number) {
+    return at(x, z)
+  }
+  function nearby(x: number, z: number, range: number, _scout = false) {
+    return sites.filter((a) => Math.max(Math.abs(a.x - x), Math.abs(a.z - z)) <= range + a.halfLength + 250)
+  }
+  function nearest(x: number, z: number, minLength = 0) {
+    // Use spherical distance even when the closest field is across an ocean.
+    const [u, v, w] = direction(frame, x, z)
+    let best = 0, distance = Infinity
+    for (const [i, { unit, halfLength }] of airfields(planet).entries()) {
+      if (2 * halfLength < minLength) continue
+      const d = (unit[0] - u) ** 2 + (unit[1] - v) ** 2 + (unit[2] - w) ** 2
+      if (d < distance) {
+        best = i
+        distance = d
+      }
+    }
+    return sites[best]
+  }
+  return { at, prepare, nearby, nearest }
+}
+
+const courses = new WeakMap<Planet, Vector[]>()
+
+// Prefer a long, gently bending river with high walls and vegetated banks.
+function valley(planet: Planet) {
+  const cached = courses.get(planet)
+  if (cached) return cached
+  const { grid, height, flow, relief, receiver, lakeDepth, moisture } = planet
+  let start = 0, best = -1
+  for (let i = 0; i < height.length; i++) {
+    if (flow[i] < 70 || height[i] < 150 || height[i] > 1300 || Math.abs(grid.y[i]) > 0.7 || lakeDepth[i]) continue
+    let j = i, length = 0, score = 0
+    while (length < 20 && receiver[j] >= 0 && !lakeDepth[j]) {
+      const next = receiver[j]
+      const km = reachLength(grid, j, next)
+      if ((height[j] - height[next]) > 90 * km) break
+      score += Math.min(1200, relief[j]) * km * moisture[j]
+      length += km
+      j = next
+    }
+    if (!length) continue
+    score *= flow[i] ** 0.25 * (reachLength(grid, i, j) / length) ** 4
+    if (score > best) {
+      start = i
+      best = score
+    }
+  }
+  const axis = channelProjection(planet, mainTributaries(planet), receiver, [1, 0, 0, 0, 1, 0, 0, 0, 1])
+  const path: Vector[] = []
+  for (let i = start; i >= 0 && path.length < 16; i = receiver[i]) {
+    path.push([axis(i, 0), axis(i, 3), axis(i, 6)])
+  }
+  courses.set(planet, path)
+  return path
+}
+
+export function valleyCourse({ planet, frame }: Atlas) {
+  return valley(planet).slice(1).map((p) => project(frame, p))
+}
+
+export function startingFrame(planet: Planet, start: Start) {
+  if (start === 'valley') {
+    const [origin, next] = valley(planet)
+    const frame = frameAt(origin)
+    if (!next) return frame
+    const { x, z } = project(frame, next)
+    return frameAt(origin, Math.atan2(x, -z))
+  }
+  const { grid, height, lakeDepth, relief, moisture } = planet
+  if (start === 'runway' || start === 'approach') {
+    // Include a skyline beyond the clear departure corridor.
+    let site = airfields(planet)[0], best = -Infinity
+    for (const field of airfields(planet)) {
+      if (field.halfLength < 1000) continue
+      const frame = frameAt(field.unit, field.trueHeading)
+      const ridge = height[cell(planet, frame, 12000)] - field.y
+      const score = Math.min(2300, ridge) - height[cell(planet, frame, 4500)] * 0.6
+      if (score > best) {
+        site = field
+        best = score
+      }
+    }
+    return frameAt(site.unit)
+  }
+  let site = 0, best = -Infinity
+  const target = start === 'forest' ? 0.94 : start === 'desert' ? 0.04 : 0.32
+  for (let i = 0; i < height.length; i++) {
+    if (Math.abs(grid.y[i]) > 0.65 || height[i] < 65 || height[i] > 850 || lakeDepth[i]) continue
+    let score = -Math.abs(relief[i] - 140) / 1600
+    for (let k = 0; k < 8; k++) {
+      const j = grid.neighbors[i * 8 + k]
+      score -= Math.abs(moisture[j] - target) + Number(!!lakeDepth[j] || height[j] <= 0)
+    }
+    if (score > best) {
+      best = score
+      site = i
+    }
+  }
+  return frameAt(center(planet, site))
+}

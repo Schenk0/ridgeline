@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Ridgeline • Alpine flight</title>
+    <title>Ridgeline · Planetary flight</title>
     <link rel="icon" href="/src/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -31,6 +31,9 @@
           <div id="runways"></div>
         </div>
         <nav>
+          <button id="open-orbit" title="Planet (N)" aria-label="Planet" aria-keyshortcuts="N">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+          </button>
           <button id="inspect" title="God view (C)" aria-label="God view" aria-keyshortcuts="C">
             <svg viewBox="0 0 24 24">
               <path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5" />
@@ -176,8 +179,8 @@
       </div>
       <section>
         <div class="row">
-          <label for="landscape">Explore</label>
-          <select id="landscape">
+          <button id="survey-orbit" title="Explore the planet (N)">Planet <kbd>N</kbd></button>
+          <select id="landscape" aria-label="Explore">
             <option value="" disabled selected>Find landscape…</option>
           </select>
         </div>
@@ -260,6 +263,7 @@
           <option value="forest">Forest pass</option>
           <option value="desert">Desert mesas</option>
           <option value="grassland">Grasslands</option>
+          <option value="globe" id="custom-start" hidden>Planet selection</option>
           <option value="approach">Landing practice</option>
         </select>
         <button id="fly">Fly</button>
@@ -329,6 +333,8 @@
         <dd>B · Num 0</dd>
         <dt>Landing gear (jets)</dt>
         <dd>G</dd>
+        <dt>Planet and flight planner</dt>
+        <dd>N</dd>
         <dt>Nearest airport approach</dt>
         <dd>L</dd>
         <dt>Mute / unmute</dt>
@@ -363,9 +369,44 @@
       <p id="landing-help"></p>
       <button id="restart">Restart flight</button>
     </dialog>
+    <dialog id="orbit" aria-label="Planet and flight planner">
+      <canvas id="earth" tabindex="0" aria-label="Drag to rotate. Select a place to center it. Scroll to zoom."></canvas>
+      <canvas id="earth-pins" aria-hidden="true"></canvas>
+      <div id="orbit-top">
+        <select id="geography" aria-label="Planet layer">
+          <option>Surface</option><option>Elevation</option><option>Plates</option>
+          <option>Crust</option><option>Uplift</option><option>Drainage</option>
+          <option>Bedrock</option><option>Erosion</option><option>Relief</option>
+        </select>
+        <select id="destinations" aria-label="Explore the planet">
+          <option value="" selected disabled>Explore…</option>
+        </select>
+        <span id="planet-seed"></span>
+        <button id="orbit-back" autofocus>Back <kbd>Esc</kbd></button>
+      </div>
+      <div id="orbit-tools">
+        <button id="orbit-in" aria-label="Zoom in">+</button>
+        <button id="orbit-out" aria-label="Zoom out">−</button>
+        <button id="orbit-airport" title="Nearest airport" aria-label="Nearest airport">
+          <svg viewBox="0 0 24 24"><path d="M8 3h8v18H8zM12 5v2m0 4v2m0 4v2"/></svg>
+        </button>
+        <button id="orbit-center" title="Center on aircraft" aria-label="Center on aircraft">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="1"/></svg>
+        </button>
+      </div>
+      <div id="orbit-info">
+        <div id="orbit-location"></div>
+        <div id="orbit-distance"></div>
+        <div class="map-actions">
+          <button id="orbit-waypoint">Set waypoint</button>
+          <button id="orbit-inspect">God view</button>
+          <button id="orbit-fly">Fly here</button>
+        </div>
+      </div>
+    </dialog>
     <dialog id="terrain-map" aria-labelledby="map-title">
       <canvas id="map-overview" hidden></canvas>
-      <div id="map-surface" tabindex="-1" aria-label="North-up terrain map. Drag to pan and scroll or pinch to zoom.">
+      <div id="map-surface" tabindex="-1" aria-label="Local terrain map with a north arrow. Drag to pan and scroll or pinch to zoom.">
         <div id="map-airports"></div>
         <div id="map-course">
           <svg width="42" height="42" viewBox="0 0 64 64" aria-hidden="true">
@@ -379,6 +420,7 @@
         <h2 id="map-title">Terrain map</h2>
         <span id="map-flight"></span>
         <div class="map-actions">
+          <button id="map-orbit">Planet <kbd class="desktop">N</kbd></button>
           <button id="map-nearest" title="Center on the airport nearest the map cursor">Nearest airport</button>
           <button id="clear-waypoint" hidden>Clear waypoint</button>
         </div>

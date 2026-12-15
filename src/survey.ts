@@ -1,9 +1,20 @@
 import type { MapCamera } from './map.ts'
 import { mat4, type vec3 } from 'gl-matrix'
+import { radiusM } from './chart.ts'
 import { clamp, surface, wrap, type World } from './terrain.ts'
 
 const radians = Math.PI / 180
 export const surveyFov = 50 * radians
+
+// Project a curved sightline back to the same horizontal chart distance.
+// The focus and the terrain under the pointer must lie on the same ray.
+function drop(eye: number, height: number, range: number) {
+  const angle = range / radiusM
+  const radius = radiusM + height
+  const sag = 2 * radius * Math.sin(angle / 2) ** 2
+  const scale = angle ? (radius * Math.sin(angle)) / range : radius / radiusM
+  return (eye - height + sag) / scale
+}
 
 // Keep the focus in absolute world coordinates. Only the renderer uses
 // the wrapped coordinates of the rolling heightfield.
@@ -16,6 +27,7 @@ export class SurveyCamera {
   originX = 0
   originZ = 0
   elevation = 0
+  private eyeHeight = 0
   private rise = this.distance * Math.sin(this.tilt * radians)
   private reach = this.distance * Math.cos(this.tilt * radians)
 
@@ -39,9 +51,10 @@ export class SurveyCamera {
       y + this.distance * Math.sin(this.tilt * radians),
       surface(world, eye[0], eye[2]) + Math.min(8, 1.65 + this.distance * 0.036),
     )
-    this.rise = eye[1] - y
+    this.eyeHeight = eye[1]
+    this.rise = world.atlas ? drop(eye[1], y, this.reach) : eye[1] - y
     // A horizontal up vector also defines north at exactly 90 degrees.
-    mat4.lookAt(view, eye, [x, y, z], [s, 0, -c])
+    mat4.lookAt(view, eye, [x, eye[1] - this.rise, z], [s, 0, -c])
   }
 
   get metresPerHeight() {
@@ -69,10 +82,12 @@ export class SurveyCamera {
     const startZ = Math.cos(this.yaw) * this.reach
     const dx = offset.x - startX,
       dz = offset.z - startZ
-    const above = (t: number) =>
-      this.elevation +
-      this.rise * (1 - t) -
-      surface(world, wrap(this.x + startX + t * dx), wrap(this.z + startZ + t * dz))
+    const distance = Math.hypot(dx, dz)
+    const above = (t: number) => {
+      const h = surface(world, wrap(this.x + startX + t * dx), wrap(this.z + startZ + t * dz))
+      const rise = world.atlas ? drop(this.eyeHeight, h, t * distance) : this.eyeHeight - h
+      return rise - this.rise * t
+    }
     let t = 0
     for (let i = 1; i <= 60; i++) {
       const end = i / 40

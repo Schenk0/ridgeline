@@ -1,6 +1,6 @@
 # How the planet takes shape
 
-Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` on the local dev server. The explorer uses an independent spherical terrain model. The aircraft still fly over Ridgeline's existing terrain.
+Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` on the local dev server. The explorer and the simulator use the same seeded planet. In `dist/Ridgeline.html`, press **N** to open the planet in flight. The controls below describe the standalone explorer.
 
 ## Explore seed 458
 
@@ -74,4 +74,14 @@ The mesh samples 769 × 769 points at rest and 257 × 257 while moving. In persp
 
 Slope steers successive bands of erosion detail. Narrow divides survive above the snowline. Exposed sandstone forms ledges, dissolution leaves limestone pinnacles and high volcanic summits can develop a vent. Roughness, ice and rock type control the strength of the detail, so open plains keep gentle grades. The [river surface](../src/riverSurface.ts) follows the regional network and its displaced bends. Estimated widths, smaller bends and interpolated water levels shape the channel and banks. Lakes and rivers still drain according to the regional grid. Local detail does not rerun flow, ice or sediment transport.
 
-At close range the shader interpolates heights at high precision before measuring the slope. This keeps small rounding steps in graphics hardware from appearing as parallel cliffs. The finest views add grass, stones and [trees](../src/groundCover.ts) according to local moisture, slope, elevation and temperature. Distant groves keep a scattered subset of those trees. They are visual scenery. The planet explorer remains separate from the flight and collision models.
+At close range the shader interpolates heights at high precision before measuring the slope. This keeps small rounding steps in graphics hardware from appearing as parallel cliffs. The finest views add grass, stones and [trees](../src/groundCover.ts) according to local moisture, slope, elevation and temperature. Distant groves keep a scattered subset of those trees. They are visual scenery. In flight, the game builds its own collidable ground and trees on the same geography.
+
+## Flying on the planet
+
+The [flight chart](../src/chart.ts) stores an east, north and up frame on the sphere. Each physics step converts horizontal travel at altitude to a surface arc and carries the aircraft’s axes along it. Gravity and aerodynamic forces use the local vertical. The model omits planetary rotation and orbital mechanics. The map and compass convert to true north. The planner and guided flight store targets as directions from the center of the planet, so crossing a pole or the date line preserves the route.
+
+The [flight mesh](../src/planetTerrain.ts) uses 24 m samples around the aircraft, then 96 m samples for the surrounding region. Between 15 and 19.5 km it blends into regional elevation, water and two scales of finer relief. The horizon drops with altitude. The renderer fades scenery into haze up to 43 km beyond the sea horizon and stops at 205 km to bound drawing work.
+
+After 32 km the game starts preparing another local chart. At that distance the transverse scale error is about 0.17%. The old chart remains active until the new one has loaded around the moving aircraft and the landing gear is clear of the ground. Terrain sampling, tile erosion and trees can change slightly on the new grid. There may be a short hitch while the renderer uploads the new textures.
+
+The flight mesh represents elevations from −250 to 7,800 m. The global simulation retains the deeper seabed. The minimum channel half-width is 18 m so narrow streams cross the flight grid. Airfields are spaced at least 11 km apart to keep the approaches clear. These are simulation and rendering choices.

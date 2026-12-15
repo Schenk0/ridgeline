@@ -88,7 +88,7 @@ export function orientation(f: Flight, turn?: number) {
     gear.setAttribute('aria-label', gear.title)
   }
   drawAttitude(f)
-  compass(f.heading, turn)
+  compass(f.trueHeading, turn)
 }
 
 function compass(heading: number, turn?: number) {
@@ -162,8 +162,9 @@ export function instruments(f: Flight, world: World, turn?: number) {
     map.restore()
   }
   map.globalAlpha = 1
+  map.rotate(-f.northOffset)
   map.translate(0, -129)
-  map.rotate(f.heading)
+  map.rotate(f.trueHeading)
   map.fillStyle = 'white'
   map.textAlign = 'center'
   map.font = 'bold 23px Helvetica Neue, Arial'
