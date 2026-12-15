@@ -610,6 +610,27 @@ test('a flyby tracks the aircraft from one fixed point across an origin wrap, th
   assert.ok(vec3.distance(anchor, frame(6)) > 100)
 })
 
+test('default chase clears the runway and settles directly behind the aircraft after liftoff', () => {
+  for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+    const f = new Flight(world, 'runway', kind)
+    const camera = new FlightCamera()
+    const offset = (time: number) => {
+      camera.update(f, 'chase', time, world, 0)
+      return vec3.subtract(vec3.create(), camera.eye, [f.x, f.y, f.z])
+    }
+    const runway = offset(0)
+    const rise = vec3.dot(runway, f.up)
+    assert.ok(Math.abs(rise / -vec3.dot(runway, f.forward) - (kind === 'cub' ? 0.3 : 0.39)) < 0.001)
+    f.status = 'flying'
+    f.y += 100
+    const lifting = vec3.dot(offset(1 / 60), f.up)
+    assert.ok(lifting > 0 && lifting < rise)
+    const airborne = offset(1)
+    assert.ok(vec3.dot(vec3.normalize(airborne, airborne), f.forward) < -0.99999)
+    assert.ok(vec3.dot(camera.forward, f.forward) > 0.99999)
+  }
+})
+
 test('chase zoom eases to a bounded high view and preserves distance across camera changes', () => {
   const f = new Flight(world, 'valley', 'raptor')
   const camera = new FlightCamera()
