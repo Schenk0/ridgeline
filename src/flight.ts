@@ -24,15 +24,14 @@ const tailDown = Math.asin((profiles.cub.gear - 0.435) / (wheels.cub.main - whee
 const approach = (a: number, b: number, rate: number, dt: number) =>
   a + (b - a) * (1 - Math.exp(-rate * dt))
 const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
-// A key asks for full travel, but the surface has to move there first.
-// Spring return is faster than pressing through to the opposite stop.
+// Ramp digital inputs for fine taps. Releasing stops the turn faster than reversing it.
 function deflect(value: number, target: number, travel: number) {
   if (value * target < 0) {
     const center = Math.min(Math.abs(value) / 2, travel)
     value -= Math.sign(value) * center * 2
     travel -= center
   }
-  const step = Math.abs(target) < Math.abs(value) ? travel * 2 : travel
+  const step = Math.abs(target) < Math.abs(value) ? travel * 4 : travel
   return value + clamp(target - value, -step, step)
 }
 
@@ -217,7 +216,7 @@ export class Flight {
     if (start === 'runway') {
       this.status = 'landed'
       this.loads.support[1] = gravity
-      this.surfaces = deflections(kind, 0, 0)
+      this.surfaces = deflections(kind, 0)
       this.speed = this.power = this.throttle = 0
       this.alpha = kind === 'cub' ? tailDown : 0
       this.alignTrack()
@@ -250,7 +249,7 @@ export class Flight {
       this.speed,
     )
     this.alpha = balance.alpha
-    this.surfaces = deflections(kind, 0, this.alpha)
+    this.surfaces = deflections(kind, Math.sin(this.alpha))
     this.alignTrack()
     this.throttle = this.power = clamp(balance.thrust / propulsion(p, this.speed, density))
     this.agl = this.y - surface(world, this.x, this.z) - p.gear
@@ -320,18 +319,16 @@ export class Flight {
     const density = densityRatio(this.y)
     const q = loading(p, this.speed, density)
     const gear = this.kind === 'cub' ? 0 : this.gearExtension
-    const neutral = onGround ? 0 : trim(p, q, this.path, gear, this.speed).alpha
     this.throttle = clamp(this.throttle + controls.throttle * 0.46 * dt)
     this.power = approach(this.power, this.throttle, 2.8, dt)
     const thrust = propulsion(p, this.speed, density) * this.power
     const travel = p.travel * dt
-    this.aileron = deflect(this.aileron, stick.bank, travel)
-    this.elevator = deflect(this.elevator, stick.pitch, travel)
+    this.aileron = deflect(this.aileron, controls.bank, travel)
+    this.elevator = deflect(this.elevator, controls.pitch, travel * 1.45)
     this.rudder = deflect(this.rudder, controls.yaw, travel)
     const bank = this.guided ? stick.bank : command(this.aileron)
     const pitch = this.guided ? stick.pitch : command(this.elevator)
     const yaw = command(this.rudder)
-    this.surfaces = deflections(this.kind, q, neutral, pitch, bank, yaw)
     const incidence = this.alpha + p.incidence
     const ratio = Math.abs(incidence) / (p.critical + (incidence > 0 ? p.incidence : 0))
     this.stalled = !onGround && ratio > (this.stalled ? 0.89 : 1)
@@ -339,7 +336,13 @@ export class Flight {
     const detached = smooth(0.94, 1.24, ratio)
     this.separation = approach(this.separation, detached, detached > this.separation ? 7 : 3, dt)
     const slip = vec3.dot(this.track, this.right)
-    const aero = forces(this, q, slip, this.separation, gear, controls.brake && !onGround)
+    const aero = forces(this, q, slip, this.separation, gear, {
+      pitch,
+      roll: bank,
+      yaw,
+      brake: controls.brake,
+    })
+    this.surfaces = aero.surfaces
     const loads = this.loads
     vec3.cross(loads.lift, this.right, this.track)
     vec3.normalize(loads.lift, loads.lift)
