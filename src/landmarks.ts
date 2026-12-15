@@ -3,9 +3,9 @@ import { contact, rock, type Planet } from './geology.ts'
 export const names = [
   'Plate interior', 'Continental collision', 'Coastal subduction', 'Island arc',
   'Continental rift', 'Spreading ridge', 'Transform fault', 'River mouth', 'Lake',
-  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit',
+  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit', 'Wooded hills',
 ]
-export const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17
+export const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17, hills = 18
 
 // Pick the middle of a broad plain, away from isolated flat spots on a
 // mountain. The frontier starts at wet or rough cells on all six faces.
@@ -67,14 +67,14 @@ export function landmarks(world: Planet, main: Int32Array) {
               drift[3 * j + 2] - drift[3 * b + 2])
             j = b
           }
-          consider(meander, i, bends * shift * Math.log1p(flow[i]) / (1 + relief[i] / 100))
+          consider(meander, i, bends * shift * Math.sqrt(flow[i]) / (1 + relief[i] / 400))
         }
       }
       if (ocean[receiver[i]]) consider(river, i, flow[i])
       consider(lake, i, lakeDepth[i] * Math.log1p(flow[i]))
     }
     if (width[i] >= 3 && Math.abs(y[i]) < 0.78) {
-      if (moisture[i] > 0.42) consider(plain, i, width[i] * (1 + moisture[i]))
+      if (moisture[i] > 0.34) consider(plain, i, width[i] * (1 - 4 * Math.abs(moisture[i] - 0.41)))
       if (moisture[i] > 0.12 && moisture[i] < 0.34 && Math.abs(y[i]) > 0.36) {
         consider(steppe, i, width[i] * (1 - Math.abs(moisture[i] - 0.23)))
       }
@@ -87,6 +87,13 @@ export function landmarks(world: Planet, main: Int32Array) {
       if (sides > 150) consider(fjord, i, sides * Math.sqrt(-height[i] * glacial[i]))
     }
     if (height[i] > 0 && !lakeDepth[i] && Math.abs(uplift[i]) < 100 && !glacial[i]) {
+      if (flow[i] > 80 && height[i] > 40 && height[i] < 700 && relief[i] > 220 && relief[i] < 680
+          && moisture[i] > 0.57 && Math.abs(y[i]) < 0.72) {
+        // Look for slopes close to the river on several sides.
+        let rise = 0
+        for (let d = 0; d < 8; d++) rise += Math.min(190, Math.max(0, height[neighbors[i * 8 + d]] - height[i]))
+        consider(hills, i, Math.log(flow[i]) * moisture[i] * rise / (1 + Math.abs(relief[i] - 420) / 180))
+      }
       if (bedrock[i] === rock.folded && Math.abs(y[i]) < 0.65 && relief[i] > 300) {
         consider(folds, i, outcrop(i) * height[i] / (1 + Math.abs(uplift[i])))
       }

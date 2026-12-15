@@ -724,7 +724,7 @@ void main(){
   float tropical=smoothstep(.65,.82,temp);
   float canopy=textureLod(shadows,pos.xz/span,2.5).r;
   float trees=(1.-smoothstep(-295.,25.,loading))*(1.-smoothstep(.08,.27,stony))*
-    smoothstep(.47,.81,wet+.16*(broad-.5)+.2*(mid-.5))*(1.-tundra);
+    smoothstep(.43,.69,wet+.1*(broad-.5)+.14*(mid-.5))*(1.-tundra);
   float growth=smoothstep(.1,.77,wet+.25*(mid-.5)+.3*(broad-.5)-.14*exposure+.21*fleck);
   vec3 meadow=mix(vec3(.596,.491,.299),vec3(.32,.39,.19),growth);
   float steppe=smoothstep(.16,.41,wet)*(1.-smoothstep(.38,.54,wet))*(1.-tundra);
@@ -1382,7 +1382,7 @@ uniform bool reflectedTree;
 uniform float treeRange;
 out vec3 tint;
 out vec2 leaf;
-flat out float species;
+flat out vec2 species;
 flat out float transition;
 flat out float overhead;
 flat out float trunk;
@@ -1406,16 +1406,22 @@ void main(){
     gl_Position=vec4(2.,2.,2.,1.);
     return;
   }
-  float broad=step(1.,instance.w);
-  species=broad;
+  float broad=step(1.,instance.w), trait=fract(instance.w);
   trunk=0.;
   overhead=0.;
   vec2 climate=textureLod(climateMap,uv(root),0.).rg;
   float humid=smoothstep(.64,.81,climate.r)*smoothstep(.45,.71,climate.g);
-  float width=mix(.91+.54*fract(instance.w*8.6),.92+.49*fract(instance.w*7.7)-.21*humid,broad);
+  float warm=smoothstep(.22,.62,climate.r), dry=1.-smoothstep(.31,.67,climate.g);
+  // Cold slopes favor low, tapering spruce. Warmer sites mix in open
+  // pines, and dry broadleaf woodland develops spreading umbrella crowns.
+  float chance=mix(.06+.36*warm+.26*dry,.08+.65*dry+.09*humid,broad);
+  float raised=step(fract(trait*4.9),chance);
+  species=vec2(nearTree?broad:2.+broad+2.*raised,6.+broad);
+  float width=.86+.53*fract(trait*9.7)+.18*raised-.18*humid;
   float light;
   if(nearTree){
     vec3 limb=mix(pine,broadleaf,broad);
+    if(limb.y>0.)limb.y+=raised*.48*(1.-limb.y)*(1.+(1.-broad)*limb.y);
     float a=instance.w*6.283185;
     limb.xz=mat2(cos(a),sin(a),-sin(a),cos(a))*limb.xz;
     float facing=dot(limb.xz,sun.xz)*inversesqrt(dot(limb.xz,limb.xz)+.0001);
@@ -1437,14 +1443,15 @@ void main(){
     overhead=smoothstep(.49,.95,abs(toEye.y));
     float breadth=width*mix(.69,1.06,broad)*(1.+.23*smoothstep(220.,930.,d));
     float tall=mix(1.02,1.11,broad);
-    pos.y+=scale*mix(.49,.59,overhead);
+    pos.y+=scale*mix(.49,.59+.22*raised,overhead);
     pos+=scale*(right*(.5*side*breadth)+up*((top-.5)*mix(tall,breadth,overhead)));
-    leaf=vec2(.5+side*(fract(instance.w)>.5 ? .5 : -.5),top);
+    leaf=vec2(.5+side*(trait>.5 ? .5 : -.5),top);
     light=.48+.68*top+.36*dot(right*side+up*(top-.5),sun);
   }
-  vec3 pineColor=mix(vec3(.087,.193,.162),vec3(.253,.369,.171),fract(instance.w));
-  vec3 leaves=mix(vec3(.119,.224,.111),vec3(.367,.426,.201),fract(instance.w));
-  leaves=mix(leaves,leaves*vec3(.63,.89,.87),humid);
+  vec3 pineColor=mix(vec3(.069,.165,.141),vec3(.218,.341,.204),trait);
+  pineColor+=vec3(.055,.014,-.044)*warm;
+  vec3 leaves=mix(vec3(.091,.20,.101),vec3(.32,.425,.187),trait);
+  leaves*=vec3(1.)+dry*vec3(.24,.012,-.15)-humid*vec3(.38,.09,-.03);
   vec3 c=trunk>.5?vec3(.275,.18,.115):mix(pineColor,leaves,broad);
   float litBySun=textureLod(field,uv(root),0.).b;
   tint=fog(c*light*mix(vec3(.55,.65,.76),vec3(1.13,1.07,.99),litBySun),pos);
@@ -1457,7 +1464,7 @@ uniform bool nearTree;
 uniform highp sampler2DArray canopy;
 in vec3 tint;
 in vec2 leaf;
-flat in float species;
+flat in vec2 species;
 flat in float transition;
 flat in float overhead;
 flat in float trunk;
@@ -1470,8 +1477,8 @@ void main(){
     color=vec4(tint*(.44+.91*bark),1.);
     return;
   }
-  vec2 mask=texture(canopy,vec3(leaf,species+(nearTree?0.:2.))).rg;
-  if(overhead>0.)mask=mix(mask,texture(canopy,vec3(leaf,species+4.)).rg,overhead);
+  vec2 mask=texture(canopy,vec3(leaf,species.x)).rg;
+  if(overhead>0.)mask=mix(mask,texture(canopy,vec3(leaf,species.y)).rg,overhead);
   if(mask.g<.32)discard;
   float detail=mask.r/mask.g;
   color=vec4(tint*(.26+1.34*detail),1.);

@@ -49,6 +49,35 @@ test('a stream crosses the cube seam downhill with both ends outside the detail 
   assert.ok(north - south > widest / 2)
 })
 
+test('only a large slow migrating bend leaves water across the floodplain', () => {
+  const w = basin()
+  const i = cellAt(w.grid.size, 0, 0, 1)
+  for (let j = i - 2; j < i + 2; j++) {
+    w.receiver[j] = j + 1
+    w.main[j + 1] = j
+  }
+  w.height.fill(150)
+  w.drift[3 * i + 1] = 1
+  // Sample a north-south transect through the migrating bend.
+  const size = 257, pixels = new Uint8Array(4 * size * size)
+  function transect(flow: number) {
+    w.flow.fill(flow, i - 2, i + 3)
+    riverMap(w, w.main)(orientation(0, 0), 6500, size, pixels)
+    const bands: number[] = []
+    let wet = false
+    for (let y = 0; y < size; y++) {
+      const water = pixels[4 * (y * size + 128)] > 32
+      if (water && !wet) bands.push(Math.sign(y - 128))
+      wet = water
+    }
+    return bands
+  }
+  assert.deepEqual(transect(1500), [-1, 1])
+  assert.deepEqual(transect(200), [1])
+  w.height[i + 1] -= 10
+  assert.deepEqual(transect(1500), [1])
+})
+
 test('a coastal channel continues at sea level past the coarse shoreline', () => {
   const w = basin()
   const j = cellAt(w.grid.size, 0, 0, 1), i = j - 1

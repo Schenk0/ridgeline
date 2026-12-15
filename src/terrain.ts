@@ -362,6 +362,11 @@ export function* pageRows(w: World, page: Page, progress = 1) {
     oz = page.z * tile
   const { seed, maps, climate } = w
   const { base, datum, sediment, flow } = w.erosion
+  // Project the pole onto the chart. The cooler aspect swaps hemispheres
+  // and fades near the equator and the poles.
+  const frame = w.atlas?.frame
+  const poleX = frame ? 2 * frame[7] * frame[1] : 0
+  const poleZ = frame ? -2 * frame[7] * frame[4] : -1
   // The planet already carries the regional erosion and drainage solution.
   if (w.geology) yield* w.geology.prepare((ox - halo) / 4, (oz - halo) / 4, width / 4)
   const site = w.atlas
@@ -474,13 +479,13 @@ export function* pageRows(w: World, page: Page, progress = 1) {
         (base[i + 7] + base[i - 7] + base[i + 7 * width] + base[i - 7 * width]) * 0.25 - base[i]
       const wooded =
         smooth(25, 160, base[i]) * (1 - smooth(800, 1260, base[i])) * (1 - climate[k * 4 + 2] / 255)
-      // North-facing slopes get less direct sunlight. Integrate over a
-      // hillside so single boulders don't change the vegetation zone.
-      const north = clamp((base[i + 4 * width] - base[i - 4 * width]) / (5 * cell), -1, 1)
+      // Measure over a hillside so individual boulders cannot change its climate.
+      const aspect = clamp((poleX * (base[i - 4] - base[i + 4]) +
+        poleZ * (base[i - 4 * width] - base[i + 4 * width])) / (5 * cell), -1, 1)
       const runoff = 1 - Math.exp(-flow[i] * 0.205)
       const retention =
-        0.085 * north +
-        clamp(shelter * 0.0024, -0.085, 0.095) +
+        (frame ? 0.16 : 0.085) * aspect +
+        clamp(shelter * (frame ? 0.005 : 0.0024), -0.085, 0.095) +
         0.047 * runoff -
         0.08 * smooth(0.28, 0.92, slope)
       climate[k * 4 + 1] =

@@ -26,6 +26,31 @@ export function oceanMask(height: Float32Array, neighbors: Int32Array) {
   return sea
 }
 
+// Estimate the surviving thickness of an older layer of resistant rock.
+// Route over the exposed platform first. Large valleys and drowned floors
+// have lost their cover, while the divides between them retain it.
+export function remnants(grid: Grid, height: Float32Array, cover: Float32Array) {
+  const { neighbors, area } = grid
+  const { flow, receiver, order, erosion: spill } = route(height, neighbors, area, oceanMask(height, neighbors), grid)
+  for (const i of order) {
+    const level = spill[receiver[i]] ?? 0
+    spill[i] = Math.max(height[i], level)
+    if (height[i] <= level) cover[i] = 0
+    else cover[i] *= 1 - smooth(6, 48, flow[i])
+  }
+  // Round the valley shoulders over a few kilometres. Limit the result
+  // to the original thickness so a river cannot be dammed by its banks.
+  for (let pass = 0; pass < 3; pass++) {
+    for (const i of order) {
+      if (!cover[i]) continue
+      let sum = 0
+      for (let d = 0; d < 8; d++) sum += cover[neighbors[8 * i + d]]
+      spill[i] = 0.4 * cover[i] + 0.075 * sum
+    }
+    for (const i of order) cover[i] = Math.min(cover[i], spill[i])
+  }
+}
+
 // Reuse preglacial valleys as ice paths. Flux is effective accumulation area
 // in km², with melt below the snowline. This represents one past cold period.
 export function carveIce(grid: Grid, height: Float32Array, moisture: Float32Array, erodibility: Float32Array) {

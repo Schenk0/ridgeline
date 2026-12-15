@@ -93,23 +93,29 @@ void main(){
   float h=ground.z, grade=length(ground.xy);
   if(h<.35 || grade>.88)return;
   vec4 site=textureLod(materialMap,uv,0.);
-  vec4 grove=field(twist*(R*p)/64.);
+  vec4 grove=field(twist*(R*p)/68.);
   float cold=h+4500.*pow(abs(p.y),3.);
-  float rain=site.b+grove.x*.26+grove.y*.15;
-  float cover=.8*smoothstep(.39,.84,rain)*(1.-smoothstep(1850.,2800.,cold))
+  float cover=woodland(site.b,cold,grove)
     *(1.-smoothstep(.28,.72,grade))*smoothstep(.35,5.,h);
   bool tree=a.z<cover;
   if(!tree && (cold>3350. || a.w>.053+.21*grade+.11*site.a || span>950.))return;
-  bool broad=cold<1050.+540.*grove.w+340.*b.x;
-  float size=tree ? (5.+b.z*10.+cover*3.)*(1.+.23*grove.z) : .32+1.65*b.z*b.z;
+  float warmth=.96-cold/3700., dry=1.-smoothstep(.31,.67,site.b);
+  bool broad=warmth+.13*grove.w+.09*(site.b-.5)+.25*(b.x-.5)-.09*(1.-cover)>.49;
+  float tropical=smoothstep(.64,.81,warmth)*smoothstep(.45,.71,site.b);
+  // Neighbouring mature trees can interlock over the eight-metre sites.
+  // Younger trees occupy the lower storey and the edges of clearings.
+  float mature=sqrt(cover)*smoothstep(.06,.22,b.z);
+  float height=mix(1.7+9.*b.z,(broad?18.+7.*tropical:23.)+9.*(b.z-.5),mature);
+  float size=tree ? height*(1.+.17*grove.z) : .32+1.65*b.z*b.z;
   if(!tree)size*=1.-smoothstep(510.,950.,span);
-  if(tilt>0.)size*=1.-smoothstep(.46+.22*b.x,.90+.10*grove.y,range);
+  if(tilt>0.)size*=1.-smoothstep(.32+.28*b.x,.93+.07*grove.y,range);
   size*=1.-smoothstep(2400.,5000.,span);
-  if(thin)size*=1.-smoothstep(270.+80.*a.w,460.,span/float(stride));
+  float footprint=reach/.94;
+  if(thin)size*=1.-smoothstep(340.+70.*a.w,460.,footprint/float(stride));
   if(size<.14)return;
   float aim;
   vec3 origin=eye(aim);
-  if(tilt>0. && length(origin.xy-xy)<size*.42)return;
+  if(tilt>0. && origin.z<h+size*1.1 && length(origin.xy-xy)<size*.42)return;
   int id=gl_VertexID;
   if(id<4){
     // Ground shadow under the crown, shifted away from the sun.
@@ -127,8 +133,13 @@ void main(){
     int ring=band+v%2, edge=(v/2)%5;
     float angle=tau*(.2*float(edge)+b.w);
     vec4 shape=traits(key+uint(edge)+3u);
-    vec3 foliage=broad ? mix(vec3(.12,.25,.13),vec3(.34,.45,.17),b.y) :
-      mix(vec3(.068,.20,.156),vec3(.21,.34,.19),b.y);
+    vec3 foliage=broad ? mix(vec3(.117,.273,.114),vec3(.372,.486,.198),b.y) :
+      mix(vec3(.066,.191,.144),vec3(.228,.36,.19),b.y);
+    if(broad)foliage*=vec3(1.)+dry*vec3(.26,.018,-.13)-tropical*vec3(.33,.11,.08);
+    // Exposed broadleaf trees spread above a high trunk. In colder
+    // stands the lower whorls stay close to the ground.
+    float lift=(a.w-.5)*.27-.13*(1.-mature);
+    lift=broad?lift+.22*dry+.12*tropical:lift*.56;
     float middle=broad?.65:.36;
     float z,r;
     if(!tree){
@@ -138,7 +149,9 @@ void main(){
       tint=mix(vec3(.29,.26,.23),vec3(.57,.53,.44),b.y);
     }else if(band<5){
       z=broad ? float[6](-.08,.42,.33,.60,.85,.96)[ring] : float[6](-.08,.30,.15,.54,.42,1.)[ring];
-      r=broad ? float[6](.019,.012,.165,.29,.232,0.)[ring] : float[6](.018,.012,.215,.067,.165,0.)[ring];
+      r=broad ? float[6](.018,.012,.19,.36,.29,0.)[ring] : float[6](.018,.012,.267,.092,.208,0.)[ring];
+      // As sites thin out, one crown represents a small group of trees.
+      if(ring>1)r*=(.88+.24*a.w+.15*dry)*mix(1.,clamp(footprint/365.,1.,2.05),cover);
       kind=band==0 ? 1 : 2;
       tint=kind==1 ? vec3(.225,.151,.093) : foliage;
       tint*=.68+.46*z;
@@ -158,6 +171,10 @@ void main(){
       kind=2;
       tint=foliage*(.81+.27*shoot.z);
       xy+=size*outwards*(ring==1?1.:.60);
+    }
+    if(tree && (ring>0 || band>=5)){
+      z+=lift*(1.-z);
+      middle+=lift*(1.-middle);
     }
     vec2 radial=vec2(cos(angle),sin(angle))*r*(.84+.37*shape.x);
     vec2 lean=(b.xy-.5)*z*(tree?.13:.45);
@@ -213,8 +230,8 @@ void main(){
   return {
     program,
     draw(span: number, tilt: number) {
-      const step = 2 ** Math.max(0, Math.ceil(Math.log2(span / 460)))
       const reach = tilt ? Math.max(.94 * span, 210) : .50 * span
+      const step = 2 ** Math.max(0, Math.ceil(Math.log2(reach / (.94 * 460))))
       const width = 2 * Math.ceil(reach / (8 * step)) + 1
       gl.uniform1i(columns, width)
       gl.uniform1i(stride, step)

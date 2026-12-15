@@ -23,13 +23,13 @@ export function mainTributaries(world: Planet) {
 // The map and the terrain use the same displaced junctions. Project world
 // directions first so a bend is continuous across cube faces and the poles.
 export function channelProjection({ grid: { x, y, z, area }, drift, lakeDepth }: Rivers,
-  main: Int32Array, receiver: Int32Array, frame: number[]) {
+  main: Int32Array, receiver: Int32Array, frame: number[], migration = 0.38) {
   function project(i: number, axis: number) {
     return x[i] * frame[axis] + y[i] * frame[axis + 1] + z[i] * frame[axis + 2]
   }
   return (i: number, axis: number) => {
     const offset = (drift[3 * i] * frame[axis] + drift[3 * i + 1] * frame[axis + 1]
-      + drift[3 * i + 2] * frame[axis + 2]) * 0.38 * Math.sqrt(area[i]) / radius
+      + drift[3 * i + 2] * frame[axis + 2]) * migration * Math.sqrt(area[i]) / radius
     const a = main[i], b = receiver[i], center = project(i, axis)
     return offset + (a < 0 || b < 0 || lakeDepth[i] >= 1 ? center
       : (project(a, axis) + 4 * center + project(b, axis)) / 6)
@@ -40,7 +40,7 @@ export function channelProjection({ grid: { x, y, z, area }, drift, lakeDepth }:
 // R is water coverage, G is bank influence and BA is the water surface in
 // quarter metres, high byte first. Span is the full width in metres.
 export function riverMap(world: Rivers, main: Int32Array) {
-  const { grid: { x, y, z, neighbors, size: cells }, receiver, height, lakeDepth, flow, seed } = world
+  const { grid: { x, y, z, neighbors, size: cells }, receiver, height, lakeDepth, flow, drift, seed } = world
   const reaches: number[] = []
   const junctions = new Set<number>()
   // The two coastal detail bands can expose nearly six metres of shoal.
@@ -67,6 +67,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
   const metres = radius * 1000
   const level = (i: number) => Math.max(0, height[i] + lakeDepth[i])
   const halfWidth = (i: number) => Math.min(115, 1.9 * flow[i] ** 0.43)
+  const shift = (i: number) => Math.hypot(drift[3 * i], drift[3 * i + 1], drift[3 * i + 2])
   let nearest = new Float32Array(0)
   return (frame: number[], span: number, size: number, target: Uint8Array, minRadius = 0) => {
     target.fill(0)
@@ -74,6 +75,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
     nearest.fill(Infinity)
     const pixel = span / size, scale = metres / pixel, center = (size - 1) / 2
     const project = channelProjection(world, main, receiver, frame)
+    const former = channelProjection(world, main, receiver, frame, -0.24)
     // Include the longest displaced reach beyond the patch and discard
     // the opposite hemisphere before projecting individual junctions.
     const bound = (span / 2 + 950 + 3 * pixel) / metres + 6 / cells
@@ -83,7 +85,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
     // two strips leave a gap on the outside, covered by the new start cap.
     let prevX = 0, prevY = 0, apron = 0
     function segment(x0: number, y0: number, r0: number, h0: number, bend0: number,
-      x1: number, y1: number, r1: number, h1: number, bend1: number, last: boolean) {
+      x1: number, y1: number, r1: number, h1: number, bend1: number, last: boolean, pool = false) {
       const length = Math.hypot(x1 - x0, y1 - y0)
       if (!length) return
       const ex = (x1 - x0) / length, ey = (y1 - y0) / length
@@ -118,8 +120,11 @@ export function riverMap(world: Rivers, main: Int32Array) {
           const d = Math.sqrt(a * a + b * b) - r
           // Extend the level beyond the banks so filtered samples cannot
           // interpolate between the channel height and an empty texel.
-          if (d > apron + 2.5 || d / apron >= nearest[k]) continue
-          nearest[k] = d / apron
+          if (d > apron + 2.5) continue
+          // A cut-off bend must never overwrite a flowing channel's grade.
+          const score = pool ? (d + r) / (apron + r) : d / apron
+          if (score >= nearest[k]) continue
+          nearest[k] = score
           const h = Math.min(65535, Math.round(mix(h0, h1, t) * 4))
           target[k * 4] = Math.round(255 * clamp(0.5 - d, 0, Math.min(1, 2 * r)))
           target[k * 4 + 1] = Math.round(255 * (1 - smooth(0, apron, d)))
@@ -183,6 +188,28 @@ export function riverMap(world: Rivers, main: Int32Array) {
         h0 = h1
         r0 = r1
         bend0 = bend
+      }
+
+      // A large bend can leave a pool on the old floodplain. Trace the
+      // former bed opposite the migration vector, with silt plugging both
+      // ends. Only keep the strongest bend in a run of moving reaches.
+      if (width < 24 || a === i || lakeDepth[a] || lakeDepth[i] || lakeDepth[j] || receiver[j] < 0 ||
+          start - end > 3 || level(a) - start > 3) continue
+      const sweep = shift(i)
+      if (sweep < 0.55 || sweep <= shift(a) || sweep < shift(j)) continue
+      const ox = former(i, 0) - u, oy = former(i, 3) - v
+      const ux = project(a, 0) - u, uy = project(a, 3) - v
+      prevX = prevY = 0
+      apron = (75 + width) / pixel
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps, arc = 4 * t * (1 - t)
+        const x1 = center + scale * (u + 0.52 * mix(ux, dx, t) + ox * arc)
+        const y1 = center + scale * (v + 0.52 * mix(uy, dy, t) + oy * arc)
+        const r1 = width * sweep * arc * (0.46 + 0.18 * noise(t, 3, 0.29, reachSeed)) / pixel
+        if (k) segment(x0, y0, r0, start, 0, x1, y1, r1, start, 0, k === steps, true)
+        x0 = x1
+        y0 = y1
+        r0 = r1
       }
     }
   }

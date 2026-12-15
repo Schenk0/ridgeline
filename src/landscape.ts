@@ -42,6 +42,12 @@ vec4 field(vec3 q){
   vec3 t=fract(q);
   return textureLod(grain,(floor(q)+t*t*(3.-2.*t)+.5)/64.,0.)*2.-1.;
 }
+// Share the treeline, openings and forest margins between individual
+// crowns and the ground colour that represents the stand from a distance.
+float woodland(float wet,float cold,vec4 stand){
+  return smoothstep(.34,.64,wet+.11*stand.x+.07*stand.y)
+    *smoothstep(-.87,-.57,stand.z)*(1.-smoothstep(1940.,2820.,cold));
+}
 // Rotate and stretch successive octaves to avoid recurring axes.
 const mat3 twist=mat3(.00,.80,.60, -.80,.36,-.48, -.60,-.48,.64);
 `
@@ -246,6 +252,8 @@ void main(){
     float level=mix(water,dot(river.ba,vec2(256.,1.))*63.75,land);
     float valley=mix(h,level+1.5+ledge.x*.65+scar*.6,bank);
     h=mix(valley,level-1.6,channel);
+    float floodplain=(1.-rough)*smoothstep(0.,.5,bank)*(1.-smoothstep(6.,24.,h-level));
+    wet+=floodplain*max(0.,.49+.3*hill.z+.23*spur.w-wet);
     if(channel>.5)water=max(water,level);
   }
   float depth=water-h;
@@ -455,9 +463,13 @@ void main(){
   grass=mix(grass,vec3(.17,.356,.185),smoothstep(.55,1.,damp));
   grass=mix(grass,vec3(.53,.473,.315),smoothstep(1570.,3040.,cold));
   grass=mix(vec3(.855,.777,.53),grass,edge);
-  float grove=smoothstep(.41,.90,damp+.08*coarse.x+.061*detail.y+.12*field(point/330.+coarse.xyz*.16).x)
-    *(1.-smoothstep(1730.,2760.,cold))*(1.-bare)*edge;
-  grass=mix(grass,vec3(.092,.239,.138)+detail.y*.076,grove);
+  float grove=woodland(wet,cold,coarse)*(1.-bare)*edge;
+  vec3 canopy=mix(vec3(.165,.291,.12),vec3(.085,.21,.14),smoothstep(1050.,1930.,cold));
+  canopy.r*=1.-.39*smoothstep(.62,.85,wet)*(1.-smoothstep(480.,1250.,cold));
+  // Keep the larger crowns visible beyond the range of individual trees.
+  float crowns=.55*grainy.x+.43*small.z*(1.-smoothstep(3.,15.,stepSize));
+  canopy*=1.+.81*crowns*(1.-smoothstep(12.,38.,stepSize));
+  grass=mix(grass,canopy,grove);
   grass+=.074*detail.y+.033*detail.x;
   float bar=(1.-smoothstep(1000.,2600.,h))*smoothstep(.95,1.,props.a)*smoothstep(-.36,.63,.52*detail.y+.37*coarse.x+.22);
   grass=mix(grass,vec3(.692,.587,.425)+detail.y*.18,bar*.84);
@@ -473,7 +485,7 @@ void main(){
   vec3 blockFace=vec3(point.xy+15.*coarse.xy,h);
   vec3 cracks=field(blockFace/7.).xyz*(1.-smoothstep(3.,16.,stepSize));
   land+=.082*cracks.x*bare;
-  n=normalize(n+vec3(detail.xy*(.07+.22*bare+.17*grove),0.)+.19*bare*cracks);
+  n=normalize(n+vec3(detail.xy*(.07+.22*bare+.64*grove),0.)+.19*bare*cracks);
   if(stepSize<.35){
     // Offset from the camera tile keeps small stones and duff fixed underfoot.
     vec3 fine=originTile+frame*vec3(local.xy,-dot(local.xy,local.xy)/(2.*R));

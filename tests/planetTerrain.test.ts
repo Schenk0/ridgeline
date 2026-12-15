@@ -4,12 +4,27 @@ import { direction, frameAt, project } from '../src/chart.ts'
 import { generatePlanet } from '../src/geology.ts'
 import { startingFrame } from '../src/planetSites.ts'
 import { planetSample } from '../src/planetTerrain.ts'
-import { sphere } from '../src/sphere.ts'
+import { cellAt, sphere } from '../src/sphere.ts'
 import { bake, createWorld, generateDistant, generatePage, pageRegion, pageRows } from '../src/terrain.ts'
 
 const grid = sphere(80)
 const planet = generatePlanet(458, grid)
 const at = (i: number) => frameAt([grid.x[i], grid.y[i], grid.z[i]])
+
+test('a river waters its low floodplain while the surrounding steppe stays dry', () => {
+  const n = grid.area.length, i = cellAt(grid.size, 0, 0, 1)
+  const river = {
+    ...planet, moisture: new Float32Array(n).fill(0.15), bedrock: new Uint8Array(n),
+    height: new Float32Array(n).fill(540).fill(280, i - 1, i + 2),
+    flow: new Float32Array(n).fill(2000, i - 1, i + 2), receiver: new Int32Array(n).fill(-1),
+    drift: new Float32Array(n * 3), lakeDepth: new Float32Array(n), relief: new Float32Array(n),
+  }
+  river.receiver.set([i, i + 1], i - 1)
+  const atlas = { planet: river, frame: at(i) }
+  const bank = planetSample(atlas, 0, 168), plain = planetSample(atlas, 0, 480)
+  assert.ok(bank.h > bank.water && bank.wet > 0.5 && bank.dry < 0.1)
+  assert.ok(plain.wet < 0.25 && plain.dry > 0.7)
+})
 
 test('desert dunes stop at the edge of a shallow lake', () => {
   const atlas = { planet, frame: at(4695) }

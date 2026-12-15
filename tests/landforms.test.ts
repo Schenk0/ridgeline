@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { drain } from '../src/drainage.ts'
 import { bankSide, bends } from '../src/meanders.ts'
-import { carveIce, localRelief, oceanMask } from '../src/landforms.ts'
+import { carveIce, localRelief, oceanMask, remnants } from '../src/landforms.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
 
 test('a below-sea basin behind a sill fills as a lake until a channel reaches the sea', () => {
@@ -19,6 +19,27 @@ test('a below-sea basin behind a sill fills as a lake until a channel reaches th
   assert.ok(Math.abs(bed[3] + lakeDepth[3] - bed[2]) < 0.001)
   bed[2] = -1
   assert.deepEqual([...oceanMask(bed, neighbors)], [1, 1, 1, 1])
+})
+
+test('resistant beds survive on divides but leave the main valley and lake floor open', () => {
+  const grid = sphere(64)
+  grid.area.fill(4)
+  const center = cellAt(grid.size, 0, 0, 1)
+  const at = (x: number, z: number) => center + x + z * grid.size
+  const height = new Float32Array(grid.area.length).fill(-3000)
+  const cover = new Float32Array(height.length)
+  for (let z = -10; z <= 10; z++) {
+    for (let x = -10; x <= 10; x++) {
+      height[at(x, z)] = 200 - 3 * z + 12 * Math.min(Math.abs(x), 10 - Math.abs(x))
+      cover[at(x, z)] = 100
+    }
+  }
+  height[at(8, -5)] = 40
+  remnants(grid, height, cover)
+  assert.equal(cover[at(8, -5)], 0)
+  assert.equal(cover[at(0, 4)], 0)
+  assert.ok(cover[at(1, 4)] < cover[at(5, 4)])
+  assert.ok(cover[at(5, 4)] > 50)
 })
 
 test('snow supply and rock strength control whether ice can cut a coastal valley', () => {

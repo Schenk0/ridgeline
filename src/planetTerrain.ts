@@ -225,7 +225,7 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
   const dune = 0.011 * u + 0.005 * v - 0.026 * w + 0.74 * spur[0] + 0.28 * ledge[1]
   h += sand * (2.5 * Math.sin(dune) + 0.7 * Math.sin(2 * dune + 0.74))
   h += coast * (4 * ledge[2] + 1.6 * spur[0])
-  let water = lakeLevel, bank = 0, channel = 0
+  let water = lakeLevel, bank = 0, channel = 0, soil = moisture
   const shore = h - water
   if (shore > -1.6) {
     let rivers = charts.get(atlas)
@@ -243,6 +243,10 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
       const level = mix(water, stream.level, land)
       const valley = mix(h, level + 1.5 + ledge[0] * 0.65, bank)
       h = mix(valley, level - 1.6, channel)
+      // River water sustains patchy woodland on low floodplains, even
+      // in dry climates. High terraces sit above the water table.
+      const floodplain = (1 - rough) * smooth(0, 0.5, bank) * (1 - smooth(6, 24, h - level))
+      soil += floodplain * Math.max(0, 0.49 + 0.3 * hill[2] + 0.23 * spur[3] - moisture)
       // Carry a buried datum through the banks for interpolation. A nearby
       // gully may be lower than the river without being part of its channel.
       const table = Math.min(level * smooth(0, 0.4, stream.bank), h + 1.6 * (2 * channel - 1))
@@ -250,7 +254,7 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
     }
   }
   const temp = clamp(0.96 - (Math.max(0, h) + latitude) / 3700)
-  const wet = clamp(moisture + 0.1 * spur[0] + 0.07 * ledge[0] + 0.15 * bank)
+  const wet = clamp(soil + 0.1 * spur[0] + 0.07 * ledge[0] + 0.15 * bank)
   const dry = waterDeficit(temp, wet)
   const lake = lakeLevel > 0 && h < lakeLevel
   const pool = smooth(-7, 0, lakeDepth) * smooth(0, 1, lakeLevel)

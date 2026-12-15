@@ -1,5 +1,5 @@
 import { drain } from './drainage.ts'
-import { carveIce, localRelief, oceanMask } from './landforms.ts'
+import { carveIce, localRelief, oceanMask, remnants } from './landforms.ts'
 import { clamp, hash, mix, random, smooth, tau } from './noise.ts'
 import { rainShadow } from './orography.ts'
 import { cellAt, radius, sphere } from './sphere.ts'
@@ -94,7 +94,7 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
   const crust = field(), base = field(), rough = field(), moisture = field(), caprock = field()
   const bedrock = new Uint8Array(n), soluble = field(), erodibility = field()
   const distance = field(), uplift = field(), opening = field(), shear = field()
-  const wx = field(), wy = field(), wz = field()
+  const wx = field(), wy = field(), wz = field(), strata = field()
   for (let i = 0; i < n; i++) {
     const noise = (frequency: number, offset: number) => noise3(x[i], y[i], z[i], frequency, seed + offset)
     const warp = (k: number) => 0.085 * noise(5, k) + 0.017 * noise(14, k + 1) + 0.003 * noise(38, k + 2)
@@ -148,6 +148,13 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     // is too dry for much weathering. Leave low alluvial plains gentle.
     const plateau = 820 + 180 * noise(5, 46) + 100 * noise(15, 47) + 64 * folds
     const inland = plain + plateau * cap + belt * (1 - 0.8 * cap) * (435 + 310 * ribs + 220 * rough[i] + 85 * folds)
+    // Outside the high belts, patches of the folded strata survive as
+    // lower ridges. Broad sediment-filled basins bury the old beds entirely.
+    const exposure = noise(7, 52) + 0.28 * noise(16, 53)
+    const exposed = smooth(-0.19, 0.07, exposure) * (1 - cap) * (1 - belt) * smooth(0.13, 0.39, continent)
+    const spine = noise3(9 * fold, 10 * a + 8 * c, 10 * b - 5 * c, 1, seed + 54)
+    const crest = 1 - smooth(0.04, 0.46, Math.abs(spine + 0.31 * folds))
+    strata[i] = exposed * (120 + 470 * crest + 95 * ribs)
     bedrock[i] = cap > 0.5 ? (carbonate > 0.5 ? rock.limestone : rock.sandstone)
       : belt > 0.35 ? rock.folded : rock.sediment
     erodibility[i] = mix(mix(1.45, 1.2 - 0.82 * ribs, belt), 0.38 + 0.42 * carbonate, cap)
@@ -282,7 +289,18 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
       caprock[i] *= 1 - exposure
     }
     height[i] = base[i] + uplift[i]
+    strata[i] *= smooth(0, 130, height[i]) * (1 - smooth(130, 570, Math.abs(uplift[i])))
   }
+  remnants(grid, height, strata)
+  for (let i = 0; i < n; i++) {
+    if (!strata[i]) continue
+    base[i] += strata[i]
+    height[i] = base[i] + uplift[i]
+    const resistance = smooth(65, 265, strata[i])
+    erodibility[i] = mix(erodibility[i], 0.62, resistance)
+    if (resistance > 0.5) bedrock[i] = rock.folded
+  }
+
   rainShadow(grid, height, moisture)
   const weathering = field()
   for (let i = 0; i < n; i++) {
