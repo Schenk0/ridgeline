@@ -304,7 +304,8 @@ const levels = { engine: 1, wind: 1, effects: 1 }
 let mixing = false
 let kind: Kind = 'raptor'
 let startPoint: Start = 'runway'
-let audio: ReturnType<typeof soundscape> | undefined
+let audioContext: AudioContext | undefined
+let audio: Awaited<ReturnType<typeof soundscape>> | undefined
 let muted = false
 function updateAudio() {
   if (!audio || !flight) return
@@ -316,9 +317,17 @@ function updateAudio() {
 }
 function enableAudio() {
   if (muted || !window.AudioContext) return
-  audio ??= soundscape(levels)
+  if (!audioContext) {
+    audioContext = new AudioContext()
+    soundscape(audioContext, levels)
+      .then((mix) => {
+        audio = mix
+        updateAudio()
+      })
+      .catch((error) => console.error('Could not decode flight sounds', error))
+  }
   el('mix-mute').textContent = 'Mute all'
-  if (audio.ctx.state === 'suspended') void audio.ctx.resume()
+  if (audioContext.state === 'suspended') void audioContext.resume()
   el('sound').setAttribute('aria-pressed', 'true')
   el('waves').setAttribute('d', 'M16 9q3 3 0 6m3-9q6 6 0 12')
   updateAudio()
@@ -343,7 +352,7 @@ function setMuted(value: boolean) {
     updateAudio()
   }
 }
-el('sound').onclick = () => setMuted(!!audio && !muted)
+el('sound').onclick = () => setMuted(!!audioContext && !muted)
 el('mix-mute').onclick = () => {
   mixing = true
   setMuted(!muted)
@@ -1105,7 +1114,7 @@ function readStick(dt: number) {
     pitch = axis(pad.axes[1])
   const yaw = pad.buttons[5].value - pad.buttons[4].value
   const throttle = pad.buttons[7].value - pad.buttons[6].value
-  if (!audio && (bank || pitch || yaw || throttle)) enableAudio()
+  if (!audioContext && (bank || pitch || yaw || throttle)) enableAudio()
   return {
     bank: input.bank || bank,
     pitch: input.pitch || pitch,

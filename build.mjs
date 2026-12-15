@@ -22,6 +22,7 @@ const { outputFiles } = await build({
   banner: { js: '/* gl-matrix\n' + license + ' */' },
   entryPoints: ['src/main.ts'],
   bundle: true,
+  loader: { '.mp3': 'dataurl' },
   minify: true,
   write: false,
   format: 'iife',
