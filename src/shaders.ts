@@ -1521,11 +1521,10 @@ export const impactFrag =
   common +
   `
 in float opacity;
-uniform bool splash;
 out vec4 color;
 void main(){
   float feather=1.-smoothstep(.1,.5,length(gl_PointCoord-.5));
-  color=vec4(splash?vec3(.83,.94,1.):vec3(.46,.395,.3),opacity*feather);
+  color=vec4(.83,.94,1.,opacity*feather);
 }`
 
 export const trailVert =

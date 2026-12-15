@@ -713,6 +713,7 @@ progress {
   border-radius: 10px;
 }
 #reason {
+  white-space: pre-line;
   margin: 8px 0 16px;
 }
 #again,

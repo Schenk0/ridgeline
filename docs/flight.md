@@ -34,7 +34,7 @@ Aim for the indicated approach speed, line up with your direction of travel and 
 
 The game checks the wheels, body, wings and tail against terrain, water, trees and airport buildings. Each wheel's impact depends on its velocity relative to the local slope. A sideways skid or a rising hillside can overload the gear even with little vertical speed. Airframe contact, including a tail strike during takeoff, ends the flight.
 
-The following thresholds are gameplay estimates. The wheels can absorb up to 5.5 m/s of combined impact speed, calculated from speed into the surface and half the sideways speed using the Pythagorean theorem. Airframe strikes also count a quarter of aircraft speed, and tree and building strikes use full speed. A crash at 12 m/s or more on this scale produces an explosion. Lighter crashes kick up dust. Water always produces a splash. Press **R** to restart immediately.
+The wheels can absorb up to 5.5 m/s of combined impact speed, a gameplay estimate. The game combines speed into the surface and half the sideways speed using the Pythagorean theorem. Forward speed alone won't overload the gear, but flying into rising ground increases the impact speed. Crashes on land explode at the contact point. Water impacts produce a splash. Press **R** to restart immediately.
 
 ## Reading the G meter
 
