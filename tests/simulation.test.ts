@@ -28,7 +28,8 @@ import {
   sample,
   biome,
 } from '../src/terrain.ts'
-import { Flight, input, departure } from '../src/flight.ts'
+import { Flight, input, departure, type Kind } from '../src/flight.ts'
+import { densityRatio } from '../src/aerodynamics.ts'
 import { blockIndex, blockSize, plant, hitsTree } from '../src/forest.ts'
 const world = mountains(458)
 const strip = world.airports.nearest(0, 0)
@@ -393,6 +394,20 @@ test('parked controls move the surfaces without moving the airframe', () => {
   }
 })
 
+test('Blackbird runway starts skip short strips without moving the other aircraft', () => {
+  const field = createWorld(10)
+  const start = (kind: Kind) => {
+    const { x, z } = departure(field, 'runway', kind)
+    return field.airports.at(x, z)
+  }
+  const nearest = field.airports.nearest(0, 0)
+  assert.equal(nearest.halfLength * 2, 1200)
+  assert.equal(start('cub'), nearest)
+  assert.equal(start('raptor'), nearest)
+  const jet = start('blackbird')
+  assert.ok(jet && jet.halfLength * 2 >= 1600)
+})
+
 test('runway starts stay parked with the wheels locked until a manual takeoff', () => {
   for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
     const f = new Flight(world, 'runway', kind)
@@ -408,10 +423,16 @@ test('runway starts stay parked with the wheels locked until a manual takeoff', 
     for (let i = 0; i < 25 * 120 && f.speed < f.takeoffSpeed; i++) f.advance(world, 1 / 120, power)
     assert.equal(f.status, 'landed')
     assert.ok(f.speed >= f.takeoffSpeed, kind)
-    fly(f, 1.6, { throttle: 1, pitch: 1 })
+    const pull = { ...input, pitch: 1 }
+    for (let i = 0; i < 3 * 120 && f.status === 'landed'; i++) f.advance(world, 1 / 120, pull)
     assert.equal(f.throttle, 1)
     assert.ok(Math.abs(localPoint(strip, f.x + f.originX, f.z + f.originZ).aft) < strip.halfLength)
     assert.equal(f.status, 'flying')
+    if (kind === 'blackbird') {
+      const knots = (f.speed * Math.sqrt(densityRatio(f.y)) * 3600) / 1852
+      assert.ok(Math.abs(knots - 210) < 5, String(knots))
+    }
+    fly(f, 0.5, pull)
     assert.ok(f.agl > 0)
     f.toggleGear()
     fly(f, 2)
@@ -582,7 +603,7 @@ test('scenic starts find each climate and clear their immediate flight path', ()
     ['grassland', /Grassland/],
   ] as const) {
     const scene = createWorld(458)
-    const site = departure(scene, start)
+    const site = departure(scene, start, 'cub')
     for (const page of pendingPages(scene, site.x, site.z)) {
       if (
         Math.hypot((page.x + 0.5) * tile * cell - site.x, (page.z + 0.5) * tile * cell - site.z) > 3700

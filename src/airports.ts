@@ -203,10 +203,12 @@ export function airportNetwork(seed: number, cell: number, survey: Survey) {
       }
     return sites
   }
-  function nearest(x: number, z: number) {
+  function nearest(x: number, z: number, minLength = 0) {
     const distance = (a: Airport) => Math.hypot(a.x - x, a.z - z)
     for (let r = sectorSize; ; r += sectorSize) {
-      const best = nearby(x, z, r, true).sort((a, b) => distance(a) - distance(b))[0]
+      const best = nearby(x, z, r, true)
+        .filter((site) => site.halfLength * 2 >= minLength)
+        .sort((a, b) => distance(a) - distance(b))[0]
       if (best && distance(best) <= r) return best
     }
   }

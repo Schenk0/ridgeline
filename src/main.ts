@@ -145,7 +145,7 @@ async function launch() {
     const { x, z } = flight ? position() : { x: 0, z: 0 }
     practice = terrain.airports.nearest(x, z)
   }
-  const site = practice ? approachStart(practice) : departure(terrain, startPoint)
+  const site = practice ? approachStart(practice) : departure(terrain, startPoint, kind)
   await loadAround(site)
   flight = new Flight(terrain, startPoint, kind, site)
   resetControls()
