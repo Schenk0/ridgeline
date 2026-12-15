@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mat4, vec3 } from 'gl-matrix'
-import { MapCamera } from '../src/map.ts'
+import { MapCamera, navigation } from '../src/map.ts'
 import { SurveyCamera } from '../src/survey.ts'
 import { cell, createWorld, size, tile } from '../src/terrain.ts'
 
@@ -65,4 +65,34 @@ test('vertical inspection stays upright at both zoom limits', () => {
     assert.ok(vec3.distance(target, [0, 0, -distance]) < 0.001)
     assert.ok(camera.offset(0, -0.2).z < 0)
   }
+})
+
+test('waypoints keep their world position and point the short way around the compass', () => {
+  const view = new MapCamera(size, -size)
+  view.width = 1280
+  const point = view.destination(flat)
+  view.x += 5000
+  const plane = { x: 0, z: 1200, originX: size, originZ: -size, heading: (359 * Math.PI) / 180 }
+  const route = navigation(plane, point)
+  assert.equal(route.label, 'Waypoint · 000° · 1.20 km')
+  assert.ok(route.turn !== undefined && Math.abs(route.turn - 1) < 1e-6)
+  assert.equal(route.runways, '')
+  plane.z = 0
+  assert.equal(navigation(plane, point).turn, undefined)
+})
+
+test('selecting a runway targets its center and shows both headings within 10 km', () => {
+  const airport = flat.airports.nearest(0, 0)
+  const view = new MapCamera(airport.x - 400 * airport.sin, airport.z + 400 * airport.cos)
+  view.width = 1280
+  const point = view.destination(flat)
+  assert.deepEqual(point, { x: airport.x, z: airport.z, airport })
+  const plane = { x: 0, z: 10001, originX: airport.x, originZ: airport.z, heading: 0 }
+  assert.equal(navigation(plane, point).runways, '')
+  plane.z = 10000
+  const route = navigation(plane, point)
+  assert.equal(route.label, airport.name + ' · 000° · 10.00 km')
+  const heading = Math.round((airport.heading * 180) / Math.PI) % 360
+  const angles = route.runways.match(/\d{3}(?=°)/g)?.map(Number)
+  assert.deepEqual(angles, [heading, (heading + 180) % 360])
 })

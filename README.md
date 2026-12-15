@@ -39,6 +39,12 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 
 On a touchscreen, drag to steer. With a gamepad, use the left stick to fly, the bumpers for rudder and the triggers for throttle.
 
+## Navigate to a waypoint
+
+Press **M** and drag the map until the white circle is over your destination, or select an airport by its name or runway. Choose **Set waypoint** and press **M** to return to flight. Set another waypoint to replace it, or choose **Clear waypoint** on the map.
+
+Turn toward the cyan arrow until the diamond appears on the compass. Center it over the yellow pointer to fly toward the waypoint. The readout shows the bearing and ground distance to the point or airport center. Within 10 km of an airport waypoint, both runway headings appear in runway number order. Line up with the runway and match the heading for your approach.
+
 ## Explore the terrain
 
 Press **V** to pause the flight and open **God view**. Try **Explore → River valley**, then choose the **Erosion & deposition** overlay. Switch between **Before** and **After** to see where water cut into the valley and where sediment collected. Press **O** to hide the overlay or **[** and **]** to cycle through layers.

@@ -2,7 +2,7 @@ import { approachStart, localPoint, type Airport } from './airports.ts'
 import { landscapes, findLandscape } from './explore.ts'
 import type { CameraMode } from './camera.ts'
 import { SurveyCamera, surveyGestures, wheelZoom } from './survey.ts'
-import { MapCamera, distanceScale, mapReadings } from './map.ts'
+import { MapCamera, distanceScale, mapReadings, navigation, type Waypoint } from './map.ts'
 import { layers } from './overlays.ts'
 import { plant, plantRows } from './forest.ts'
 import { soundscape } from './audio.ts'
@@ -48,6 +48,7 @@ let flight: Flight
 let practice: Airport | undefined
 let survey: SurveyCamera | undefined
 let mapView: MapCamera | undefined
+let waypoint: Waypoint | undefined
 let cameraMode: CameraMode = 'chase'
 let previousCamera: Exclude<CameraMode, 'cinematic'> = 'chase'
 let paused = false,
@@ -96,6 +97,7 @@ async function generate() {
   await frame()
   await frame()
   practice = undefined
+  waypoint = undefined
   terrain = createWorld(currentSeed, currentDrops)
   if (survey) {
     lastSurvey = undefined
@@ -425,7 +427,10 @@ function render() {
   readout('speed', String(speedKmh(flight.speed)))
   readout('alt', aboveGround(flight.agl))
   readout('vertical-speed', verticalSpeed.format(flight.climb))
-  instruments(flight, terrain)
+  const route = waypoint && navigation(flight, waypoint)
+  instruments(flight, terrain, route?.turn)
+  readout('destination', route?.label ?? '')
+  readout('runways', route?.runways ?? '')
   readout('region', biome(terrain, flight.x + flight.originX, flight.z + flight.originZ))
   const power = Math.round(100 * flight.throttle)
   if (throttle.valueAsNumber !== power) throttle.valueAsNumber = power
@@ -853,7 +858,7 @@ function drawMap(view: MapCamera) {
     stream(resized)
     world.map(view, terrain)
   }
-  mapReadings(view, terrain, flight)
+  mapReadings(view, terrain, flight, waypoint)
   readout('map-status', streaming ? 'Loading terrain…' : '')
 }
 function closeMap() {
@@ -869,6 +874,16 @@ el('map-out').onclick = () => mapView?.zoom(1 / 0.65)
 el('map-center').onclick = () => mapView?.center(flight)
 el('map-nearest').onclick = () => {
   if (mapView) mapView.focusAirport(terrain.airports.nearest(mapView.x, mapView.z))
+}
+el('set-waypoint').onclick = () => {
+  if (!mapView) return
+  waypoint = mapView.destination(terrain)
+  mapReadings(mapView, terrain, flight, waypoint)
+}
+el('clear-waypoint').onclick = () => {
+  if (!mapView) return
+  waypoint = undefined
+  mapReadings(mapView, terrain, flight, waypoint)
 }
 function practiceLanding() {
   if (!mapView) return

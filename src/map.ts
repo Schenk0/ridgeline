@@ -80,6 +80,20 @@ export class MapCamera {
     this.span = clamp(4 * site.halfLength * aspect, 3200, detailed)
   }
 
+  targets(site: Airport) {
+    const { across, aft } = localPoint(site, this.x, this.z)
+    return fieldMargin(site, across, aft) < 0 || Math.hypot(across, aft) < 18 * this.metresPerPixel
+  }
+
+  destination(w: World): Waypoint {
+    // A pan can move the cursor ahead of the last frame of streamed labels.
+    let airport = this.airport
+    if (!airport || !this.targets(airport)) airport = w.airports.at(this.x, this.z)
+    return airport && this.targets(airport)
+      ? { x: airport.x, z: airport.z, airport }
+      : { x: this.x, z: this.z }
+  }
+
   key(code: string, f: Flight) {
     const step = (this.metresPerPixel * Math.min(this.width, this.height)) / 8
     switch (code) {
@@ -131,6 +145,30 @@ const degrees = (radians: number) =>
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const el = (id: string) => document.getElementById(id)!
 
+export type Waypoint = { x: number; z: number; airport?: Airport }
+
+export function navigation(
+  f: Pick<Flight, 'x' | 'z' | 'originX' | 'originZ' | 'heading'>,
+  target: Waypoint,
+) {
+  const east = target.x - (f.x + f.originX)
+  const south = target.z - (f.z + f.originZ)
+  const distance = Math.hypot(east, south)
+  const bearing = Math.atan2(east, -south)
+  const delta = bearing - f.heading
+  const range = distance < 1000 ? Math.round(distance) + ' m' : (distance / 1000).toFixed(2) + ' km'
+  const a = target.airport
+  const arrived = distance < 0.5
+  return {
+    turn: arrived ? undefined : (Math.atan2(Math.sin(delta), Math.cos(delta)) * 360) / tau,
+    label: (a?.name ?? 'Waypoint') + ' · ' + (arrived ? '' : degrees(bearing) + ' · ') + range,
+    runways:
+      a && distance <= 10000
+        ? 'RWY ' + runwayPair(a) + ' · ' + degrees(a.heading) + ' / ' + degrees(a.heading + Math.PI)
+        : '',
+  }
+}
+
 // Keep airport identifiers upright as the runway follows the heading on the chart.
 function airportLabels(view: MapCamera, w: World) {
   const { x, z, width, height, metresPerPixel } = view
@@ -139,9 +177,7 @@ function airportLabels(view: MapCamera, w: World) {
   view.airport = undefined
   let count = 0
   for (const site of w.airports.nearby(x, z, view.span / 2)) {
-    const { across, aft } = localPoint(site, x, z)
-    if (fieldMargin(site, across, aft) < 0 || Math.hypot(across, aft) < 18 * metresPerPixel)
-      view.airport = site
+    if (view.targets(site)) view.airport = site
     const px = width / 2 + (site.x - x) / metresPerPixel
     const py = height / 2 + (site.z - z) / metresPerPixel
     if (px < 0 || px > width || py < 0 || py > height) continue
@@ -170,7 +206,7 @@ function airportLabels(view: MapCamera, w: World) {
   while (labels.childElementCount > count) labels.lastElementChild!.remove()
 }
 
-export function mapReadings(view: MapCamera, w: World, f: Flight) {
+export function mapReadings(view: MapCamera, w: World, f: Flight, waypoint?: Waypoint) {
   airportLabels(view, w)
   const { x, z, metresPerPixel, span } = view
   const dx = x - (f.x + f.originX),
@@ -179,7 +215,18 @@ export function mapReadings(view: MapCamera, w: World, f: Flight) {
   const here = distance < 24 * metresPerPixel
   const course = el('map-course')
   course.style.transform = `translate(${-dx / metresPerPixel}px, ${-dz / metresPerPixel}px) rotate(${f.heading}rad)`
-  el('map-target').hidden = here || !!view.airport
+  const target = view.airport ?? view
+  const selected = waypoint?.x === target.x && waypoint.z === target.z
+  const pin = el('map-waypoint')
+  pin.hidden = !waypoint
+  if (waypoint) {
+    pin.style.left = view.width / 2 + (waypoint.x - x) / metresPerPixel + 'px'
+    pin.style.top = view.height / 2 + (waypoint.z - z) / metresPerPixel + 'px'
+  }
+  el('clear-waypoint').hidden = !waypoint
+  el('set-waypoint').toggleAttribute('disabled', selected)
+  el('set-waypoint').textContent = selected ? 'Waypoint set' : 'Set waypoint'
+  el('map-target').hidden = selected || !!view.airport || distance === 0
   el('map-flight').textContent =
     f.profile.name + ' · ' + degrees(f.heading) + ' · ' + aboveGround(f.agl) + ' m AGL'
   const px = Math.floor(x / side),
