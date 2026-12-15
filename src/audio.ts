@@ -237,7 +237,7 @@ export async function soundscape(
       const rollLevel = ground ? Math.sqrt(clamp(speed / 100)) : 0
       const friction = vec3.length(f.loads.friction) / gravity
       const wheelLoad = ground ? clamp(vec3.length(f.loads.support) / gravity) : 0
-      tires(0.5 + rollLevel * 0.59, 0.48 * rollLevel * wheelLoad)
+      tires(0.6 + rollLevel * 0.55, 0.3 * rollLevel * wheelLoad)
       const travel = f.gearDown ? f.gearExtension : 1 - f.gearExtension
       const pressure = Math.sin(Math.PI * travel)
       const drive = f.gearDown ? 1.02 - 0.29 * travel : 0.74 + 0.25 * travel
@@ -266,8 +266,8 @@ export async function soundscape(
           const weight = clamp(descent / 5)
           const length = 0.16 + 0.28 * rollLevel
           // Stagger the two tire skids as the main wheels take the load.
-          hit(skid, t, 0.9 + 0.18 * rollLevel, 0.82 * rollLevel, 0, length)
-          hit(skid, t + 0.085, 0.89 + 0.1 * rollLevel, 0.47 * rollLevel, 0.62, length * 0.9)
+          hit(skid, t, 0.94 + 0.09 * rollLevel, 0.74 * rollLevel, 0, length)
+          hit(skid, t + 0.085, 0.92 + 0.07 * rollLevel, 0.42 * rollLevel, 0.56, length * 0.9)
           hit(touchdown, t, 1, 0.13 + 0.28 * weight)
           hit(strut, t + 0.065, 1, 0.04 + 0.14 * weight)
           nextSkid = t + length
@@ -280,7 +280,7 @@ export async function soundscape(
       scrub.gain.setTargetAtTime(braking, t, 0.02)
       if (enabled && braking > 0 && t >= nextSkid) {
         const length = 0.51 + Math.random() * 0.39
-        const rate = 0.83 + 0.22 * rollLevel + Math.random() * 0.09
+        const rate = 0.91 + 0.105 * rollLevel + Math.random() * 0.04
         const offset = Math.random() * (skid.duration - rate * length)
         hit(skid, t, rate, 0.38 + Math.random() * 0.12, offset, length, scrub)
         nextSkid = t + length * 0.72
