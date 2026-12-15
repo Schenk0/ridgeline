@@ -14,7 +14,7 @@ export const pilotSeat = {
   blackbird: [0, 1.1, -12.7],
 } as const
 
-export type CameraMode = 'chase' | 'tail' | 'pilot' | 'cinematic'
+export type CameraMode = 'chase' | 'horizon' | 'tail' | 'pilot' | 'cinematic'
 
 export class FlightCamera {
   readonly eye = vec3.create()
@@ -25,6 +25,7 @@ export class FlightCamera {
   private readonly delta = quat.create()
   private readonly axis = vec3.create()
   private lastFlight?: Flight
+  private mode?: CameraMode
   private lastTime = 0
   private yaw = 0
   private pitch = 0
@@ -49,17 +50,19 @@ export class FlightCamera {
       this.targetPitch = this.pitch
     }
     this.idle = 0
-    this.targetYaw = clamp(this.targetYaw + dx, -Math.PI, Math.PI)
-    this.targetPitch = clamp(this.targetPitch - dy, -1.16, 1.52)
+    const horizon = this.mode === 'horizon'
+    this.targetYaw = horizon ? this.targetYaw + dx : clamp(this.targetYaw + dx, -Math.PI, Math.PI)
+    this.targetPitch = clamp(this.targetPitch - dy, horizon ? -1.52 : -1.16, 1.52)
   }
 
-  center() {
+  private center() {
+    this.mode = undefined
     this.yaw = this.pitch = this.targetYaw = this.targetPitch = this.idle = 0
     this.shot = undefined
   }
 
   private updateLook(dt: number) {
-    this.idle += dt
+    if (this.mode !== 'horizon') this.idle += dt
     const t = clamp((this.idle - rest) / 1.8)
     const remaining = 1 - t * t * (3 - 2 * t)
     const smoothing = 1 - Math.exp(-18 * dt)
@@ -136,19 +139,26 @@ export class FlightCamera {
       this.center()
       this.distance = this.targetDistance = 1
     } else {
+      if (mode !== this.mode) this.center()
       const dt = time - this.lastTime
       this.updateLook(dt)
       this.groundView += (ground - this.groundView) * (1 - Math.exp(-10 * dt))
       this.distance += (this.targetDistance - this.distance) * (1 - Math.exp(-10 * dt))
     }
+    if (mode === 'horizon' && this.mode !== 'horizon') {
+      // Horizon orbits in world space. Capture the heading once, even mid-roll.
+      this.yaw = this.targetYaw = f.heading
+      this.pitch = this.targetPitch = -chaseAngle
+    }
+    this.mode = mode
     this.lastTime = time
     this.lastFlight = f
     if (mode === 'cinematic') return this.flyby(f, time, world)
     const pilot = mode === 'pilot'
     const { view, eye, axis, delta, up, forward } = this
     const jet = f.kind !== 'cub'
-    // Mouse look stays relative to the airframe even when inverted or going vertical.
-    quat.copy(view, f.orientation)
+    if (mode === 'horizon') quat.identity(view)
+    else quat.copy(view, f.orientation)
     if (pilot) {
       vec3.transformQuat(eye, pilotSeat[f.kind], view)
       quat.rotateY(view, view, -this.yaw)

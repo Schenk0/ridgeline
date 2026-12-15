@@ -497,13 +497,18 @@ function toggleGuide() {
   flight.guided = !flight.guided
   render()
 }
-const nextCamera = { chase: 'tail', tail: 'pilot', pilot: 'cinematic', cinematic: 'chase' } as const
+const nextCamera = {
+  chase: 'horizon',
+  horizon: 'tail',
+  tail: 'pilot',
+  pilot: 'cinematic',
+  cinematic: 'chase',
+} as const
 function cycleCamera() {
   cameraMode = nextCamera[cameraMode]
   el('camera').title = 'Switch to ' + nextCamera[cameraMode] + ' camera (V)'
   el('cinematic-hint').hidden = cameraMode !== 'cinematic'
   el('flight-hint').hidden = cameraMode === 'cinematic'
-  world.camera.center()
   render()
 }
 async function fullscreen() {
@@ -1037,7 +1042,7 @@ scene.addEventListener(
   (e) => {
     if (!flightActive()) return
     e.preventDefault()
-    if (cameraMode === 'chase' || cameraMode === 'tail') world.camera.zoom(wheelZoom(e, scene.clientHeight))
+    if (cameraMode !== 'pilot' && cameraMode !== 'cinematic') world.camera.zoom(wheelZoom(e, scene.clientHeight))
   },
   { passive: false },
 )

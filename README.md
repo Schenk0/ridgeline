@@ -34,11 +34,13 @@ For the flight pictured above, open **Flight settings**, choose **Bush plane** a
 | Toggle jet landing gear | G |
 | Restart in a bush plane, SR-71 Blackbird or F-22 Raptor | 1, 2 or 3 |
 | Open the map, practice a landing | M, L |
-| Cycle through chase, tail, pilot and cinematic views | V |
-| Look around, zoom in chase and tail views | Move the mouse, scroll |
+| Cycle through chase, horizon, tail, pilot and cinematic views | V |
+| Look around, zoom in chase, horizon and tail views | Move the mouse, scroll |
 | Toggle force vectors in external views | I |
 | Hide instruments, toggle sound | H, T |
 | Pause, restart | Space, R |
+
+Press **V** once from chase to enter **Horizon**. The camera starts behind the plane and holds its compass direction as the plane turns, pitches and rolls. Move the mouse to orbit the plane. The view stays where you leave it until you switch cameras or restart.
 
 **Num** means the numeric keypad. Tap **Z** or **X** to set the throttle to 100% or 0% instantly. Engine power still takes time to respond.
 
