@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { drain } from '../src/drainage.ts'
+import { drain, route } from '../src/drainage.ts'
 
 // Repeat edges to exercise the duplicate neighbors at cube corners.
 function mesh(edges: number[][]) {
@@ -48,4 +48,61 @@ test('a dry globe routes a plateau to a single inland outlet without cycles', ()
   const { receiver, flow } = drain(height, neighbors, Float32Array.of(1, 1, 2, 2))
   assert.equal(receiver[3], -1)
   assert.equal(flow[3], 6)
+})
+
+test('a lake traps the incoming sediment volume without raising its spillway', () => {
+  const height = Float32Array.of(0, 180, 25, 240)
+  const neighbors = mesh([[1], [0, 2], [1, 3], [2]])
+  const area = Float32Array.of(1, 2, 4, 1)
+  const { order } = route(height, neighbors, area)
+  assert.deepEqual([...order], [1, 2, 3])
+  assert.deepEqual([...height], [0, 180, 25, 240])
+
+  const { erosion, deposition, lakeDepth } = drain(height, neighbors, area)
+  assert.ok(deposition[2] > 0)
+  assert.equal(deposition[2] * area[2], erosion[3] * area[3])
+  assert.equal(deposition[1], 0)
+  assert.ok(Math.abs(height[2] + lakeDepth[2] - height[1]) < 0.001)
+})
+
+test('a large river widens the low bank and deposits there without burying a cliff', () => {
+  // A steep tributary reaches a plain with a low bank (4) and a cliff (5).
+  const edges = [[1], [0, 2], [1, 3, 4, 5], [2], [2], [2]]
+  const bed = [-900, 21, 30, 1400, 49, 900]
+  for (let i = 6; i < 50; i++) {
+    const downstream = i === 6 ? 3 : i - 1
+    edges[downstream].push(i)
+    edges.push([downstream])
+    bed.push(1500 + (i - 6) * 60)
+  }
+  const height = Float32Array.from(bed)
+  const area = new Float32Array(bed.length).fill(3)
+  area[4] = 1
+  const { erosion, deposition, receiver, sedimentOut } = drain(height, mesh(edges), area)
+  assert.ok(deposition[4] > 0 && deposition[4] < deposition[2])
+  assert.ok(height[4] - height[2] < bed[4] - bed[2])
+  assert.equal(deposition[5], 0)
+  assert.equal(height[0], bed[0])
+  let removed = 0, deposited = 0
+  for (let i = 1; i < height.length; i++) {
+    assert.ok(height[i] > height[receiver[i]])
+    assert.ok(Math.abs(height[i] - (bed[i] - erosion[i] + deposition[i])) < 0.001)
+    removed += erosion[i] * area[i]
+    deposited += deposition[i] * area[i]
+  }
+  assert.ok(sedimentOut[3] > erosion[3] * area[3])
+  assert.ok(Math.abs(removed - deposited - sedimentOut[0]) < 0.001)
+})
+
+test('a lake changes outlets when the softer divide wears below the harder one', () => {
+  const height = Float32Array.of(0, 100, 10, 101)
+  const neighbors = mesh([[1, 3], [0, 2], [1, 3], [0, 2]])
+  const { lakeDepth, receiver } = drain(height, neighbors, new Float32Array(4).fill(1), {
+    ocean: Uint8Array.of(1, 0, 0, 0),
+    moisture: new Float32Array(4).fill(0.5),
+    erodibility: Float32Array.of(1, 0.38, 1, 1.45),
+  })
+  assert.ok(height[3] < height[1])
+  assert.equal(receiver[2], 3)
+  assert.ok(Math.abs(height[2] + lakeDepth[2] - height[3]) < 0.001)
 })

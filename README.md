@@ -19,9 +19,9 @@ Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **
 
 ## Explore a tectonic planet
 
-Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. This separate offline experiment shows how plate motion and drainage shape a 320 km radius globe. Flight still uses the existing terrain.
+Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. This separate offline experiment shows how rock, plate motion, ice and rivers shape a 320 km radius globe. Flight still uses the existing terrain.
 
-On seed **458**, choose **Explore → Island arc** and toggle **Show initial terrain** to see the seafloor beneath the islands. Switch layers with **1–6** or select a point to inspect its elevation. [Read about the model and its sources](docs/planet.md).
+On seed **458**, try **Explore → Meandering river** with **Sediment paths**. At **Fjord coast**, check **Show earlier terrain** and compare **After weathering** with **After ice**. Use **1–9** to change layers or select a point to inspect it. [Read about the model and its sources](docs/planet.md).
 
 ## First flight
 

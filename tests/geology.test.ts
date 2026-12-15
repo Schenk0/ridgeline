@@ -44,11 +44,12 @@ test('the same seed reproduces the terrain and every cell accounts for its eleva
   const continental = new Set<number>(), oceanic = new Set<number>()
   let drained = 0, dry = 0, crossings = 0
   for (let i = 0; i < height.length; i++) {
-    assert.ok(Math.abs(height[i] - (base[i] + uplift[i] - erosion[i])) < 0.002)
+    assert.ok(Math.abs(height[i] - (base[i] + uplift[i] - a.weathering[i] - a.glacial[i] - erosion[i] + a.deposition[i])) < 0.002)
     if (crust[i] > 0.5) continental.add(plate[i])
     else oceanic.add(plate[i])
     const j = receiver[i]
-    if (height[i] <= 0) {
+    if (a.ocean[i]) {
+      assert.ok(height[i] <= 0)
       assert.equal(j, -1)
       drained += flow[i]
     } else {

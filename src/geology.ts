@@ -1,5 +1,7 @@
 import { drain } from './drainage.ts'
+import { carveIce, localRelief, oceanMask } from './landforms.ts'
 import { clamp, hash, mix, random, smooth, tau } from './noise.ts'
+import { rainShadow } from './orography.ts'
 import { cellAt, radius, sphere } from './sphere.ts'
 
 type Grid = ReturnType<typeof sphere>
@@ -46,6 +48,9 @@ function noise3(x: number, y: number, z: number, frequency: number, seed: number
   return mix(plane(k), plane(k + 1), w) / 2147483648 - 1
 }
 
+// The map shows the dominant unit. The simulation blends through contacts.
+export const rock = { sediment: 0, folded: 1, sandstone: 2, limestone: 3, volcanic: 4, basement: 5 } as const
+export const rockTypes = ['Soft sediment', 'Folded beds', 'Sandstone cap', 'Limestone', 'Volcanic rock', 'Crystalline']
 export const contact = {
   interior: 0, collision: 1, subduction: 2, arc: 3, rift: 4, ridge: 5, transform: 6,
 } as const
@@ -86,7 +91,8 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
   const field = () => new Float32Array(n)
   const plates = platesFor(seed)
   const plate = new Uint8Array(n), other = new Uint8Array(n), kind = new Uint8Array(n)
-  const crust = field(), base = field(), rough = field(), moisture = field()
+  const crust = field(), base = field(), rough = field(), moisture = field(), caprock = field()
+  const bedrock = new Uint8Array(n), soluble = field(), erodibility = field()
   const distance = field(), uplift = field(), opening = field(), shear = field()
   const wx = field(), wy = field(), wz = field()
   for (let i = 0; i < n; i++) {
@@ -113,16 +119,35 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
 
     // Inherited continental crust can extend across a plate margin. Broad
     // shelves, rough coasts and old inland hills persist without active uplift.
-    const continent = noise3(a, b, c, 2.55, seed + 9) + 0.45 * noise(6, 10)
-      + 0.24 * noise(12, 11) + 0.13 * noise(26, 12) + 0.065 * noise(53, 13) + 0.035 * noise(110, 14)
+    const interior = noise3(a, b, c, 2.55, seed + 9) + 0.45 * noise(6, 10)
+    const continent = interior + 0.24 * noise(12, 11) + 0.13 * noise(26, 12)
+      + 0.065 * noise(53, 13) + 0.035 * noise(110, 14)
     crust[i] = smooth(-0.19, 0.19, continent)
     const folds = 0.56 * noise(19, 23) + 0.3 * noise(42, 24) + 0.14 * noise(90, 25)
     rough[i] = 0.62 * noise(25, 16) + 0.38 * noise(56, 17) + 0.4 - 1.6 * Math.abs(folds)
-    const hills = smooth(0.03, 0.72, noise(6, 26) + 0.35 * noise(15, 27))
-    const rock = -4030 + 570 * noise(4, 20) + 240 * folds
+    const seafloor = -4030 + 570 * noise(4, 20) + 240 * folds
     const shelf = -180 + 500 * (continent - 0.04) + 130 * folds
-    const inland = 520 + 720 * hills * (1 + rough[i]) + 230 * folds + 180 * noise(10, 22)
-    base[i] = mix(mix(rock, shelf, smooth(-0.23, 0.04, continent)), inland, smooth(0.1, 0.69, continent))
+
+    // Inherited geology predates today's plate motion. Folded strata
+    // outcrop as parallel ridges along a broad, gently bending old belt.
+    const belt = smooth(0.01, 0.68, noise(4, 26) + 0.26 * noise(9, 27))
+    const strike = noise(2.8, 34) + 0.06 * noise(7, 35)
+    const ribs = smooth(-0.45, 0.86, Math.sin(48 * strike))
+    const highland = noise(3, 29)
+    const platform = 145 + 210 * noise(2, 22) + 560 * smooth(0.08, 0.72, highland)
+    // An old sedimentary platform can carry resistant sandstone or more
+    // soluble carbonate beds. Joints and water attack these differently.
+    const cap = caprock[i] = smooth(0.24, 0.62, highland) * smooth(0.18, 0.43, continent)
+    const carbonate = soluble[i] = smooth(-0.15, 0.24, noise(4, 36))
+    // A few metres of old floodplain relief steer runoff across very
+    // shallow grades without covering the plains in short steep hills.
+    const alluvium = 5 * noise(66, 42) + 1.8 * noise(142, 43)
+    const plain = platform + 140 * interior + 18 * noise(8, 28) + 9 * folds + (1 - belt) * alluvium
+    const inland = plain + 820 * cap + belt * (1 - 0.8 * cap) * (410 + 360 * ribs + 220 * rough[i] + 85 * folds)
+    bedrock[i] = cap > 0.5 ? (carbonate > 0.5 ? rock.limestone : rock.sandstone)
+      : belt > 0.35 ? rock.folded : rock.sediment
+    erodibility[i] = mix(mix(1.45, 1.2 - 0.82 * ribs, belt), 0.38 + 0.42 * carbonate, cap)
+    base[i] = mix(mix(seafloor, shelf, smooth(-0.23, 0.04, continent)), inland, smooth(0.09, 0.41, continent))
     moisture[i] = clamp(0.64 - 0.46 * Math.exp(-(((Math.abs(y[i]) - 0.45) / 0.19) ** 2))
       + 0.5 * noise(4, 31) + 0.25 * noise(12, 32) + 0.11 * noise(40, 33))
   }
@@ -194,7 +219,16 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     }
     const d = distance[i]
     if (d > 54) continue
-    uplift[i] = displacement(kind[i], Math.abs(opening[i]), d, !!overriding[best], rough[i])
+    // Extension varies along the rift. The steep border fault can switch
+    // sides between adjacent basins, with a gentler ramp across the valley.
+    let across = d, relief = 1
+    if (kind[i] === contact.rift) {
+      const segment = noise3(x[best], y[best], z[best], 8, seed + 41)
+      const tilt = segment * (plate[i] < other[i] ? 1 : -1)
+      across *= 1 + 0.62 * tilt
+      relief = 0.45 + 0.95 * Math.abs(segment) + 0.22 * tilt
+    }
+    uplift[i] = relief * displacement(kind[i], Math.abs(opening[i]), across, !!overriding[best], rough[i])
     for (let j = 0; j < 8; j++) {
       const neighbor = neighbors[8 * i + j]
       if (source[neighbor] >= 0 || plate[neighbor] !== plate[i]) continue
@@ -215,10 +249,51 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     uplift.set(height)
   }
   for (let i = 0; i < n; i++) {
-    if (uplift[i] > 0) uplift[i] *= 1 + 0.3 * rough[i]
+    // Taper small-scale crags where uplift dies away into the foreland.
+    if (uplift[i] > 0) uplift[i] *= 1 + 0.3 * rough[i] * smooth(100, 1100, uplift[i])
+    // Newly emplaced volcanic rock covers older strata along the arc.
+    if (kind[i] === contact.arc || kind[i] === contact.subduction) {
+      const cover = smooth(150, 1000, uplift[i])
+      if (cover > 0.5) bedrock[i] = rock.volcanic
+      erodibility[i] = mix(erodibility[i], 0.55, cover)
+      caprock[i] *= 1 - cover
+    } else {
+      // Assume uplift and denudation exposed old crystalline rock where
+      // the sedimentary cover was thin. Thick platform beds survive longer.
+      const exposure = smooth(520, 1600, uplift[i] - 1600 * caprock[i])
+      if (exposure > 0.5) bedrock[i] = rock.basement
+      erodibility[i] = mix(erodibility[i], 0.42, exposure)
+      caprock[i] *= 1 - exposure
+    }
     height[i] = base[i] + uplift[i]
   }
-  const drainage = drain(height, neighbors, area)
+  rainShadow(grid, height, moisture)
+  const weathering = field()
+  for (let i = 0; i < n; i++) {
+    if (!caprock[i] || height[i] <= 0) continue
+    // Two families of joints form connected weak zones in wet uplands.
+    const joint = (f: number, k: number) => Math.abs(noise3(wx[i], wy[i], wz[i], f, seed + k))
+    const gap = Math.min(joint(13, 37), joint(18, 38))
+    const wet = smooth(0.15, 0.75, moisture[i])
+    // Dissolution broadens fissures in limestone, isolating residual hills.
+    // Resistant sandstone sheds blocks along a narrower set of fractures.
+    const fracture = 1 - smooth(0.015, 0.19, gap)
+    const solution = 1 - smooth(0.12, 0.4, gap)
+    const loss = caprock[i] * wet * mix(710 * fracture, 920 * solution, soluble[i])
+    weathering[i] = Math.min(0.7 * height[i], loss)
+    height[i] -= weathering[i]
+  }
+  const glacial = carveIce(grid, height, moisture, erodibility)
+  // Deep troughs can strip the remaining cover before rivers take over.
+  for (let i = 0; i < n; i++) {
+    if (bedrock[i] === rock.volcanic || !glacial[i]) continue
+    const stripped = smooth(250, 800, glacial[i] - 1000 * caprock[i])
+    if (stripped > 0.5) bedrock[i] = rock.basement
+    erodibility[i] = mix(erodibility[i], 0.42, stripped)
+  }
+  const ocean = oceanMask(height, neighbors)
+  const drainage = drain(height, neighbors, area, { ocean, moisture, erodibility, grid })
+  const relief = localRelief(grid, height, drainage.lakeDepth)
   return { grid, seed, plates, plate, other, crust, base, moisture, distance, uplift, kind, opening, shear,
-    height, ...drainage }
+    height, bedrock, weathering, glacial, ocean, relief, ...drainage }
 }

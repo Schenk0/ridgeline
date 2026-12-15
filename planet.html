@@ -79,12 +79,31 @@
           <svg viewBox="0 0 24 24"><path d="M8 3c0 5 5 5 5 10s-3 6-3 9m11-17c0 3-7 4-8 8M3 9c0 5 8 4 9 8"/></svg>
           <span>Drainage</span><kbd>6</kbd>
         </button>
+        <button aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M3 19V9l4-5h10l4 5v10zM3 12l6-3 6 3 6-3M3 16l6-3 6 3 6-3"/></svg>
+          <span>Bedrock</span><kbd>7</kbd>
+        </button>
+        <button aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="m2 6 5 1 4 9 2 1 4-10 5-1M2 11l4 1 3 8h6l3-8 4-1M12 3v8m-3-3 3 3 3-3"/></svg>
+          <span>Erosion</span><kbd>8</kbd>
+        </button>
+        <button aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M2 17h4l3-4 3 3 4-10 4 11h2M3 21h18"/></svg>
+          <span>Roughness</span><kbd>9</kbd>
+        </button>
       </section>
       <section id="switches">
         <label><input id="faults" type="checkbox" />Plate boundaries</label>
         <label><input id="arrows" type="checkbox" />Motion arrows</label>
         <label><input id="grid" type="checkbox" />Coordinate grid</label>
-        <label id="compare"><input id="before" type="checkbox" />Show initial terrain</label>
+        <label><input id="sediment" type="checkbox" />Sediment paths</label>
+        <label id="compare"><input id="before" type="checkbox" />Show earlier terrain</label>
+        <select id="stage" aria-label="Terrain stage" hidden>
+          <option value="1">Initial terrain</option>
+          <option value="2">After tectonics</option>
+          <option value="3">After weathering</option>
+          <option value="4">After ice</option>
+        </select>
       </section>
       <section id="inspect" aria-live="polite">
         <div><h3 id="site">Planet</h3><button hidden id="clear" aria-label="Clear selection" title="Clear selection (Esc)">×</button></div>

@@ -2,14 +2,15 @@
 
 Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` on the local dev server. The explorer uses an independent spherical terrain model. The aircraft still fly over Ridgeline's existing terrain.
 
-## Follow an island from the seafloor
+## Explore seed 458
 
-1. On seed **458**, choose **Explore → Island arc**. A ring marks a summit on the upper plate. The red line follows a converging boundary.
-2. Check **Show initial terrain**. The islands disappear, leaving the same point about 4 km below sea level. Uncheck it to see the result of tectonic uplift and erosion.
-3. Switch to **Plates** to see how the two plates move. **Uplift & sinking** shows the deepening trench alongside the rising arc. **Elevation** shows which peaks reached the surface.
-4. Choose **Explore → River mouth**. Follow the bright channels inland and select a point to see the area draining through it. **R** returns to the whole globe.
+- Choose **Explore → Meandering river**. Turn on **Sediment paths** to see how much material crossed each reach during erosion. At close zoom, arrows point downstream. Select **Erosion** to see where material settled.
+- At **Fjord coast**, check **Show earlier terrain** and compare **After weathering** with **After ice**. Watch the sea enter the valley. Uncheck the box to see rivers and lakes.
+- Try **Dissected plateau**, **Limestone hills** and **Folded ridges**. Switch between **Bedrock** and **Roughness** to compare the underlying rock with the shape of the land.
+- Visit **Open plains** and **Dry steppe**. Read the height range across a 10 km disk, then compare it with a mountain belt.
+- At **Island arc**, select **Show earlier terrain → Initial terrain**. The islands disappear, leaving the marked summit about 4 km underwater. **Plates** shows the motion, **Uplift & sinking** the displacement and **Elevation** the result.
 
-Drag or use the arrow keys to rotate. Scroll, pinch or press **+** and **−** to zoom. Click or tap to inspect a cell, press **Esc** to clear it and use **1–6** to switch layers. Enter a numeric seed to reproduce a globe. The Explore menu finds examples in that seed's data, so its choices vary with the planet.
+Drag or use the arrow keys to rotate. Scroll, pinch or press **+** and **−** to zoom. Click or tap to inspect a cell, press **Esc** to clear it and use **1–9** to switch layers. **R** returns to the whole globe. The Explore menu finds examples in the generated data, so its choices vary with the seed.
 
 ## A snapshot of moving plates
 
@@ -31,8 +32,29 @@ The [spherical grid](../src/sphere.ts) has six faces of 320 × 320 cells on a sp
 
 [Syracuse and Abers](https://doi.org/10.1029/2005GC001045) found the middle half of Earth's measured arc-to-trench distances between 180 and 275 km. Compressing horizontal distances by a factor of 20 suggests 9 to 14 km. The model centers arcs 13 km behind the trench. Elevations, widths and the response to speed are tuning choices for this small planet.
 
-## Water and relief
+## Why regions look different
 
-[Drainage](../src/drainage.ts) starts from sea level and follows [Priority-Flood](https://arxiv.org/abs/1511.04463) inland, recording a downstream neighbor even in depressions. A reverse pass accumulates each cell's actual contributing area. A single incision pass uses slope and the square root of that area, inspired by [Whipple and Tucker's stream-power model](https://doi.org/10.1029/1999JB900120). Cuts stop at 300 m per cell, a visual safeguard for this coarse grid. Depressions retain water to their outlet level. All land receives equal runoff.
+The [USGS description of the Appalachians](https://www.usgs.gov/publications/structural-geometry-valley-and-ridge-and-plateaus-provinces) illustrates how neighboring regions can inherit very different structures. A folded sequence puts alternating hard and soft beds at the surface. Nearly level beds can preserve a plateau. The planet starts with broad, continuous fields for this earlier history. Noise gives those regions irregular boundaries. The dominant unit appears on **Bedrock**, while rock strength varies continuously in the simulation.
 
-The inspector reads the nearest model cell. The renderer interpolates heights and adds fine texture for shading. Latitude, elevation and a seeded moisture field color the surface. The colors are illustrative. This version has no atmospheric circulation, sediment transport, measured geological ages or high-resolution terrain for landings.
+- Soft sediment retains broad grades and a few metres of old floodplain relief. That small variation steers streams. Folded beds leave long bands of differing resistance.
+- Rain attacks two families of fractures. A [resistant sandstone cap](https://www.nps.gov/articles/nps-geodiversity-atlas-colorado-national-monument-colorado.htm) protects the intervening plateau. [Limestone dissolution](https://www.usgs.gov/mission-areas/water-resources/science/karst-aquifers) widens the gaps and leaves isolated hills. The model omits underground drainage and caves.
+- Arc volcanism can cover earlier beds. Strong uplift or deep glacial cuts can expose resistant crystalline rock. Along a continental rift, the depth and steep side change between [successive basins](https://www.usgs.gov/publications/comparative-sequence-stratigraphy-low-latitude-versus-high-latitude-lacustrine-rift).
+- [Prevailing winds](../src/orography.ts) sample the terrain every 7 km up to 70 km upwind, adding moisture near seas and on rising ground and drying sheltered interiors. This approximates [orographic precipitation](https://journals.ametsoc.org/doi/abs/10.1175/1520-0469%282004%29061%3C1377%3AALTOOP%3E2.0.CO%3B2). The steppe shortcut looks for a dry, gentle midlatitude plain. It does not simulate grass growth.
+
+## Ice, rivers and sediment
+
+[Glaciers can deepen earlier river valleys into fjords](https://www.nps.gov/articles/ushapedvalleysfjordshangingvalleys.htm). The [ice pass](../src/landforms.ts) represents one cold period. Snow accumulates above a latitude-dependent snowline and melts below it. Ice follows the preexisting drainage network. Large flows widen troughs and can scour below sea level near the coast. The [glacial terrain research](https://www.cs.purdue.edu/cgvlab/www/resources/papers/Cordonnier-ToG-2023-forming.pdf) models more of the dynamics. Here sea water spreads from basins deeper than 2,000 m across connected submerged cells. A shallow basin behind a sill can become a lake instead.
+
+[Drainage](../src/drainage.ts) uses [Priority-Flood](https://arxiv.org/abs/1511.04463) to find spillways. A reverse pass accumulates catchment area and moisture-weighted runoff separately. A [stream-power approximation](https://doi.org/10.1029/1999JB900120) uses slope, rock strength and runoff to incise channels.
+
+[Meander migration](https://doi.org/10.1130/G45608.1) depends on curvature upstream as well as at the bend. The [river model](../src/meanders.ts) estimates one lateral shift using that curvature, the two banks, runoff and grade. A steep wall confines a bend. In soft floodplains, erosion favors the outer bank and [sediment accumulates inside](https://pubs.usgs.gov/of/1999/of99-548/of99-548.pdf#page=49). Curves between shifted channel centers are interpolated for display. Routing stays on the cell graph.
+
+Excavated river material travels downstream by volume. When slope decreases, a river can carry less. The excess can settle on low banks or in lakes. Deposits stop below the level that would block tributaries. The pass limits vertical incision to 300 m and deposits to 60 m per cell. These tuning choices prevent extreme changes in one step. Sediment that reaches the sea leaves the model. Ice and weathering losses are outside the river budget.
+
+A final routing pass finds new outlets on the changed terrain. **Drainage** shows that final network. **Sediment paths** follows the earlier network over visible land, showing rivers with at least 100 km² of catchment and 0.1 km³ transported in this pass. Those display thresholds keep the map readable. The inspector reports local thickness in metres and the volume that left the cell in km³. Volumes cover the entire modeled event. No duration or annual rate is implied.
+
+## Scale and limits
+
+The four earlier terrain stages reconstruct heights from the same fields used in generation. They are ordered operations, with no measured geological ages. Surface colors reuse the same moisture field for comparison. **Roughness** measures the highest minus lowest visible elevation within 5 km of a land cell, including the surface of nearby water. Shading uses this range to keep texture subtle on plains.
+
+Cells are roughly 1–2 km across. A coastal valley or cliff belt can span many cells. Individual rock towers, river cross sections and tight cutoffs need finer terrain. The inspector reads the nearest cell. The renderer interpolates between samples. These approximations are designed for the globe explorer and have yet to be tested in flight.

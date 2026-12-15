@@ -11,12 +11,12 @@ void main(){
 const fragment = `#version 300 es
 precision highp float;
 precision highp samplerCube;
-uniform samplerCube relief, geology, ids;
+uniform samplerCube relief, geology, ids, processes;
 uniform mat3 frame;
 uniform vec2 viewport;
 uniform float scale;
-uniform int layer;
-uniform bool faults, before, grid;
+uniform int layer, stage;
+uniform bool faults, grid;
 out vec4 color;
 
 float hash(vec3 p){
@@ -53,6 +53,15 @@ vec3 elevation(float h){
   vec3 high=mix(vec3(.69,.35,.187),vec3(1.),smoothstep(2550.,5300.,h));
   return mix(low,high,smoothstep(1150.,2600.,h));
 }
+float ground(vec3 p){
+  vec4 terrain=texture(relief,p);
+  if(stage==0)return terrain.x;
+  float h=terrain.y;
+  if(stage>=2)h+=texture(geology,p).x;
+  if(stage>=3)h-=texture(processes,p).z;
+  if(stage>=4)h-=texture(processes,p).y;
+  return h;
+}
 void main(){
   vec2 uv=(gl_FragCoord.xy-viewport*.5)/scale;
   float r=length(uv);
@@ -68,42 +77,74 @@ void main(){
   vec3 normal=vec3(uv,z),p=frame*normal;
   vec4 terrain=texture(relief,p);
   vec4 geo=texture(geology,p);
-  vec3 id=texture(ids,p).xyz;
-  float h=before?terrain.y:terrain.x;
+  vec4 id=texture(ids,p);
+  vec4 change=texture(processes,p);
+  bool before=stage>0;
+  float h=ground(p);
+  float lake=before?0.:smoothstep(0.,2.,geo.y);
+  float level=h+(before?0.:max(0.,geo.y));
   float fine=noise(197.*p)+.54*noise(457.*p)+.30*noise(1109.*p);
   // Shading detail only. No extra mountains or changes to the waterline.
-  float textured=h+fine*(h<0.?48.:min(465.,61.+h*.19));
+  float rugged=before?.25:smoothstep(20.,900.,change.x);
   float px=${radius}.0/scale;
-  vec2 slope=vec2(dFdx(textured),dFdy(textured)) / (1000.*px);
+  // Measure slope over a fixed ground distance at close zoom. Derivatives
+  // of individual bilinear texels would draw the cubemap grid as cliffs.
+  float span=max(.7,px*.5);
+  vec3 east=frame[0]*(span/${radius}.0),north=frame[1]*(span/${radius}.0);
+  vec2 slope=vec2(ground(p+east)-ground(p-east),ground(p+north)-ground(p-north))/(2000.*span);
+  slope+=vec2(dFdx(fine),dFdy(fine))*(h<0.?10.:mix(2.,108.,rugged))/(1000.*px);
   float contrast=layer==0?1.:.6;
-  float reliefLight=dot(normalize(vec3(-slope*(h<0.?.86:3.3),1.)),sun);
+  float reliefLight=dot(normalize(vec3(-slope*(h<0.?.86:mix(1.7,3.2,rugged)),1.)),sun);
   float shade=1.+contrast*(reliefLight-sun.z)*(.39+.40*z);
   float sunlit=dot(normal,sun);
   vec3 c;
   if(layer==0){
-    c=surface(h,terrain.w,abs(p.y),fine);
-    if(!before && h>0.)c=mix(c,vec3(.046,.28,.40)+.07*(1.-geo.y),smoothstep(.0,.79,geo.y)*(1.-smoothstep(.86,.95,abs(p.y))));
-    if(h<0.)c+=vec3(.07,.1,.125)*pow(max(0.,dot(normal,normalize(sun+vec3(0,0,1)))),29.);
+    c=surface(h,terrain.w,abs(p.y),fine*mix(.19,1.,rugged));
+    if(!before){
+      vec3 water=mix(vec3(.05,.29,.41)+.07*(1.-smoothstep(0.,180.,geo.y)),vec3(.64,.81,.87),smoothstep(.86,.96,abs(p.y)));
+      c=mix(c,water,lake);
+      shade=mix(shade,1.,lake);
+    }
+    if(level<0.)c+=vec3(.07,.1,.125)*pow(max(0.,dot(normal,normalize(sun+vec3(0,0,1)))),29.);
   }else if(layer==1){
     c=elevation(h);
   }else if(layer==2){
     float hue=id.x*2.399963;
     c=.56+.32*cos(hue+vec3(0.,2.0944,4.1888));
-    c*=h>0.?1.13:.77;
+    c*=level>0.?1.13:.77;
   }else if(layer==3){
     c=mix(vec3(.094,.29,.45),vec3(.89,.638,.35),terrain.z);
   }else if(layer==4){
-    vec3 idle=h<0.?vec3(.10,.15,.22):vec3(.275,.31,.32);
+    vec3 idle=level<0.?vec3(.10,.15,.22):vec3(.275,.31,.32);
     vec3 rise=mix(vec3(.9,.273,.14),vec3(1.,.925,.57),smoothstep(750.,4300.,geo.x));
     c=mix(idle,geo.x>0.?rise:vec3(.17,.79,1.),smoothstep(0.,geo.x>0.?1700.:1350.,abs(geo.x)));
-  }else{
+  }else if(layer==5){
     c=h>0.?mix(vec3(.23,.30,.31),vec3(.84,.72,.47),smoothstep(0.,2400.,h)):vec3(.034,.091,.147);
     if(h>0.)c=mix(c,vec3(.23,.85,1.),.78*smoothstep(0.,5.,id.z));
-    c=mix(c,vec3(.19,.48,.81),smoothstep(.001,.08,geo.y));
+    c=mix(c,vec3(.19,.48,.81),lake);
+  }else if(layer==6){
+    c=id.w<.5?vec3(.875,.77,.514):id.w<1.5?vec3(.675,.53,.82):
+      id.w<2.5?vec3(.86,.443,.267):id.w<3.5?vec3(.38,.77,.71):
+      id.w<4.5?vec3(.64,.72,.84):vec3(.867,.576,.66);
+    if(level<0.)c=vec3(.05,.12,.19);
+  }else if(layer==7){
+    vec3 rock=level<0.?vec3(.04,.09,.16):vec3(.24,.25,.26);
+    vec3 water=change.w>0.?vec3(.2,.6,.93):vec3(.94,.72,.29);
+    vec3 ice=vec3(.61,.93,1.),joint=vec3(.82,.51,.98);
+    float cut=max(change.y,change.z);
+    vec3 agent=cut>abs(change.w)?(change.y>change.z?ice:joint):water;
+    c=mix(rock,agent,smoothstep(.0,1.,sqrt(max(cut,abs(change.w))/60.)));
+  }else{
+    float m=change.x;
+    c=mix(vec3(.137,.52,.416),vec3(.644,.844,.35),smoothstep(0.,60.,m));
+    c=mix(c,vec3(.906,.706,.31),smoothstep(60.,200.,m));
+    c=mix(c,vec3(.85,.38,.225),smoothstep(200.,500.,m));
+    c=mix(c,vec3(1.,.945,.88),smoothstep(500.,1000.,m));
+    if(h<0. || lake>.5)c=vec3(.05,.12,.19);
   }
   c*=shade*mix(.84+.29*sunlit,.94+.15*sunlit,layer==0?0.:1.);
   if(layer>0){
-    float shore=1.-smoothstep(0.,1.1,abs(h)/max(1.,fwidth(h)));
+    float shore=1.-smoothstep(0.,1.1,abs(level)/max(1.,fwidth(level)));
     c=mix(c,vec3(.95,.99,.96),.55*shore);
   }
   if(grid){
@@ -126,7 +167,7 @@ void main(){
   color=vec4(c,1.-.6*smoothstep(1.-aa,1.+aa,r));
 }`
 
-export type View = { frame: number[], scale: number, layer: number, faults: boolean, before: boolean, grid: boolean }
+export type View = { frame: number[], scale: number, layer: number, faults: boolean, stage: number, grid: boolean }
 
 export function globe(canvas: HTMLCanvasElement) {
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: false })
@@ -143,7 +184,7 @@ export function globe(canvas: HTMLCanvasElement) {
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program)!)
   gl.useProgram(program)
   const uniform = (name: string) => gl.getUniformLocation(program, name)
-  const maps = ['relief', 'geology', 'ids'].map((name, unit) => {
+  const maps = ['relief', 'geology', 'ids', 'processes'].map((name, unit) => {
     const texture = gl.createTexture()
     gl.activeTexture(gl.TEXTURE0 + unit)
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture)
@@ -156,6 +197,18 @@ export function globe(canvas: HTMLCanvasElement) {
   return {
     upload(world: Planet) {
       const { grid: { size }, height, base, crust, moisture, distance, uplift, flow, plate, kind } = world
+      // Interpolate signed lake depths across shores. On a bank the
+      // value is negative by the height of the ground above that lake.
+      const depth = world.lakeDepth.slice()
+      for (let i = 0; i < depth.length; i++) {
+        if (depth[i] > 0) continue
+        let level = -Infinity
+        for (let d = 0; d < 8; d++) {
+          const j = world.grid.neighbors[8 * i + d]
+          if (world.lakeDepth[j]) level = Math.max(level, height[j] + world.lakeDepth[j])
+        }
+        if (level > -Infinity) depth[i] = Math.min(0, level - height[i])
+      }
       const count = size * size
       const data = new Float32Array(count * 4)
       for (let unit = 0; unit < maps.length; unit++) {
@@ -170,13 +223,19 @@ export function globe(canvas: HTMLCanvasElement) {
               data[k + 3] = moisture[i]
             } else if (unit === 1) {
               data[k] = uplift[i]
-              data[k + 1] = Math.min(1, world.lakeDepth[i] / 77)
+              data[k + 1] = depth[i]
               data[k + 2] = Math.min(60, distance[i])
               data[k + 3] = (plate[i] < world.other[i] ? 1 : -1) * Math.min(6, distance[i])
-            } else {
+            } else if (unit === 2) {
               data[k] = plate[i]
               data[k + 1] = kind[i]
               data[k + 2] = Math.log2(Math.max(1, flow[i] / 10))
+              data[k + 3] = world.bedrock[i]
+            } else {
+              data[k] = world.relief[i]
+              data[k + 1] = world.glacial[i]
+              data[k + 2] = world.weathering[i]
+              data[k + 3] = world.erosion[i] - world.deposition[i]
             }
           }
           gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RGBA16F, size, size, 0, gl.RGBA, gl.FLOAT, data)
@@ -191,7 +250,7 @@ export function globe(canvas: HTMLCanvasElement) {
       gl.uniform1i(uniform('layer'), view.layer)
       gl.uniform1i(uniform('faults'), Number(view.faults))
       gl.uniform1i(uniform('grid'), Number(view.grid))
-      gl.uniform1i(uniform('before'), Number(view.before))
+      gl.uniform1i(uniform('stage'), view.stage)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     },
   }
