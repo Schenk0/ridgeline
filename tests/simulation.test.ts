@@ -240,6 +240,40 @@ test('elevator and throttle change forces without instant attitude or velocity c
   assert.ok(f.climb > 0)
 })
 
+// Mean absolute changes for both directions of the recorded half-second
+// pulses. Compare in degrees at release and 300 ms later, at each plane's cruise.
+const handling = {
+  cub: { pitch: [11.2, 14.2], path: [6.6, 12.1], bank: [11.2, 21.1], yaw: [5.9, 5.6] },
+  raptor: { pitch: [17.1, 24.1], path: [13.4, 22.9], bank: [27.4, 46], yaw: [5.3, 4.8] },
+  blackbird: { pitch: [5.9, 11.8], path: [2.2, 7.2], bank: [12.4, 21.3], yaw: [2.7, 4.5] },
+} as const
+
+test('manual pitch, flight path, bank and rudder follow the measured cruise response', () => {
+  for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+    for (const axis of ['pitch', 'bank', 'yaw'] as const) {
+      for (const sign of [-1, 1]) {
+        const f = new Flight(world, 'valley', kind)
+        const angle = () => axis === 'yaw' ? f.heading : f[axis]
+        const start = angle()
+        const degrees = (180 / Math.PI) * sign
+        function check(i: 0 | 1) {
+          const label = kind + ' ' + axis + (i ? ' after release' : ' at release')
+          const error = (angle() - start) * degrees - handling[kind][axis][i]
+          assert.ok(Math.abs(error) < (axis === 'bank' ? 3 : 2), label + ' error ' + error)
+          if (axis === 'pitch') {
+            const pathError = f.path * degrees - handling[kind].path[i]
+            assert.ok(Math.abs(pathError) < 3, label + ' path error ' + pathError)
+          }
+        }
+        fly(f, 0.5, { [axis]: sign })
+        check(0)
+        fly(f, 0.3)
+        check(1)
+      }
+    }
+  }
+})
+
 test('releasing pitch stops the turn without springing back toward the old flight path', () => {
   for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
     for (const pitch of [-1, 1]) {
@@ -255,20 +289,21 @@ test('releasing pitch stops the turn without springing back toward the old fligh
         peak = Math.max(peak, change)
         assert.ok(peak - change < 0.008, kind + ' pitch reversed')
       }
-      assert.ok(peak < 0.07, kind + ' kept rotating')
+      assert.ok(peak < (kind === 'cub' ? 0.07 : 0.13), kind + ' kept rotating')
       assert.ok(f.path * pitch > 0.02, kind)
     }
   }
 })
 
-test('a rudder correction changes course without swinging back on release', () => {
+test('a rudder correction changes course and the nose settles into the new track', () => {
   for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
     const f = new Flight(world, 'valley', kind)
     const start = f.heading
     fly(f, 0.5, { yaw: 1 })
-    const release = f.heading
+    const course = Math.atan2(f.track[0], -f.track[2])
+    assert.ok(f.heading > course && course > start, kind)
     fly(f, 2)
-    assert.ok(release - start > 0.01 && f.heading >= release, kind)
+    assert.ok(f.heading > course && f.heading - start > 0.01, kind)
     assert.ok(Math.abs(vec3.dot(f.track, f.right)) < 0.01, kind)
   }
 })
@@ -280,7 +315,7 @@ test('a short tap gives fine control and a reversal has to unwind the roll', () 
     assert.ok(f.rollRate > 0 && f.pitchRate > 0)
     fly(f, 0.75)
     assert.ok(f.bank > 0 && f.bank < 0.06)
-    assert.ok(f.path > 0 && f.path < 0.02)
+    assert.ok(f.path > 0 && f.path < (kind === 'raptor' ? 0.075 : 0.04))
     fly(f, 0.8, { bank: 1 })
     const rolling = f.rollRate
     assert.ok(rolling > 0.6)
@@ -576,7 +611,7 @@ test('jets keep their bank on release and pull toward the top of the cockpit', (
   const fast = new Flight(world, 'valley', 'blackbird')
   const agile = new Flight(world, 'valley', 'raptor')
   for (const f of [fast, agile]) {
-    fly(f, 0.92, { bank: 1, throttle: 1 })
+    fly(f, f === agile ? 0.8 : 0.6, { bank: 1, throttle: 1 })
     fly(f, 1.3)
     const bank = f.bank
     fly(f, 0.7)
