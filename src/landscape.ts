@@ -233,11 +233,14 @@ void main(){
   vec4 river=texture(rivers,st);
   float fade=1.-smoothstep(.28,.50,max(abs(st.x-.5),abs(st.y-.5)));
   if(tilt==0.)fade=1.;
-  fade*=smoothstep(-4.,2.,base.x);
-  float bank=river.g*fade;
+  // Match planetSample at the detailed shoreline, including lake mouths.
+  float shore=h-water;
+  float land=smoothstep(0.,4.,shore);
+  float bank=river.g*fade*land;
   float channel=river.r*fade;
+  if(shore<=-1.6)channel=0.;
   if(bank>0. || channel>0.){
-    float level=dot(river.ba,vec2(256.,1.))*63.75;
+    float level=mix(water,dot(river.ba,vec2(256.,1.))*63.75,land);
     float valley=mix(h,level+1.5+ledge.x*.65+scar*.6,bank);
     h=mix(valley,level-1.6,channel);
     if(channel>.5)water=max(water,level);

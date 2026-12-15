@@ -121,8 +121,8 @@ function channels({ frame }: Atlas, raster: ReturnType<typeof riverMap>) {
         axes[k + 3] += across * dx
       }
       const data = patch?.data ?? new Uint8Array(4 * side * side)
-      // Resolve even a narrow stream at the 24 m flight mesh spacing.
-      raster(axes, side * pixel, side, data, 0.75)
+      // Leave a wet sample even on a bend between 24 m flight mesh nodes.
+      raster(axes, side * pixel, side, data, 0.9)
       cache[slot] = patch = { i, j, data }
     }
     const p = 4 * ((col & 127) + (127 - (row & 127)) * side)
@@ -219,22 +219,26 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
   h += sand * (2.5 * Math.sin(dune) + 0.7 * Math.sin(2 * dune + 0.74))
   h += coast * (4 * ledge[2] + 1.6 * spur[0])
   let water = lakeLevel, bank = 0, channel = 0
-  if (base > -4) {
+  const shore = h - water
+  if (shore > -1.6) {
     let rivers = charts.get(atlas)
     if (!rivers) {
       rivers = channels(atlas, f.raster)
       charts.set(atlas, rivers)
     }
     const stream = rivers(x, z)
-    const fade = smooth(-4, 2, base)
-    bank = stream.bank * fade
-    channel = stream.coverage * fade
+    // The last reach ends inside a lake or ocean cell. Let it cut the
+    // beach, but settle to standing water and stop building banks there.
+    const land = smooth(0, 4, shore)
+    bank = stream.bank * land
+    channel = stream.coverage
     if (bank > 0 || channel > 0) {
-      const valley = mix(h, stream.level + 1.5 + ledge[0] * 0.65, bank)
-      h = mix(valley, stream.level - 1.6, channel)
+      const level = mix(water, stream.level, land)
+      const valley = mix(h, level + 1.5 + ledge[0] * 0.65, bank)
+      h = mix(valley, level - 1.6, channel)
       // Carry a buried datum through the banks for interpolation. A nearby
       // gully may be lower than the river without being part of its channel.
-      const table = Math.min(stream.level * smooth(0, 0.4, bank), h + 1.6 * (2 * channel - 1))
+      const table = Math.min(level * smooth(0, 0.4, stream.bank), h + 1.6 * (2 * channel - 1))
       water = Math.max(water, table)
     }
   }

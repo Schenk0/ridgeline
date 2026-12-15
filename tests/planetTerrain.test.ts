@@ -11,6 +11,21 @@ const grid = sphere(80)
 const planet = generatePlanet(458, grid)
 const at = (i: number) => frameAt([grid.x[i], grid.y[i], grid.z[i]])
 
+test('tributaries leave the receiving lake open and its bed submerged', () => {
+  // Three rivers meet inside this lake on the seed 458 test globe.
+  const lake = 34064, frame = at(lake)
+  const atlas = { planet, frame }
+  const basin = { planet: { ...planet, flow: new Float32Array(planet.flow.length) }, frame }
+  for (let z = -144; z <= 144; z += 24) {
+    for (let x = -144; x <= 144; x += 24) {
+      const bed = planetSample(basin, x, z)
+      const inlet = planetSample(atlas, x, z)
+      assert.ok(bed.water - bed.h > 6)
+      assert.ok(inlet.lake && inlet.h <= bed.h && inlet.water === bed.water, `lakebed changed at ${x}, ${z}`)
+    }
+  }
+})
+
 test('a relocated chart sees the same lake surface and river as the planet', () => {
   const i = planet.lakeDepth.indexOf(Math.max(...planet.lakeDepth))
   const center = at(i)

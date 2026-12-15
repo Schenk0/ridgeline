@@ -49,6 +49,31 @@ test('a stream crosses the cube seam downhill with both ends outside the detail 
   assert.ok(north - south > widest / 2)
 })
 
+test('a coastal channel continues at sea level past the coarse shoreline', () => {
+  const w = basin()
+  const j = cellAt(w.grid.size, 0, 0, 1), i = j - 1
+  w.receiver[i] = j
+  w.main[j] = i
+  w.height[i] = 4
+  w.height[j] = -4
+  w.height[j + 1] = -40
+  w.flow[i] = w.flow[j] = 400
+  // The regional shoreline is halfway along the reach. Fine terrain can
+  // push the beach farther out, so the bed must still cut through it.
+  const n = 129, pixels = new Uint8Array(4 * n * n)
+  const draw = riverMap(w, w.main)
+  draw(orientation(-Math.atan(1 / w.grid.size), 0), n * 4, n, pixels)
+  const center = 4 * Math.floor(n * n / 2)
+  for (let k = center + 4 * 10; k <= center + 4 * 50; k += 4) {
+    assert.equal(pixels[k], 255)
+    assert.equal(256 * pixels[k + 2] + pixels[k + 3], 0)
+  }
+  // Even the first ocean cell can be exposed by fine coastal relief.
+  draw(orientation(0, 0), n * 4, n, pixels)
+  assert.equal(pixels[center + 4 * 20], 255)
+  assert.equal(w.receiver[j], -1)
+})
+
 test('a stream meets the lake surface and resumes at its outlet without cutting across the lake', () => {
   const w = basin()
   const lake = cellAt(w.grid.size, 0, 0, 1), inlet = lake - 1, outlet = lake + 2

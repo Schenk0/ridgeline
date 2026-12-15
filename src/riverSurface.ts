@@ -40,16 +40,29 @@ export function channelProjection({ grid: { x, y, z, area }, drift, lakeDepth }:
 // R is water coverage, G is bank influence and BA is the water surface in
 // quarter metres, high byte first. Span is the full width in metres.
 export function riverMap(world: Rivers, main: Int32Array) {
-  const { grid: { x, y, z, size: cells }, receiver, height, lakeDepth, flow, seed } = world
+  const { grid: { x, y, z, neighbors, size: cells }, receiver, height, lakeDepth, flow, seed } = world
   const reaches: number[] = []
   const junctions = new Set<number>()
+  // The two coastal detail bands can expose nearly six metres of shoal.
+  // Follow the lake outlet across shallows. At sea the drainage graph
+  // ends, so continue only the local cut toward the deepest wet neighbor.
+  const shallows = 6
   for (let i = 0; i < receiver.length; i++) {
-    const j = receiver[i]
-    // Keep the outlet of a lake connected to its river, but leave its
-    // submerged interior free of channels.
-    if (j < 0 || flow[i] < 28 || (lakeDepth[i] >= 1 && lakeDepth[j] >= 1)) continue
+    if (flow[i] < 28) continue
+    let j = receiver[i]
+    if (j < 0 && main[i] >= 0 && height[i] > -shallows) {
+      let floor = height[i]
+      for (let d = 0; d < 8; d++) {
+        const k = neighbors[8 * i + d]
+        if (receiver[k] < 0 && height[k] < floor) {
+          j = k
+          floor = height[k]
+        }
+      }
+    }
+    if (j < 0 || (lakeDepth[i] >= shallows && lakeDepth[j] >= 1)) continue
     if (main[j] !== i || lakeDepth[j] >= 1) junctions.add(j)
-    reaches.push(i)
+    reaches.push(i, j)
   }
   const metres = radius * 1000
   const level = (i: number) => Math.max(0, height[i] + lakeDepth[i])
@@ -116,19 +129,19 @@ export function riverMap(world: Rivers, main: Int32Array) {
       }
     }
 
-    for (const i of reaches) {
+    for (let reach = 0; reach < reaches.length; reach += 2) {
+      const i = reaches[reach], j = reaches[reach + 1]
       if (x[i] * frame[6] + y[i] * frame[7] + z[i] * frame[8] <= visible) continue
       const u = project(i, 0), v = project(i, 3)
       if (Math.abs(u) > bound || Math.abs(v) > bound) continue
-      const j = receiver[i], a = main[i] < 0 ? i : main[i], b = receiver[j] < 0 ? j : receiver[j]
+      const a = main[i] < 0 ? i : main[i], b = receiver[j] < 0 ? j : receiver[j]
       const dx = project(j, 0) - u, dy = project(j, 3) - v
       const length = Math.hypot(dx, dy)
       if (!length) continue
       const start = level(i), end = level(j)
-      // Stop where the descending bed reaches sea level. Extending to the
-      // center of an ocean cell would build an elevated spit underwater.
-      const finish = receiver[j] < 0 && height[j] < 0 ? start / (start - height[j]) : 1
-      if (!finish) continue
+      // Stop descending at the regional coastline, but carry the cut
+      // through any beach displaced beyond it by finer terrain.
+      const mouth = start > 0 && receiver[j] < 0 && height[j] < 0 ? start / (start - height[j]) : 1
       const joins = junctions.has(j), leaves = junctions.has(i)
       const source = main[i] < 0 && !leaves && lakeDepth[i] < 1
       const width = halfWidth(i), next = Math.min(1.3 * width, halfWidth(j))
@@ -137,7 +150,7 @@ export function riverMap(world: Rivers, main: Int32Array) {
       const ax = 0.5 * (u - project(a, 0) - dx), ay = 0.5 * (v - project(a, 3) - dy)
       const bx = dx - 0.5 * (project(b, 0) - u), by = dy - 0.5 * (project(b, 3) - v)
       const slope = (start - end) / (length * radius)
-      const run = finish * length * metres, reachSeed = seed ^ i
+      const run = mouth * length * metres, reachSeed = seed ^ i
       const wavelength = clamp(9 * width, 110, 285)
       const pin = joins || leaves || lakeDepth[i] >= 1 ? run * 0.25 : Math.min(run * 0.3, wavelength)
       const amplitude = Math.min(run * 0.06, wavelength * (0.28 + 0.2 * smooth(75, 4, slope)))
@@ -150,8 +163,8 @@ export function riverMap(world: Rivers, main: Int32Array) {
       let r0 = source ? 0 : Math.max(minRadius, width / pixel), h0 = start, bend0 = 0
       prevX = prevY = 0
       apron = (115 + 2.4 * width + 365 * smooth(10, 112, slope)) / pixel
-      for (let k = 1; k <= Math.ceil(steps * finish); k++) {
-        const t = Math.min(finish, k / steps), q = t * (1 - t), distance = t * length * metres
+      for (let k = 1; k <= steps; k++) {
+        const t = k / steps, q = t * (1 - t), distance = t * length * metres
         const x1 = center + scale * (u + dx * t + q * mix(ax, bx, t))
         const y1 = center + scale * (v + dy * t + q * mix(ay, by, t))
         // Broader channels sweep around longer bends. Pin only the ends
@@ -160,11 +173,11 @@ export function riverMap(world: Rivers, main: Int32Array) {
         const bend = free * amplitude * (noise(distance, 73, wavelength, reachSeed)
           + 0.18 * noise(distance, 17, wavelength * 0.39, reachSeed)) / pixel
         const variation = 1 + free * (0.35 * noise(distance, 41, wavelength * 0.63, reachSeed + 1) - narrow)
-        const s = t / finish
+        const s = Math.min(1, t / mouth)
         const taper = source ? 0.4 * smooth(0, 0.13, s) + 0.6 * smooth(0, 0.58, s) : 1
         const r1 = Math.max(minRadius, mix(width, next, t) * variation / pixel) * taper
         const h1 = mix(start, end, s + s * (1 - s) * mix(-entry, exit, s))
-        segment(x0, y0, r0, h0, bend0, x1, y1, r1, h1, bend, t === finish)
+        segment(x0, y0, r0, h0, bend0, x1, y1, r1, h1, bend, k === steps)
         x0 = x1
         y0 = y1
         h0 = h1
