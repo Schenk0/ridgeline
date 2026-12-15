@@ -15,7 +15,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **`dist/Ridgeline.html`** directly in your browser. The file includes the simulator, shaders and sound. It needs no server, map downloads or API keys. The HTML unpacks its graphics and sound generators once at startup using the browser’s built-in `DecompressionStream` and an in-memory module.
+Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **`dist/Ridgeline.html`** directly in your browser. The file includes the simulator, shaders and sound. It needs no server, map downloads or API keys. A worker unpacks the game module once at startup. The HTML stores the module as printable Windows-1252 characters. Share the file as an attachment to preserve its bytes. If hosting it yourself, use `Content-Type: text/html; charset=windows-1252` or leave the charset to the file’s own declaration.
 
 ## Explore a tectonic planet
 
@@ -29,9 +29,9 @@ For a separate geology lab with time stages and plate motion, open `dist/Planet.
 
 ## First flight
 
-You start on the runway in an F-22 Raptor. Hold **Shift** to add power. When the prompt changes to **Pull back to take off**, hold **S** to lift the nose. Press **G** to retract the gear once airborne.
+You start on the runway in an F-22 Raptor. Hold **Shift** to add power. At about 270 km/h, hold **S** to lift the nose. Press **G** to retract the gear once airborne.
 
-For a guided river flight, open **Flight settings**, choose **Bush plane** and **Alpine valley**, then click **Fly**. The guide follows a series of downstream bends, then maintains course over the terrain. Press **P** to toggle guidance. The guide steers toward a selected waypoint. Take manual control for sharp turns, steep terrain and landings.
+To start in the air, open **Flight settings**, choose **Bush plane** and **Alpine valley**, then click **Fly**. The aircraft starts facing downstream. Steer through the bends and watch your clearance over the ridges.
 
 | Action | Controls |
 | --- | --- |
@@ -43,7 +43,7 @@ For a guided river flight, open **Flight settings**, choose **Bush plane** and *
 | Air and wheel brakes | Hold B or Num 0 |
 | Toggle jet landing gear | G |
 | Restart in a bush plane, SR-71 Blackbird or F-22 Raptor | 1, 2 or 3 |
-| 3D map, landing practice | M, L |
+| 3D map | M |
 | Cycle through chase, horizon, tail, pilot and cinematic views | V |
 | Look around, zoom in chase, horizon and tail views | Move the mouse, scroll |
 | Toggle force vectors in external views | I |
@@ -72,7 +72,7 @@ The white needle on the right tracks signed G along the aircraft’s up axis. Ex
 
 ## Navigate to a waypoint
 
-Press **M** and center the white circle on your destination. Choose **Set waypoint** to return to flight. Set another waypoint to replace it, or choose **Clear waypoint** on the map. The runway button centers the nearest suitable airfield. Choose **Take off** to start there, or **Practice landing** to line up on approach.
+Press **M** and center the white circle on your destination. Choose **Set waypoint** to return to flight. Set another waypoint to replace it, or choose **Clear waypoint** on the map. The runway button centers the nearest suitable airfield. Choose **Take off** to start there. **Flight settings → Landing practice** places you on final approach near your aircraft. You control the landing.
 
 Turn toward the cyan arrow until the diamond appears on the compass. Center it over the yellow pointer to fly toward the waypoint. The readout shows the true bearing and great-circle distance to the point or airport center. The bearing can change during flight, especially near a pole. Within 10 km of an airport waypoint, both runway headings appear in runway number order. Line up with the runway and match the heading for your approach.
 
@@ -106,12 +106,12 @@ pnpm fps
 
 On Linux, use `pnpm exec playwright install --with-deps chromium --no-shell` if Chromium needs system libraries. Headless Linux uses Vulkan. Use `--headed` to run in a visible window and keep it in front. The runner rejects known software renderers unless you request `--software` for a SwiftShader smoke test.
 
-`pnpm fps` rebuilds the standalone game and flies the bush plane through Alpine valley on seed 458 at 1280×720 and device scale 1. After terrain loads, it warms up for 5 seconds and measures 20 seconds of guided flight. Use `pnpm fps --help` for options.
+`pnpm fps` builds `dist/Benchmark.html` with a test-only controller and flies the bush plane through Alpine valley on seed 458 at 1280×720 and device scale 1. After terrain loads, it warms up for 5 seconds and measures 20 seconds of guided flight. The controller and route are excluded from the published game. Use `pnpm fps --help` for options.
 
 ```sh
-# Save the base game before editing, then compare both builds with the same runner.
-pnpm build
-cp dist/Ridgeline.html dist/base.html
+# Save the benchmark before editing, then compare both builds with the same runner.
+node build.mjs --benchmark
+cp dist/Benchmark.html dist/base.html
 # After editing
 pnpm fps --html dist/base.html > dist/before.json
 pnpm fps > dist/after.json

@@ -10,7 +10,7 @@ import { cellAt } from './sphere.ts'
 import { regionInfo, wheelZoom } from './map.ts'
 
 const el = (id: string) => document.getElementById(id)!
-type Action = 'takeoff' | 'fly' | 'approach' | 'waypoint' | 'clear'
+type Action = 'takeoff' | 'fly' | 'waypoint' | 'clear'
 type View = {
   planet: Planet
   aircraft: number[]
@@ -188,7 +188,6 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
     const range = distance < 1 ? 'Aircraft position' : (distance / 1000).toFixed(2) + ' km · ' + degrees + '°'
     el('orbit-distance').textContent = range + ' · ' + info.readings[index]
     el('orbit-tilt').setAttribute('aria-pressed', String(!!tilt))
-    el('orbit-approach').title = 'Practice landing at ' + nearest.name + ' (L)'
     el('orbit-hint').textContent = tilt && span === closest ? 'Drag to look around · Arrows to move'
       : tilt ? 'Drag to move · Right-drag to orbit · T for overhead'
       : 'Drag to pan · Scroll to zoom · Double-click to descend'
@@ -343,7 +342,6 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
       return
     }
     switch (e.code) {
-      case 'KeyL': el('orbit-approach').click(); break
       case 'KeyG': el('orbit-ground').click(); break
       case 'KeyT': el('orbit-tilt').click(); break
       case 'Home': el('orbit-center').click(); break
@@ -360,7 +358,6 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
   el('orbit-back').onclick = () => close()
   el('orbit-waypoint').onclick = () => close('waypoint', runway?.unit ?? focus)
   el('clear-waypoint').onclick = () => close('clear')
-  el('orbit-approach').onclick = () => close('approach', nearest.unit)
   el('orbit-fly').onclick = () => {
     if (runway && runway.halfLength * 2 >= view.minRunway) close('takeoff', runway.unit)
     else close('fly')

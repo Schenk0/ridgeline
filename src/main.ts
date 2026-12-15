@@ -32,7 +32,7 @@ import { drawForces } from './vectors.ts'
 import { Flight, departure, input, minimumRunway, type Start, type Kind } from './flight.ts'
 import { renderer } from './renderer.ts'
 import { contours, instruments, readout } from './instruments.ts'
-import { speedKmh, takeoffTarget } from './units.ts'
+import { speedKmh } from './units.ts'
 
 const el = (id: string) => document.getElementById(id)!
 const randomSeed = () => 1 + Math.floor(Math.random() * 999999)
@@ -40,7 +40,6 @@ const scene = document.querySelector('canvas')!
 const panel = document.querySelector<HTMLDialogElement>('#panel')!
 const seed = document.querySelector<HTMLInputElement>('#seed')!
 const drops = document.querySelector<HTMLInputElement>('#erosion')!
-const live = document.querySelector<HTMLInputElement>('#live')!
 const progress = document.querySelector('progress')!
 let impactTime = 0
 let flight: Flight
@@ -57,14 +56,12 @@ let terrain: World
 let world: ReturnType<typeof renderer>
 let currentSeed = 458,
   currentDrops = 220000
-let rainfall = 1
 let streaming: Generator<void> | undefined
 let centerX = 0,
   centerZ = 0,
   horizonX = 0,
   horizonZ = 0
 const pageSpan = tile * cell
-const weather = el('weather')
 const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
 function error(e: unknown) {
   console.error(e)
@@ -73,7 +70,7 @@ function error(e: unknown) {
   progress.hidden = true
 }
 function fill(page: Page) {
-  generatePage(terrain, page, rainfall)
+  generatePage(terrain, page)
   plant(terrain, page)
 }
 function upload(pixels = bake(terrain)) {
@@ -95,10 +92,6 @@ async function generate() {
   busy = true
   el('crash').hidden = true
   streaming = undefined
-  rainfall = live.checked && currentDrops > 0 ? 0 : 1
-  rainRow = 0
-  finalRows = rainfall === 1 ? 2 * N : 0
-  weather.hidden = rainfall === 1
   el('loading').hidden = false
   el('status').textContent = 'Growing mountain ranges…'
   progress.value = 0
@@ -159,17 +152,10 @@ function* replacements(x: number, z: number) {
       yield
       continue
     }
-    const startedAt = rainfall
-    yield* pageRows(terrain, page, startedAt)
+    yield* pageRows(terrain, page)
     yield* plantRows(terrain, page)
     yield
     const area = pageRegion(page)
-    if (startedAt !== rainfall) {
-      // Rainfall can change while a distant page is half built.
-      for (let z = area.z; z < area.z + area.height; z++)
-        for (let i = z * N + area.x; i < z * N + area.x + area.width; i++)
-          terrain.h[i] = terrain.initial[i] + rainfall * (terrain.eroded[i] - terrain.initial[i])
-    }
     const apron = { x: area.x - 32, z: area.z - 32, width: tile + 64, height: tile + 64 }
     for (let row = 0; row < apron.height; row += 32) {
       bake(terrain, { ...apron, z: apron.z + row, height: 32 })
@@ -240,7 +226,7 @@ function* nextChart(x: number, z: number) {
     for (const { page, far } of jobs) {
       if (far) yield* distantRows(fresh, page)
       else {
-        yield* pageRows(fresh, page, 1)
+        yield* pageRows(fresh, page)
         yield* plantRows(fresh, page)
         fresh.slots[pageIndex(page.x, page.z)] = page
       }
@@ -262,7 +248,7 @@ function advanceChart() {
   const { x, z } = position()
   if (!preparing) {
     // At 32 km the transverse scale error is still below 0.17%.
-    if (rainfall < 1 || Math.hypot(x, z) < 32000) return
+    if (Math.hypot(x, z) < 32000) return
     preparing = nextChart(x, z)
   }
   // Keep the ground fixed during the flare and while taxiing. Reserve
@@ -274,29 +260,6 @@ function advanceChart() {
   } while (performance.now() < end)
 }
 
-// Update live erosion a strip at a time. Finish with one complete sweep
-// of the final heights plus their neighbouring lighting samples.
-let rainRow = 0,
-  finalRows = 0
-function advanceRain(dt: number) {
-  if (finalRows >= 2 * N) return
-  rainfall = Math.min(1, rainfall + (dt * 18000) / currentDrops)
-  const { h, initial, eroded } = terrain
-  const rows = 32
-  const area = { x: 0, z: rainRow, width: N, height: rows }
-  for (let i = rainRow * N; i < (rainRow + rows) * N; i++)
-    h[i] = initial[i] + rainfall * (eroded[i] - initial[i])
-  bake(terrain, area)
-  world.surface(terrain, area)
-  world.updateLayer(overlay.selectedIndex, terrain, area, true)
-  rainRow = (rainRow + rows) % N
-  weather.textContent = 'Erosion ' + Math.floor(100 * rainfall) + '%'
-  if (rainfall === 1) {
-    if (finalRows >= N) contours(terrain, area)
-    finalRows += rows
-    if (finalRows >= 2 * N) weather.hidden = true
-  }
-}
 const overlay = document.querySelector<HTMLSelectElement>('#overlay')!
 const opacity = document.querySelector<HTMLInputElement>('#opacity')!
 let previousLayer = 1
@@ -435,8 +398,6 @@ function updateCursor() {
   if (!active) unlock()
 }
 function mouseHelp(available = canLock) {
-  const locked = document.pointerLockElement === scene
-  readout('mouse-hint', locked ? 'Esc to release' : available ? 'Click to lock mouse' : 'Drag to look')
   readout(
     'mouse-help',
     available
@@ -476,36 +437,9 @@ function render() {
   instruments(flight, terrain, route?.turn)
   readout('destination', route?.label ?? '')
   readout('runways', route?.runways ?? '')
-  el('takeoff').hidden = flight.status !== 'landed'
   el('brake').hidden = flight.status !== 'landed' || (flight.speed < 1 && !input.brake)
-  el('auto').hidden = flight.status === 'landed'
-  readout(
-    'mode',
-    flight.guided ? 'Guided flight' : flight.status === 'landed' ? 'Landed' : 'Manual flight',
-  )
-  el('hint').hidden =
-    flight.status !== 'flying' ||
-    (!flight.guided && cameraMode !== 'cinematic') ||
-    flight.stallWarning > 0.5
-  readout(
-    'notice',
-    flight.status === 'landed'
-      ? flight.speed >= flight.takeoffSpeed && flight.throttle > 0.2
-        ? 'Pull back to take off'
-        : 'Add power · Pull back at ' + takeoffTarget(flight.takeoffSpeed)
-      : flight.stall
-        ? 'Stall · Lower nose and add power'
-        : flight.stallWarning > 0.5
-          ? 'Near stall · Ease off and add power'
-          : !flight.guided
-            ? flight.approachHint
-            : '',
-  )
   el('crash').hidden = flight.status !== 'crashed' || impactTime < 1
   if (flight.status === 'crashed') {
-    el('notice').textContent = ''
-    el('mode').textContent = 'Crashed'
-    el('hint').hidden = true
     el('reason').textContent = [flight.reason, speedKmh(flight.speed) + ' km/h', flight.impactDetail]
       .filter(Boolean)
       .join(' · ')
@@ -529,26 +463,11 @@ function restart() {
 function resetControls() {
   aircraftSelect.value = kind
   el('airframe').textContent = flight.profile.name + ' ▾'
-  el('landing-help').textContent =
-    flight.profile.name +
-    ' · Aim for ' +
-    speedKmh(flight.landingSpeed) +
-    ' km/h or less. Match the slope and ease the descent below 3.2 m/s. ' +
-    'Reduce power and brake after touchdown. Pull up above ' +
-    takeoffTarget(flight.takeoffSpeed) +
-    ' to take off.'
   locationSelect.value = startPoint
   time = 0
   world.trails.reset()
   impactTime = 0
   pause(false)
-  render()
-}
-function toggleGuide() {
-  if (flight.status !== 'flying') return
-  release()
-  flight.guided = !flight.guided
-  if (flight.guided) flight.destination = waypoint?.unit
   render()
 }
 const nextCamera = {
@@ -561,8 +480,6 @@ const nextCamera = {
 function cycleCamera() {
   cameraMode = nextCamera[cameraMode]
   el('camera').title = 'Switch to ' + nextCamera[cameraMode] + ' camera (V)'
-  el('cinematic-hint').hidden = cameraMode !== 'cinematic'
-  el('flight-hint').hidden = cameraMode === 'cinematic'
   render()
 }
 async function fullscreen() {
@@ -575,7 +492,6 @@ el('camera').onclick = cycleCamera
 el('gear').onclick = () => {
   if (flightActive()) flight.toggleGear()
 }
-el('auto').onclick = toggleGuide
 el('screen').hidden = !document.fullscreenEnabled
 el('screen').onclick = () => fullscreen().catch(() => (el('screen').hidden = true))
 el('airframe').onclick = () => {
@@ -653,16 +569,15 @@ const map = planner((action, unit) => {
   flightFrame = requestAnimationFrame(tick)
   if (!action) return render()
   if (action === 'clear') {
-    flight.destination = waypoint = undefined
+    waypoint = undefined
   } else if (action === 'waypoint') {
     const point = project(atlas.frame, unit)
     const field = terrain.airports.at(point.x, point.z)
     const airport = field && Math.hypot(point.x - field.x, point.z - field.z) < 1 ? field : undefined
     waypoint = { ...point, unit, airport }
-    flight.destination = unit
   } else {
     home = frameAt(unit)
-    startPoint = action === 'takeoff' ? 'runway' : action === 'approach' ? 'approach' : 'globe'
+    startPoint = action === 'takeoff' ? 'runway' : 'globe'
     if (startPoint === 'globe') {
       selection = home
       el('custom-start').hidden = false
@@ -765,9 +680,6 @@ window.addEventListener('keydown', (e) => {
     case 'KeyM':
       openMap()
       break
-    case 'KeyL':
-      fly('approach')
-      break
     case 'Space':
       pause(!paused)
       break
@@ -786,9 +698,6 @@ window.addEventListener('keydown', (e) => {
       break
     case 'KeyG':
       el('gear').click()
-      break
-    case 'KeyP':
-      toggleGuide()
       break
     case 'KeyF':
       el('screen').click()
@@ -886,7 +795,6 @@ function readStick(dt: number) {
     brake: input.brake || pad.buttons[0].pressed,
   }
 }
-const fps = el('fps')
 // Adapt only the landscape, leaving the aircraft and instruments sharp.
 // Back off after recurring misses, then require sustained smooth flight
 // before trying a higher resolution again.
@@ -907,7 +815,6 @@ let sampleStart = 0
 let frames = 0
 function countFrame(now: number, drawing: boolean) {
   if (!drawing) {
-    if (sampleStart) fps.textContent = '0 FPS'
     frames = sampleStart = misses = stableSince = probeAt = late = 0
   } else if (!sampleStart) sampleStart = now
   else {
@@ -922,7 +829,6 @@ function countFrame(now: number, drawing: boolean) {
     const elapsed = now - sampleStart
     if (elapsed < 500) return
     const rate = (frames * 1000) / elapsed
-    fps.textContent = Math.round(rate) + ' FPS'
     if (rate < 59) {
       stableSince = 0
       misses++
@@ -953,7 +859,6 @@ function tick(now: number) {
   if (panel.open && mixing) updateAudio()
   if (!busy && !paused && !panel.open && flight.status !== 'crashed' && delta > 0) {
     stream()
-    advanceRain(delta)
     advanceChart()
     const steps = Math.ceil(delta * 120)
     const stick = readStick(delta)

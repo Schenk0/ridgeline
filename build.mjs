@@ -1,8 +1,8 @@
 import { transform } from 'esbuild'
 import { rolldown } from 'rolldown'
-import { parseSync } from 'rolldown/utils'
+import { model, encode, decode } from './scripts/pack.mjs'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { deflateSync, gzipSync } from 'node:zlib'
+import { gzipSync } from 'node:zlib'
 
 const limit = 500_000
 
@@ -19,40 +19,61 @@ function sizeRow(label, base, current) {
   return `| ${label} | ${before} | ${after} | ${sign}${change} | ${sign}${percent.toFixed(digits)}% |`
 }
 
-// Pack only the procedural graphics and sound module. Keep the application,
-// flight loop and UI inline. A blob URL lets the browser load the ES module
-// directly from memory, even when the game is opened from file://.
-function inlineAssets(output) {
-  const app = output.find(chunk => chunk.isEntry)
-  const assets = output.find(chunk => chunk.name === 'assets')
-  if (output.length !== 2 || assets?.imports.length !== 0 || app.imports.length !== 1 ||
-      app.imports[0] !== assets.fileName || output.some(chunk => chunk.dynamicImports.length)) {
-    throw Error('Expected one application and one self-contained asset module')
-  }
-  const [declaration] = parseSync(app.fileName, app.code).program.body
-  if (declaration.type !== 'ImportDeclaration') throw Error('Expected a static asset import')
-  const bindings = declaration.specifiers.map(spec => {
-    if (spec.type !== 'ImportSpecifier') throw Error('Expected named asset imports')
-    return spec.imported.name + ':' + spec.local.name
-  })
-  const data = deflateSync(assets.code, { level: 9 }).toString('base64')
-  return `async function loadAssets() {
-    const bytes = Uint8Array.from(atob("${data}"), c => c.charCodeAt(0))
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))
-    const url = URL.createObjectURL(new Blob([await new Response(stream).arrayBuffer()], {type:'text/javascript'}))
-    try { return await import(url) } finally { URL.revokeObjectURL(url) }
-  }
-  const {${bindings}} = await loadAssets().catch(error => {
-    document.getElementById('status').textContent = 'Could not load graphics and sound. ' + error.message
-    throw error
-  });
-  ` + app.code.slice(declaration.end)
+// The loading screen and module loader stay readable by the browser. Pack
+// the game module with its UI templates, shaders and procedural assets.
+async function pack(template, script, css, license) {
+  const start = template.indexOf('<canvas')
+  const end = template.indexOf('<div id="loading"')
+  if (start < 0 || end <= start) throw Error('Missing game or loading screen')
+  const ui = '<style>' + css + '</style>' + template.slice(start, end)
+  const source = Buffer.from(`document.body.insertAdjacentHTML("afterbegin",${JSON.stringify(ui)});\n` + script)
+  const packed = encode(Buffer.from(source))
+  if (!source.equals(decode(packed.toString('latin1'), source.length))) throw Error('Game module round trip failed')
+  // Free all the model tables before generating a planet. Decoding in a
+  // worker also keeps the loading screen responsive on slower devices.
+  const worker = await transform(`
+    ${model}
+    ${decode}
+    onmessage = e => {
+      const bytes = decode(e.data, ${source.length})
+      postMessage(bytes, [bytes.buffer])
+    }`, { minify: true, target: 'es2022' })
+  const loader = await transform(`
+    const url = source => URL.createObjectURL(new Blob([source], {type:'text/javascript'}))
+    async function start() {
+      const src = url(${JSON.stringify(worker.code)})
+      const worker = new Worker(src)
+      const bytes = await new Promise((resolve, reject) => {
+        worker.onmessage = e => resolve(e.data)
+        worker.onerror = reject
+        worker.postMessage(document.getElementById('payload').textContent)
+      })
+      worker.terminate()
+      URL.revokeObjectURL(src)
+      let hash = 0
+      for (const byte of bytes) hash = Math.imul(hash, 31) + byte | 0
+      if (hash !== ${source.reduce((n, b) => Math.imul(n, 31) + b | 0, 0)}) throw Error('Damaged game data')
+      document.getElementById('boot').remove()
+      const module = url(bytes)
+      try { await import(module) } finally { URL.revokeObjectURL(module) }
+    }
+    start().catch(error => document.getElementById('status').textContent = error.message || 'Could not load game')
+  `, { minify: true, target: 'es2022' })
+  const shell = (template.slice(0, start) + template.slice(end))
+    .replace('UTF-8', 'windows-1252')
+    .replace('<link rel="stylesheet" href="/src/style.css" />',
+      '<style id="boot">body{background:#101618;color:white;text-align:center;padding-top:35vh;font:15px Arial}</style>')
+    .replace('<script type="module" src="/src/main.ts"></script>', () =>
+      `<script type="application/octet-stream" id="payload">${packed.toString('latin1')}</script>
+       <script type="module">/* gl-matrix\n${license} */${loader.code}</script>`)
+  return Buffer.from(shell.replace('…', '...'), 'latin1')
 }
 
+const benchmark = process.argv.includes('--benchmark')
 async function standalone(template, entry, stylesheet, banner) {
-  const game = entry === 'src/main.ts'
   const bundle = await rolldown({
     input: entry,
+    transform: { define: { __BENCHMARK__: String(benchmark) } },
     platform: 'browser',
     plugins: [{
       name: 'strip-shader-comments',
@@ -62,27 +83,26 @@ async function standalone(template, entry, stylesheet, banner) {
       },
     }],
   })
-  const { output } = await bundle.generate({
-    format: 'es',
-    minify: true,
-    codeSplitting: game && {
-      groups: [{ name: 'assets', test: /\/(renderer|globe|sounds)\.ts$/, includeDependenciesRecursively: true }],
-    },
-  })
+  const { output: [chunk] } = await bundle.generate({ format: 'es', minify: true, codeSplitting: false })
   await bundle.close()
-  const script = game ? inlineAssets(output) : output[0].code
+  const script = chunk.code
+  if (!benchmark && Object.keys(chunk.modules).some(path => path.endsWith('/scripts/guide.ts') && chunk.modules[path].renderedLength)) {
+    throw Error('Benchmark controller included in the published game')
+  }
   if (/<\/script/i.test(script)) throw Error('Unexpected closing script tag')
   const { code: css } = await transform(await readFile(stylesheet, 'utf8'), { loader: 'css', minify: true })
-  const html = template.replace(/^ +/gm, '')
+  template = template.replace(/^ +/gm, '')
+  if (benchmark) template = template.replace('<head>', '<head><meta name="benchmark">')
+  const html = template
     .replace(`<link rel="stylesheet" href="/${stylesheet}" />`, () => `<style>${css}</style>`)
     .replace(
       `<script type="module" src="/${entry}"></script>`,
-      () => '<script type="module">' + (banner ?? '') + script + '</script>',
+      () => '<script type="module">' + (banner ? '/* gl-matrix\n' + banner + ' */' : '') + script + '</script>',
     )
   if (/<link (?!rel="icon" href="data:image\/svg\+xml,)|<script [^>]*src=/.test(html)) {
     throw Error(`Expected a standalone HTML file for ${entry}`)
   }
-  return html
+  return banner && !benchmark ? pack(template, script, css, banner) : html
 }
 
 async function writeStandalone(path, html) {
@@ -96,8 +116,13 @@ const license = await readFile('node_modules/gl-matrix/LICENSE.md', 'utf8')
 const favicon = await readFile('src/favicon.svg', 'utf8')
 const game = (await readFile('index.html', 'utf8'))
   .replace('href="/src/favicon.svg"', `href="data:image/svg+xml,${encodeURIComponent(favicon)}"`)
-const html = await standalone(game, 'src/main.ts', 'src/style.css', '/* gl-matrix\n' + license + ' */')
+const html = await standalone(game, 'src/main.ts', 'src/style.css', license)
 const bytes = Buffer.byteLength(html)
+if (benchmark) {
+  await mkdir('dist', { recursive: true })
+  await writeStandalone('dist/Benchmark.html', html)
+  process.exit(0)
+}
 const { RIDGELINE_BASE_HTML, GITHUB_STEP_SUMMARY, GITHUB_OUTPUT } = process.env
 if (RIDGELINE_BASE_HTML && GITHUB_STEP_SUMMARY) {
   const base = await readFile(RIDGELINE_BASE_HTML)

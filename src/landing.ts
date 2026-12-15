@@ -3,10 +3,9 @@ import { gravity, profiles } from './aerodynamics.ts'
 import { clamp } from './noise.ts'
 import { hitsBuilding } from './airportBuildings.ts'
 import { hitsTree } from './forest.ts'
-import { localPoint, runwayNumber, type Airport } from './airports.ts'
+import { localPoint, type Airport } from './airports.ts'
 import type { Flight } from './flight.ts'
 import { frozenWater, sample, surface, type World } from './terrain.ts'
-import { speedKmh } from './units.ts'
 
 // Wheel locations in the aircraft mesh, measured forward and right in metres.
 // The bush plane rides on a smaller tailwheel instead of a nosewheel.
@@ -70,9 +69,8 @@ export function contact(world: World, f: Flight, site?: Airport) {
     y: f.y,
     z: f.z,
   }
-  let water = false, ice = false
+  let water = false
   let priority = -1
-  let rotation = 0
   let obstacle: 'Tree strike' | 'Building strike' | undefined
   function probe(name: Part, ahead: number, right: number, up: number) {
     if (obstacle) return
@@ -103,12 +101,6 @@ export function contact(world: World, f: Flight, site?: Airport) {
     point.y = obstacle ? y : floor
     point.z = z
     water = !obstacle && wet
-    ice = !obstacle && frozen
-    // Downward component of the point's velocity as the airframe rotates.
-    rotation =
-      (right * f.rollRate - ahead * f.pitchRate) * f.up[1] -
-      (ahead * f.yawRate + up * f.rollRate) * f.right[1] +
-      (up * f.pitchRate + right * f.yawRate) * f.forward[1]
   }
   if (leg > 0) {
     probe('Wheel', main, -halfTrack, -leg)
@@ -120,50 +112,11 @@ export function contact(world: World, f: Flight, site?: Airport) {
     if (right) probe(name, ahead, -right, up)
   }
 
-  // Measure slope in horizontal heading axes, even when the aircraft is inverted.
-  const sin = Math.sin(f.heading),
-    cos = Math.cos(f.heading)
-  const ground = (ahead: number, right = 0) =>
-    surface(world, f.x + ahead * sin + right * cos, f.z - ahead * cos + right * sin)
-  const span = Math.abs(third - main)
-  const cross = (ground(main, halfTrack) - ground(main, -halfTrack)) / (2 * halfTrack)
-  const grade = (ground(span) - ground(-span)) / (2 * span)
-  const normal = Math.hypot(1, grade, cross)
-  const pitch = Math.atan(grade)
-  const bank = -Math.atan(cross * Math.cos(pitch))
-  const alongSpeed = f.speed * (f.track[0] * sin - f.track[2] * cos)
-  const acrossSpeed = f.speed * (f.track[0] * cos + f.track[2] * sin)
-  const sink = Math.max(0, (alongSpeed * grade + acrossSpeed * cross - f.climb + rotation) / normal)
-  return { height, ...point, water, ice, obstacle, pitch, bank, sink, acrossSpeed, tires }
+  return { height, ...point, water, obstacle, tires }
 }
 
 const gearLimit = 5.5
 const rate = (speed: number) => speed.toFixed(1) + ' m/s'
-
-// A slope under the approach path can give a false sink-rate warning.
-// When lined up and clear of the ground, reference the runway instead.
-export function finalApproach(f: Flight, site: Airport) {
-  const { across, aft } = localPoint(site, f.x + f.originX, f.z + f.originZ)
-  const distance = Math.abs(aft) - site.halfLength
-  if (distance <= 0 || distance > 1600 || Math.abs(across) > site.halfWidth + 0.12 * distance) return
-  if (Math.cos(f.heading - site.heading) * Math.sign(aft) < 0.94) return
-  if (f.speed > f.landingSpeed) return 'Slow to ' + speedKmh(f.landingSpeed) + ' km/h'
-  if (f.climb < -3.2) return 'Reduce descent · ' + rate(-f.climb)
-  const number = String(runwayNumber(site, aft < 0)).padStart(2, '0')
-  return site.name + ' · RWY ' + number + ' · ' + Math.ceil(distance) + ' m'
-}
-
-export function landingHint(f: Flight, surface: ReturnType<typeof contact>) {
-  if (surface.water) return 'Water below'
-  if (Math.hypot(surface.pitch, surface.bank) > 0.27) return 'Steep ground'
-  if (Math.abs(surface.acrossSpeed) > 8) return 'Align with the flight path'
-  if (surface.sink > 3.2) return 'Reduce descent · ' + rate(surface.sink)
-  if (surface.part === 'Wing' || Math.abs(f.bank - surface.bank) > 0.16) return 'Level the wings'
-  if (f.pitch - surface.pitch < -0.1) return 'Raise the nose'
-  if (surface.part === 'Tail' || f.pitch - surface.pitch > 0.28) return 'Lower the nose'
-  if (f.speed > f.landingSpeed) return 'Slow to ' + speedKmh(f.landingSpeed) + ' km/h'
-  return surface.ice ? 'Ice below · Low grip' : 'Gentle approach'
-}
 
 const normal = vec3.create()
 const along = vec3.create()

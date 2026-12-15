@@ -28,6 +28,9 @@ precision highp int;
 uniform highp sampler2D stoneMap;
 uniform mat4 vp;
 uniform vec3 eye;
+// Retain the original fog branch at WebGL's default false. Folding it out
+// alters GPU rounding on distant terrain even in ordinary flight.
+uniform bool survey;
 uniform vec2 origin;
 ${curvatureGLSL}
 uniform vec2 horizon;
@@ -190,6 +193,7 @@ vec3 fog(vec3 col,vec3 p){
   vec3 offset=curved(p)-eye;
   float d=length(offset);
   vec3 ray=offset/d;
+  if(survey)d*=.46;
   float haze=exp(-d*.000077*exp(-max(0.,eye.y+p.y)*.000105));
   col=mix(vec3(.334,.516,.711),col,haze);
   float mist=exp(-max(0.,p.y)/530.)*smoothstep(600.,6900.,d);
@@ -973,7 +977,7 @@ void main(){
     vec3 tint=discrete && cellCentered?ramp[int(round(axis))]:mix(ramp[idx],ramp[idx+1],axis-float(idx));
     // Keep relief legible at intermediate opacity. Full strength shows raw colors.
     float shade=mix(.62+max(0.,dot(normal,sun))*.45,1.,smoothstep(.85,1.,opacity));
-    vec3 dataColor=mix(tint*shade,air(normalize(pos-eye)),smoothstep(4200.,10500.,distanceToEye));
+    vec3 dataColor=mix(tint*shade,air(normalize(pos-eye)),smoothstep(4200.,10500.,survey?range:distanceToEye));
     shaded=mix(shaded,dataColor,opacity);
   }
   if(range>7600.)shaded=mix(shaded,skyline(pos),smoothstep(7600.,9900.,range));

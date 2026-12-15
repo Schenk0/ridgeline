@@ -122,12 +122,8 @@ export function planetAirports({ planet, frame }: Atlas) {
   return { at, prepare, nearby, nearest }
 }
 
-const courses = new WeakMap<Planet, Vector[]>()
-
 // Prefer a long, gently bending river with high walls and vegetated banks.
-function valley(planet: Planet) {
-  const cached = courses.get(planet)
-  if (cached) return cached
+function valley(planet: Planet, count: number) {
   const { grid, height, flow, relief, receiver, lakeDepth, moisture } = planet
   let start = 0, best = -1
   for (let i = 0; i < height.length; i++) {
@@ -142,7 +138,7 @@ function valley(planet: Planet) {
       reaches++
       j = next
     }
-    // Leave enough river ahead to follow past the first waypoint.
+    // Leave a visible stretch of river ahead.
     if (reaches < 2) continue
     score *= flow[i] ** 0.25 * (reachLength(grid, i, j) / length) ** 4
     if (score > best) {
@@ -152,20 +148,19 @@ function valley(planet: Planet) {
   }
   const axis = channelProjection(planet, mainTributaries(planet), receiver, [1, 0, 0, 0, 1, 0, 0, 0, 1])
   const path: Vector[] = []
-  for (let i = start; i >= 0 && path.length < 16; i = receiver[i]) {
+  for (let i = start; i >= 0 && path.length < count; i = receiver[i]) {
     path.push([axis(i, 0), axis(i, 3), axis(i, 6)])
   }
-  courses.set(planet, path)
   return path
 }
 
 export function valleyCourse({ planet, frame }: Atlas) {
-  return valley(planet).slice(1).map((p) => project(frame, p))
+  return valley(planet, 16).slice(1).map((p) => project(frame, p))
 }
 
 export function startingFrame(planet: Planet, start: Start) {
   if (start === 'valley') {
-    const [origin, next] = valley(planet)
+    const [origin, next] = valley(planet, 2)
     const frame = frameAt(origin)
     if (!next) return frame
     const { x, z } = project(frame, next)

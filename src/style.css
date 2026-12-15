@@ -48,8 +48,7 @@ footer,
 .row,
 nav,
 h1,
-.actions,
-#auto {
+.actions {
   display: flex;
   align-items: center;
 }
@@ -152,48 +151,10 @@ button svg {
 #runways {
   font-size: 12px;
 }
-#guide {
-  position: absolute;
-  right: 0;
-  bottom: max(var(--map-size) + 36px, var(--dial) * 0.6);
-  width: min(28vw, 270px);
-  text-align: right;
-}
-#auto {
-  gap: 6px;
-  margin-left: auto;
-  font-size: 15px;
-  font-weight: 600;
-  min-height: 35px;
-}
-#auto svg {
-  width: 17px;
-  height: 17px;
-  stroke: var(--sun);
-  fill: var(--sun);
-}
 input[type='checkbox'] {
   width: 17px;
   height: 17px;
   accent-color: var(--sun);
-}
-#weather {
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-#takeoff,
-#hint {
-  font-size: 13px;
-  font-weight: 500;
-}
-#takeoff {
-  margin-top: 5px;
-}
-#takeoff kbd:first-child {
-  width: 40px;
-}
-#hud[hidden] ~ #fps {
-  display: none;
 }
 kbd {
   font:
@@ -208,20 +169,6 @@ kbd {
   place-items: center;
   width: 20px;
   height: 20px;
-}
-#fps {
-  position: fixed;
-  pointer-events: none;
-  right: var(--edge);
-  width: var(--map-size);
-  text-align: center;
-  bottom: calc(var(--footer) + var(--map-size) + 8px);
-  font-size: 13px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  text-shadow:
-    0 1px 3px #000,
-    0 0 7px #000b;
 }
 #open-map {
   margin-left: auto;
@@ -247,9 +194,6 @@ kbd {
 #map {
   width: var(--map-size);
   border-radius: 50%;
-}
-.touch {
-  display: none;
 }
 #resume,
 #panel,
@@ -398,14 +342,6 @@ progress {
   accent-color: var(--sun);
   width: 210px;
   height: 6px;
-}
-@media (pointer: coarse) {
-  .desktop {
-    display: none;
-  }
-  .touch {
-    display: inline;
-  }
 }
 #attitude {
   bottom: calc(max(20px, env(safe-area-inset-bottom)) - var(--footer));
@@ -602,13 +538,6 @@ progress {
   :root {
     --footer: max(16px, env(safe-area-inset-bottom));
   }
-  #auto {
-    padding: 0;
-    font-size: 13px;
-  }
-  #hint {
-    font-size: 12px;
-  }
 }
 @media (max-height: 500px) and (min-width: 630px) {
   #compass {
@@ -624,13 +553,6 @@ progress {
     --footer: 8px;
     --map-size: 82px;
   }
-  #hint {
-    display: none;
-  }
-}
-#notice {
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
 }
 #crash {
   position: fixed;
@@ -670,30 +592,10 @@ progress {
   :root {
     --map-size: 82px;
   }
-  #guide {
-    width: 24vw;
-  }
-  #notice,
-  #takeoff {
-    font-size: 11px;
-  }
 }
 @media (max-width: 600px) {
   #open-map {
     bottom: 140px;
-  }
-  #fps {
-    bottom: calc(var(--footer) + 140px + var(--map-size) + 8px);
-  }
-  #guide {
-    left: 0;
-    bottom: 140px;
-    width: calc(100% - var(--map-size) - 12px);
-    text-align: left;
-  }
-  #auto,
-  #guide #brake {
-    margin-left: 0;
   }
 }
 @media (max-width: 390px) {
@@ -703,13 +605,19 @@ progress {
 }
 
 #brake {
-  margin: 0 0 4px auto;
+  position: absolute;
+  bottom: 0;
+  right: calc(var(--map-size) + 10px);
+  padding: 8px;
   min-height: 36px;
   color: #161616;
   background: var(--sun);
   text-shadow: none;
   font-weight: 600;
   touch-action: none;
+}
+@media (max-width: 600px) {
+  #brake { bottom: 140px; }
 }
 #brake:active {
   background: #ffdf92;

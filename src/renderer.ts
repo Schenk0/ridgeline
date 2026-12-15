@@ -379,7 +379,7 @@ export function renderer(gl: WebGL2RenderingContext) {
           for (let b = (z + j) * 16 - 1; b <= (z + j + 1) * 16 + 1; b++)
             for (let a = (x + i) * 16 - 1; a <= (x + i + 1) * 16 + 1; a++) {
               const index = (b & (N - 1)) * N + (a & (N - 1))
-              high = Math.max(high, world.initial[index], world.eroded[index], world.water[index])
+              high = Math.max(high, world.initial[index], world.h[index], world.water[index])
             }
           peaks[k] = high + 80
         }
@@ -454,8 +454,8 @@ export function renderer(gl: WebGL2RenderingContext) {
             for (let row = bz * 16 - 1; row <= bz * 16 + 17; row++)
               for (let col = bx * 16 - 1; col <= bx * 16 + 17; col++) {
                 const k = (col & (N - 1)) + (row & (N - 1)) * N
-                low = Math.min(low, world.initial[k], world.eroded[k])
-                high = Math.max(high, world.initial[k], world.eroded[k])
+                low = Math.min(low, world.initial[k], world.h[k])
+                high = Math.max(high, world.initial[k], world.h[k])
               }
             groves.push({ x: (bx + .5) * blockSize, z: (bz + .5) * blockSize,
               low: low - 100, high: high + 120, end: total / 4 })
@@ -857,9 +857,9 @@ export function renderer(gl: WebGL2RenderingContext) {
         j += height
       }
     },
-    updateLayer(index: number, world: World, area: Region, live = false) {
+    updateLayer(index: number, world: World, area: Region) {
       const layer = layers[index - 1]
-      if (!layer?.data || (live && !layer.dynamic)) return
+      if (!layer?.data) return
       const factor = layer.cells ? 2 : 1
       const pixels = layer.data(world, area, layerPixels)
       patch(6, pixels, area, N * factor, gl.RED, factor)

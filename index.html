@@ -114,25 +114,9 @@
             <span id="g-load"></span>
           </div>
         </section>
-        <div id="guide">
-          <div id="weather" hidden></div>
-          <button id="auto" title="Toggle guided flight (P)" aria-keyshortcuts="P">
-            <svg viewBox="0 0 20 20"><path d="m3 16 7-13 7 13-7-3z" /></svg
-            ><span id="mode">Guided flight</span>
-          </button>
-          <button hidden id="brake">Hold to brake</button>
-          <div id="notice"></div>
-          <div id="takeoff" hidden>
-            <span class="desktop"><kbd>Shift</kbd> throttle up · <kbd>S</kbd> pull back</span>
-            <span class="touch">Drag THR right to add power</span>
-          </div>
-          <div id="hint">
-            <span class="desktop"
-              ><span id="flight-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to fly · <span id="mouse-hint"></span></span
-              ><span id="cinematic-hint" hidden>Cinematic · <kbd>V</kbd>&nbsp;chase · <kbd>H</kbd>&nbsp;hide HUD</span></span
-            ><span class="touch">Drag to fly</span>
-          </div>
-        </div>
+        <button id="brake" hidden aria-label="Hold to brake" title="Hold to brake">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M5 4a11 11 0 0 0 0 16M19 4a11 11 0 0 1 0 16M12 8v5m0 2v1"/></svg>
+        </button>
         <button id="open-map" aria-label="Open terrain map" aria-keyshortcuts="M" aria-haspopup="dialog" title="Terrain map (M)">
           <canvas id="map" width="320" height="320"></canvas>
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -141,7 +125,6 @@
         </button>
       </footer>
     </main>
-    <span id="fps" aria-label="Frames per second">0 FPS</span>
     <section id="crash" hidden role="alert">
       <h2>Flight ended</h2>
       <p id="reason"></p>
@@ -221,9 +204,6 @@
         <label for="erosion">Hydraulic erosion</label><output id="rainfall" for="erosion"></output>
       </div>
       <input id="erosion" type="range" min="0" max="400000" step="10000" />
-      <label class="row" for="live"
-        >Play erosion during flight<input type="checkbox" id="live"
-      /></label>
       <div class="actions">
         <button id="random">Random seed</button><button id="apply">Generate terrain</button>
       </div>
@@ -251,16 +231,12 @@
         <dd>B · Num 0</dd>
         <dt>Landing gear (jets)</dt>
         <dd>G</dd>
-        <dt>Nearest airport approach</dt>
-        <dd>L</dd>
         <dt>Mute / unmute</dt>
         <dd>T</dd>
         <dt>Cycle cameras</dt>
         <dd>V</dd>
         <dt>Full screen</dt>
         <dd>F</dd>
-        <dt>Guided flight</dt>
-        <dd>P</dd>
         <dt>Toggle overlay</dt>
         <dd>O</dd>
         <dt>Previous / next overlay</dt>
@@ -282,7 +258,6 @@
         without banking. Look around with the mouse or right stick and release to recenter.
       </p>
       <p>Gamepad · Left stick to fly, bumpers for rudder, triggers for throttle.</p>
-      <p id="landing-help"></p>
       <button id="restart">Restart flight</button>
     </dialog>
     <dialog id="orbit" aria-label="3D map">
@@ -327,7 +302,6 @@
         <div class="map-actions">
           <button id="orbit-waypoint">Set waypoint</button>
           <button id="clear-waypoint">Clear waypoint</button>
-          <button id="orbit-approach" title="Practice landing at the nearest suitable airport (L)">Practice landing</button>
           <button id="orbit-fly">Fly here</button>
         </div>
       </div>

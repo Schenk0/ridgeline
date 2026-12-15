@@ -37,17 +37,15 @@ type Layer = {
   labels: string[]
   categories?: boolean
 } & (
-  | { field: string; data?: never; cells?: never; dynamic?: never }
+  | { field: string; data?: never; cells?: never }
   | {
       field?: never
       data: (world: World, area?: Region, pixels?: Uint8Array) => Uint8Array
       cells?: boolean
-      dynamic?: boolean
     }
 )
 
-// Update the same pixels as the heightfield, including while rainfall is
-// changing the surface. The initial selection populates the entire layer.
+// Fill the whole layer on selection, then only newly streamed pages.
 function raster(sample: (w: World, i: number, x: number, z: number) => number) {
   return (world: World, area = full, values: Uint8Array = new Uint8Array(N * N)) => {
     for (let z = area.z; z < area.z + area.height; z++)
@@ -121,7 +119,6 @@ export const layers: Layer[] = [
     labels: Object.keys(biomes),
     categories: true,
     data: biomeMap,
-    dynamic: true,
   },
   {
     group: 'Vegetation',
@@ -174,7 +171,6 @@ export const layers: Layer[] = [
     name: 'Erosion & deposition',
     colors: change,
     labels: ['−40 m', '0', '+40 m'],
-    dynamic: true,
     data: raster((w, i) => clamp(0.5 + (w.h[i] - w.initial[i]) / 80)),
   },
   {
