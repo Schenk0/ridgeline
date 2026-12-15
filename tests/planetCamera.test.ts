@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { closest, orbitalSpan, pointerOffset, rad, viewingAngles } from '../src/planetCamera.ts'
+import { closest, orbitalSpan, pointerOffset, rad, viewingAngles, zoomCenter } from '../src/planetCamera.ts'
+import { orientation, unproject } from '../src/globe.ts'
 import { radius } from '../src/sphere.ts'
 
 test('ordinary zoom tilts continuously to eye level while the map stays overhead', () => {
@@ -28,4 +29,16 @@ test('zoom offsets rotate with the camera and stay finite above the horizon', ()
   assert.ok(Math.abs(across) < 1e-10)
   const ground = viewingAngles(closest, true, 12, Math.PI)
   assert.equal(Math.hypot(...pointerOffset(.2, .4, closest, ground)), 0)
+})
+
+test('the point under the cursor survives a tilted descent across the date line', () => {
+  const x = .23, y = -.12, heading = .4
+  const point = (lon: number, lat: number, span: number) =>
+    unproject(orientation(lon, lat), ...pointerOffset(x, y, span, viewingAngles(span, true, 0, heading)))!
+  const start = Math.PI - .01
+  const before = point(start, .65, orbitalSpan)
+  const { lon, lat } = zoomCenter(start, .65, orbitalSpan, 10500, x, y, true, 0, heading)
+  assert.ok(lon < 0)
+  const after = point(lon, lat, 10500)
+  before.forEach((v, i) => assert.ok(Math.abs(v - after[i]) < 1e-10))
 })

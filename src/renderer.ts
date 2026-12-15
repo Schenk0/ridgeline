@@ -2,8 +2,6 @@ import { runwayNumber } from './airports.ts'
 import { airportBuildings } from './airportBuildings.ts'
 import { direction, radiusM, transport, type Atlas } from './chart.ts'
 import { planetFields } from './planetTerrain.ts'
-import { surveyFov, type SurveyCamera } from './survey.ts'
-import type { MapCamera } from './map.ts'
 import { makeStone, resolution } from './material.ts'
 import { FlightCamera, pilotSeat, type CameraMode } from './camera.ts'
 import { layers, palette } from './overlays.ts'
@@ -17,7 +15,6 @@ import { leafLayers, leafSize, treeMesh } from './canopy.ts'
 import {
   cell,
   N,
-  pages,
   random,
   sample,
   size,
@@ -142,7 +139,6 @@ export function renderer(gl: WebGL2RenderingContext) {
       p,
       vp: gl.getUniformLocation(p, 'vp'),
       eye: gl.getUniformLocation(p, 'eye'),
-      survey: gl.getUniformLocation(p, 'survey'),
       altitude: gl.getUniformLocation(p, 'altitude'),
       gridScale: gl.getUniformLocation(p, 'gridScale'),
       origin: gl.getUniformLocation(p, 'origin'),
@@ -765,63 +761,12 @@ export function renderer(gl: WebGL2RenderingContext) {
     gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
   }
   let marker: WebGLSync | null = null
-  // Allocate the map pass only when opened. It shares the flight textures
-  // and needs just one extra byte per page to mask pending replacements.
-  function prepareMap() {
-    const map = program(shader.presentVert, shader.mapFrag)
-    const area = gl.getUniformLocation(map.p, 'mapArea')
-    const ready = new Uint8Array(pages * pages)
-    texture(13, gl.NEAREST)
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, pages, pages)
-    gl.useProgram(map.p)
-    gl.uniform1i(gl.getUniformLocation(map.p, 'resident'), 13)
-    gl.uniform1i(map.climate, 3)
-    gl.uniform1i(map.geography, 11)
-    gl.uniform1i(map.shadows, 5)
-    return (view: MapCamera, w: World) => {
-      const { x, z, width, height, metresPerPixel } = view
-      const cx = Math.round(x / (tile * cell)),
-        cz = Math.round(z / (tile * cell))
-      for (let i = 0; i < ready.length; i++) {
-        const page = w.slots[i]
-        ready[i] =
-          page &&
-          page.x >= cx - pages / 2 &&
-          page.x < cx + pages / 2 &&
-          page.z >= cz - pages / 2 &&
-          page.z < cz + pages / 2
-            ? 255
-            : 0
-      }
-      gl.activeTexture(gl.TEXTURE13)
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pages, pages, gl.RED, gl.UNSIGNED_BYTE, ready)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
-      gl.bindVertexArray(null)
-      gl.useProgram(map.p)
-      gl.uniform2f(map.viewport, gl.drawingBufferWidth, gl.drawingBufferHeight)
-      gl.uniform4f(area, wrap(x), wrap(z), width * metresPerPixel, -height * metresPerPixel)
-      const ox = x - wrap(x),
-        oz = z - wrap(z)
-      prepareFields(w, x, z, ox, oz)
-      gl.uniform2f(map.origin, ox, oz)
-      if (w.atlas) gl.uniformMatrix3fv(map.chartFrame, false, w.atlas.frame)
-      gl.uniform1ui(map.seed, w.seed)
-      gl.uniform4fv(map.fields, fields)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
-    }
-  }
-  let drawMap: ReturnType<typeof prepareMap> | undefined
   gl.enable(gl.DEPTH_TEST)
   gl.depthFunc(gl.LEQUAL)
   return {
     camera,
     trails,
     vp,
-    map(view: MapCamera, world: World) {
-      drawMap ??= prepareMap()
-      drawMap(view, world)
-    },
     // Check an older frame without ever waiting on the GPU. Animation
     // callbacks can stay at 60 Hz while the command queue grows behind them.
     gpuBehind() {
@@ -957,7 +902,6 @@ export function renderer(gl: WebGL2RenderingContext) {
       time: number,
       world: World,
       impactTime: number,
-      survey?: SurveyCamera,
       economy = false,
     ) {
       const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight
@@ -965,25 +909,22 @@ export function renderer(gl: WebGL2RenderingContext) {
       const jet = f.kind !== 'cub'
       const fov = Math.max(0.94 + speed * (jet ? 0.32 : 0.12), 2 * Math.atan(0.65 / aspect))
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
-      const crash = survey ? undefined : f.impact
+      const crash = f.impact
       const splash = crash?.effect === 'splash'
       if (!jet && !crash) bladeAngle = spinPropeller(bladeAngle, f.power, Math.max(0, time - lastTime))
       lastTime = time
       if (crash) mode = 'chase'
-      if (survey) survey.update(world, eye, view)
-      else camera.update(f, mode, time, world, impactTime)
+      camera.update(f, mode, time, world, impactTime)
       mat4.perspective(
         projection,
-        survey
-          ? surveyFov
-          : mode === 'cinematic'
-            ? 2 * Math.atan(Math.tan(camera.flybyFov / 2) / Math.min(1, aspect))
-            : fov,
+        mode === 'cinematic'
+          ? 2 * Math.atan(Math.tan(camera.flybyFov / 2) / Math.min(1, aspect))
+          : fov,
         aspect,
-        survey ? Math.min(1.1, 0.055 * survey.distance) : 1.1,
+        1.1,
         240000,
       )
-      const { originX, originZ } = survey ?? f
+      const { originX, originZ } = f
       const x = eye[0] + originX, z = eye[2] + originZ
       const sites = prepareFields(world, x, z, originX, originZ)
       const frame = world.atlas?.frame
@@ -997,7 +938,6 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniformMatrix4fv(program.vp, false, vp)
         gl.uniform3fv(program.eye, eye)
         gl.uniform2f(program.origin, originX, originZ)
-        gl.uniform1i(program.survey, Number(!!survey))
         gl.uniform1f(program.time, time)
         gl.uniform1i(program.grain, 1)
         gl.uniform1i(program.distant, 7)
@@ -1020,22 +960,17 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniform1f(program.power, f.power)
         gl.uniform1f(program.jet, jet ? (f.kind === 'raptor' ? 1 : 1.55) : 0)
         const center = crash ?? f
-        gl.uniform4f(program.aircraftPos, center.x, survey ? -1e6 : center.y, center.z, f.heading)
+        gl.uniform4f(program.aircraftPos, center.x, center.y, center.z, f.heading)
       }
       const distance = clearance(world)
       // Above three metres of travel per frame, concentrate fine triangles
       // closer to the jet. The outer mountain rings keep their full density.
-      const fast = !survey && f.speed >= 180
+      const fast = f.speed >= 180
       const treeRange = economy ? 0.4 : fast ? 0.5 : 1
       // Skip sub-metre rings that would pass under the jet in one frame.
       // Ease back into them near the ground or when slowing for landing.
-      const motion = survey ? 0 : Math.min(360, 1.5 * f.agl, (f.speed - 110) * 0.85)
-      // Looking across a lake from a mountainside, the ground under the
-      // camera can belong to a different watershed from the water in view.
-      const mirrorLevel =
-        survey && survey.elevation <= sample(world.water, survey.x, survey.z) + 1
-          ? survey.elevation
-          : sample(world.water, eye[0], eye[2])
+      const motion = Math.min(360, 1.5 * f.agl, (f.speed - 110) * 0.85)
+      const mirrorLevel = sample(world.water, eye[0], eye[2])
       function landscape(mirror: boolean) {
         gl.clear(gl.DEPTH_BUFFER_BIT)
         mat4.multiply(vp, projection, view)
@@ -1106,7 +1041,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.bindVertexArray(rockMesh)
         gl.drawElementsInstanced(gl.TRIANGLES, faces.length, gl.UNSIGNED_BYTE, 0, 128 * 128)
       }
-      if (survey ? distance < 44 : f.agl < 64) {
+      if (f.agl < 64) {
         use(cover)
         gl.bindVertexArray(grassMesh)
         gl.drawElementsInstanced(gl.TRIANGLES, blades.length, gl.UNSIGNED_BYTE, 0, 128 * 128 * 2)
@@ -1152,7 +1087,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.disable(gl.BLEND)
       }
       const aircraft = planes[f.kind]
-      if (mode === 'pilot' && !survey) {
+      if (mode === 'pilot') {
         // A separate depth range keeps the nearby cabin and the distant terrain precise.
         gl.clear(gl.DEPTH_BUFFER_BIT)
         mat4.copy(mvp, view)
@@ -1175,7 +1110,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniform1f(plane.jet, 0)
         aircraft.drawCockpit()
       }
-      if (crash || mode === 'pilot' || survey) {
+      if (crash || mode === 'pilot') {
         background()
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
         return

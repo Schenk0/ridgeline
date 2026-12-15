@@ -3,8 +3,8 @@ import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, li
 import { iceCover } from './ice.ts'
 import { channelProjection } from './riverSurface.ts'
 import { contact, generatePlanet, rock, rockTypes, type Planet, type Vector } from './geology.ts'
-import { globe, moistureKey, orientation, originsKey, unproject } from './globe.ts'
-import { closest, detailOpacity, orbitalSpan, pitchFor, pointerOffset, rad, viewingAngles } from './planetCamera.ts'
+import { globe, layerKeys, orientation, unproject } from './globe.ts'
+import { closest, detailOpacity, orbitalSpan, pitchFor, rad, viewingAngles, zoomCenter } from './planetCamera.ts'
 import { clamp, smooth } from './noise.ts'
 import { cellAt, radius } from './sphere.ts'
 
@@ -70,19 +70,6 @@ const explanations = [
   'Long windward slopes climb to sharp crests. Smaller dunes cross the larger ridges as the sand thins toward the edge of the basin.',
   'Repeated eruptions built a cone around this vent. The crater cuts into the summit. Switch to Origins to trace the volcanic deposits.',
   'Cold air freezes the lake surface. Switch to Drainage to trace the streams that feed the lake.',
-]
-const keys = [
-  [],
-  [['#28649a', 'Ocean'], ['#57a268', 'Sea level'], ['#dbbf71', '1 km'], ['#bd6339', '2.5 km'], ['#fff', '5 km+']],
-  [],
-  [['#315f8a', 'Oceanic'], ['#e3a459', 'Continental']],
-  [['#38ceff', 'Sinking'], ['#71787c', 'Stable'], ['#ed502a', 'Uplift'], ['#ffe793', 'High uplift']],
-  [['#3892ac', 'Tributary'], ['#8eeeff', 'Major channel'], ['#307acf', 'Lake']],
-  ['#dfc483', '#ac87d1', '#dc7144', '#61c5b5', '#a4b8d7', '#dd93a8'].map((color, i) => [color, rockTypes[i]]),
-  [['#9bedff', 'Ice'], ['#d181fa', 'Weathering'], ['#3399ee', 'Rivers'], ['#efb849', 'Deposits']],
-  [['#23846a', '0 m'], ['#a4d75a', '60 m'], ['#e7b450', '200 m'], ['#d96139', '500 m'], ['#fff1e0', '1 km+']],
-  originsKey,
-  moistureKey,
 ]
 const loads = [['#efaf52', '0.1 km³+'], ['#ff7848', '1 km³+'], ['#fff0ac', '10 km³+']]
 const boundaries = [['#ff5440', 'Converging'], ['#38f0ff', 'Diverging'], ['#ffd138', 'Sliding']]
@@ -269,7 +256,7 @@ function updateLayers() {
   buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === visibleLayer())))
   stage.hidden = !before.checked
   sediment.disabled = before.checked
-  const key = [...keys[visibleLayer()], ...(faults.checked ? boundaries : [])]
+  const key = [...layerKeys[visibleLayer()], ...(faults.checked ? boundaries : [])]
   if (sediment.checked && !before.checked) key.push(...loads)
   document.getElementById('legend')!.replaceChildren(...key.map(([color, label]) => {
     const item = document.createElement('span'), line = document.createElement('i')
@@ -421,7 +408,7 @@ function draw(moving = false) {
   frame = orientation(camera.lon, camera.lat)
   const span = Math.max(width, height) * radius * 1000 / scale
   pose(span)
-  const opacity = before.checked ? 0 : detailOpacity(span, layer)
+  const opacity = before.checked || layer > 1 ? 0 : detailOpacity(span)
   displacement = in3D() ? (1 - opacity) / (radius * 1000) : 0
   local = opacity > 0
   const point: Vector | undefined = selected < 0 ? undefined : picked ?? [world.grid.x[selected], world.grid.y[selected], world.grid.z[selected]]
@@ -502,17 +489,10 @@ function zoom(factor: number, x = canvas.clientWidth / 2, y = canvas.clientHeigh
   if (camera.zoom === nextZoom) return
   const { clientWidth: width, clientHeight: height } = canvas
   const size = Math.max(width, height)
-  const offset = (span: number) => pointerOffset((x - width / 2) / size, (height / 2 - y) / size,
-    span, viewingAngles(span, in3D(), pitchOffset, heading))
-  // Use the live camera even if several wheel events arrive in one frame.
   const unit = zoomForSpan(1)
-  const p = unproject(orientation(camera.lon, camera.lat), ...offset(unit / camera.zoom))
-  const [u, v] = offset(unit / nextZoom)
-  if (p && u*u+v*v < 1 && (factor > 1 || camera.zoom >= 3)) {
-    const w = Math.sqrt(1 - u*u - v*v)
-    const lat = Math.asin(clamp(p[1] / Math.hypot(v, w), -1, 1)) - Math.atan2(v, w)
-    camera.lat = clamp(lat, -Math.PI / 2, Math.PI / 2)
-    camera.lon = Math.atan2(p[0], p[2]) - Math.atan2(u, w * Math.cos(camera.lat) - v * Math.sin(camera.lat))
+  if (factor > 1 || camera.zoom >= 3) {
+    Object.assign(camera, zoomCenter(camera.lon, camera.lat, unit / camera.zoom, unit / nextZoom,
+      (x - width / 2) / size, (height / 2 - y) / size, in3D(), pitchOffset, heading))
   }
   if (nextZoom > camera.zoom) pitchOffset *= smooth(closest, 290, unit / nextZoom)
   if (nextZoom <= zoomForSpan(orbitalSpan)) pitchOffset = heading = 0

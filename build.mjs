@@ -1,6 +1,8 @@
-import { build } from 'esbuild'
+import { transform } from 'esbuild'
+import { rolldown } from 'rolldown'
+import { parseSync } from 'rolldown/utils'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { gzipSync } from 'node:zlib'
+import { deflateSync, gzipSync } from 'node:zlib'
 
 const limit = 500_000
 
@@ -17,23 +19,65 @@ function sizeRow(label, base, current) {
   return `| ${label} | ${before} | ${after} | ${sign}${change} | ${sign}${percent.toFixed(digits)}% |`
 }
 
-async function standalone(template, entry, stylesheet, banner) {
-  const { outputFiles } = await build({
-    banner,
-    entryPoints: [entry],
-    bundle: true,
-    minify: true,
-    write: false,
-    format: 'iife',
-    target: 'es2022',
-    legalComments: 'inline',
+// Pack only the procedural graphics and sound module. Keep the application,
+// flight loop and UI inline. A blob URL lets the browser load the ES module
+// directly from memory, even when the game is opened from file://.
+function inlineAssets(output) {
+  const app = output.find(chunk => chunk.isEntry)
+  const assets = output.find(chunk => chunk.name === 'assets')
+  if (output.length !== 2 || assets?.imports.length !== 0 || app.imports.length !== 1 ||
+      app.imports[0] !== assets.fileName || output.some(chunk => chunk.dynamicImports.length)) {
+    throw Error('Expected one application and one self-contained asset module')
+  }
+  const [declaration] = parseSync(app.fileName, app.code).program.body
+  if (declaration.type !== 'ImportDeclaration') throw Error('Expected a static asset import')
+  const bindings = declaration.specifiers.map(spec => {
+    if (spec.type !== 'ImportSpecifier') throw Error('Expected named asset imports')
+    return spec.imported.name + ':' + spec.local.name
   })
-  const css = await readFile(stylesheet, 'utf8')
-  const html = template
+  const data = deflateSync(assets.code, { level: 9 }).toString('base64')
+  return `async function loadAssets() {
+    const bytes = Uint8Array.from(atob("${data}"), c => c.charCodeAt(0))
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))
+    const url = URL.createObjectURL(new Blob([await new Response(stream).arrayBuffer()], {type:'text/javascript'}))
+    try { return await import(url) } finally { URL.revokeObjectURL(url) }
+  }
+  const {${bindings}} = await loadAssets().catch(error => {
+    document.getElementById('status').textContent = 'Could not load graphics and sound. ' + error.message
+    throw error
+  });
+  ` + app.code.slice(declaration.end)
+}
+
+async function standalone(template, entry, stylesheet, banner) {
+  const game = entry === 'src/main.ts'
+  const bundle = await rolldown({
+    input: entry,
+    platform: 'browser',
+    plugins: [{
+      name: 'strip-shader-comments',
+      transform(code, id) {
+        // JavaScript minifiers leave line comments inside GLSL strings intact.
+        if (/\/(shaders|globe|landscape)\.ts$/.test(id)) return code.replace(/^ *\/\/.*$/gm, '')
+      },
+    }],
+  })
+  const { output } = await bundle.generate({
+    format: 'es',
+    minify: true,
+    codeSplitting: game && {
+      groups: [{ name: 'assets', test: /\/(renderer|globe|sounds)\.ts$/, includeDependenciesRecursively: true }],
+    },
+  })
+  await bundle.close()
+  const script = game ? inlineAssets(output) : output[0].code
+  if (/<\/script/i.test(script)) throw Error('Unexpected closing script tag')
+  const { code: css } = await transform(await readFile(stylesheet, 'utf8'), { loader: 'css', minify: true })
+  const html = template.replace(/^ +/gm, '')
     .replace(`<link rel="stylesheet" href="/${stylesheet}" />`, () => `<style>${css}</style>`)
     .replace(
       `<script type="module" src="/${entry}"></script>`,
-      () => '<script>' + outputFiles[0].text + '</script>',
+      () => '<script type="module">' + (banner ?? '') + script + '</script>',
     )
   if (/<link (?!rel="icon" href="data:image\/svg\+xml,)|<script [^>]*src=/.test(html)) {
     throw Error(`Expected a standalone HTML file for ${entry}`)
@@ -52,7 +96,7 @@ const license = await readFile('node_modules/gl-matrix/LICENSE.md', 'utf8')
 const favicon = await readFile('src/favicon.svg', 'utf8')
 const game = (await readFile('index.html', 'utf8'))
   .replace('href="/src/favicon.svg"', `href="data:image/svg+xml,${encodeURIComponent(favicon)}"`)
-const html = await standalone(game, 'src/main.ts', 'src/style.css', { js: '/* gl-matrix\n' + license + ' */' })
+const html = await standalone(game, 'src/main.ts', 'src/style.css', '/* gl-matrix\n' + license + ' */')
 const bytes = Buffer.byteLength(html)
 const { RIDGELINE_BASE_HTML, GITHUB_STEP_SUMMARY, GITHUB_OUTPUT } = process.env
 if (RIDGELINE_BASE_HTML && GITHUB_STEP_SUMMARY) {

@@ -38,6 +38,23 @@ export function pageRegion(page: Page): Region {
 }
 export type World = ReturnType<typeof createWorld>
 export function createWorld(seed: number, drops = 220000, atlas?: Atlas) {
+  if (atlas) return createPlanetWorld(atlas, drops)
+  const region = planarRegion(seed)
+  return {
+    ...buffers(seed, drops), ...region, atlas: undefined,
+    geology: regionalErosion(seed, cell * 4, tile, region.shape),
+  }
+}
+
+export function createPlanetWorld(atlas: Atlas, drops: number) {
+  return {
+    ...buffers(atlas.planet.seed, drops), atlas, geology: undefined,
+    shape: (x: number, z: number) => planetSample(atlas, x, z),
+    airports: planetAirports(atlas),
+  }
+}
+
+function buffers(seed: number, drops: number) {
   const h = new Float32Array(N * N)
   const map = () => new Uint8Array(N * N)
   const maps = {
@@ -53,12 +70,8 @@ export function createWorld(seed: number, drops = 220000, atlas?: Atlas) {
     suitability: map(),
     treeChance: new Uint8Array(4 * N * N),
   }
-  const region = atlas
-    ? { shape: (x: number, z: number) => planetSample(atlas, x, z), airports: planetAirports(atlas) }
-    : planarRegion(seed)
   return {
-    seed, atlas, ...region,
-    geology: atlas ? undefined : regionalErosion(seed, cell * 4, tile, region.shape),
+    seed,
     far: new Uint8Array(512 * 512 * 4),
     farWater: new Uint8Array(512 * 512 * 2),
     farSlots: new Array<Page | undefined>(64),

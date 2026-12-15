@@ -475,7 +475,9 @@ ${common}
 in vec3 local, normal;
 in vec2 sampleNode;
 in float shade, distanceToEye;
-uniform bool picking, elevation, grid, faults;
+uniform bool picking, grid, faults;
+uniform samplerCube origins;
+uniform int layer;
 uniform float opacity;
 uniform vec3 selected, originTile;
 out vec4 color;
@@ -565,8 +567,12 @@ void main(){
   vec3 excess=max(vec3(0.),c-.78);
   c-=excess*excess/(excess+.22);
   float depth=rootDepth*rootDepth;
-  if(elevation)c=elevationColor(h-depth*water)*(.74+.37*diffuse);
-  else if(water>.1){
+  if(layer>0){
+    // Resolve the actual channel and floodplain instead of coloring whole catchment cells.
+    float bed=h-depth*water;
+    c=layerColor(p,bed,h<.1?bed:h,water,props.a*.45)*(.74+.37*diffuse);
+    if(layer==5)c=mix(c,vec3(.36,.88,1.),water*props.a);
+  }else if(water>.1){
     float cover=iceCover(p,h);
     vec3 blue;
     if(cover>=.5){
@@ -735,7 +741,7 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     }
     const l = use(render)
     gl.uniform1i(l('picking'), Number(picking))
-    gl.uniform1i(l('elevation'), Number(view.layer === 1))
+    gl.uniform1i(l('layer'), view.layer)
     gl.uniform1i(l('faults'), Number(view.faults))
     gl.uniform1i(l('grid'), Number(view.grid))
     gl.uniform3fv(l('selected'), camera.selected ?? [0,0,0])
