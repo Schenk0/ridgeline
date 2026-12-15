@@ -1,7 +1,7 @@
 import { airportNetwork, approachStart, localPoint, runwayNumber, sectorSize } from '../src/airports.ts'
 import { relief } from '../src/relief.ts'
 import { smooth } from '../src/noise.ts'
-import { mat4, vec3 } from 'gl-matrix'
+import { mat4, quat, vec3 } from 'gl-matrix'
 import { contact } from '../src/landing.ts'
 import { FlightCamera } from '../src/camera.ts'
 import { WingtipTrails } from '../src/trails.ts'
@@ -24,6 +24,7 @@ import {
   survey,
   size,
   ground,
+  surface,
   sample,
   biome,
 } from '../src/terrain.ts'
@@ -698,7 +699,7 @@ test('a flyby tracks the aircraft from one fixed point across an origin wrap, th
   assert.ok(vec3.distance(anchor, frame(6)) > 100)
 })
 
-test('default chase clears the runway and settles directly behind the aircraft after liftoff', () => {
+test('chase settles above the tail after liftoff and tail view stays in line', () => {
   for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
     const f = new Flight(world, 'runway', kind)
     const camera = new FlightCamera()
@@ -714,35 +715,64 @@ test('default chase clears the runway and settles directly behind the aircraft a
     const lifting = vec3.dot(offset(1 / 60), f.up)
     assert.ok(lifting > 0 && lifting < rise)
     const airborne = offset(1)
-    assert.ok(vec3.dot(vec3.normalize(airborne, airborne), f.forward) < -0.99999)
+    const angle = Math.atan2(vec3.dot(airborne, f.up), -vec3.dot(airborne, f.forward))
+    assert.ok(angle > 0 && angle < Math.atan(rise / -vec3.dot(runway, f.forward)))
+    assert.ok(vec3.dot(vec3.normalize(airborne, airborne), camera.forward) < -0.99999)
+    camera.update(f, 'tail', 1, world, 0)
+    const tail = vec3.subtract(vec3.create(), camera.eye, [f.x, f.y, f.z])
+    assert.ok(vec3.dot(vec3.normalize(tail, tail), f.forward) < -0.99999)
     assert.ok(vec3.dot(camera.forward, f.forward) > 0.99999)
   }
 })
 
-test('chase zoom eases to a bounded high view and preserves distance across camera changes', () => {
+test('external zoom eases along a fixed line and remembers distance across view changes', () => {
   const f = new Flight(world, 'valley', 'raptor')
-  const camera = new FlightCamera()
-  const distance = () => vec3.distance(camera.eye, [f.x, f.y, f.z])
-  camera.update(f, 'chase', 0, world, 0)
-  const original = distance()
-  camera.zoom(100)
-  camera.update(f, 'chase', 1 / 60, world, 0)
-  assert.ok(distance() > original && distance() < 2 * original)
-  camera.update(f, 'pilot', 1, world, 0)
-  camera.update(f, 'chase', 2, world, 0)
-  assert.ok(Math.abs(distance() / original - 6) < 0.01 && camera.forward[1] < -0.5)
-  camera.zoom(0.001)
-  camera.update(f, 'chase', 4, world, 0)
-  assert.ok(Math.abs(distance() / original - 0.65) < 0.01)
+  for (const mode of ['chase', 'tail'] as const) {
+    const camera = new FlightCamera()
+    const offset = () => vec3.subtract(vec3.create(), camera.eye, [f.x, f.y, f.z])
+    camera.update(f, mode, 0, world, 0)
+    const original = offset()
+    const forward = vec3.clone(camera.forward)
+    function checkZoom(time: number, factor: number) {
+      camera.update(f, mode, time, world, 0)
+      assert.ok(vec3.distance(offset(), vec3.scale(vec3.create(), original, factor)) < 0.01)
+      assert.ok(vec3.distance(camera.forward, forward) < 0.0001)
+    }
+    camera.zoom(100)
+    camera.update(f, mode, 1 / 60, world, 0)
+    const ratio = vec3.length(offset()) / vec3.length(original)
+    assert.ok(ratio > 1 && ratio < 2)
+    camera.update(f, 'pilot', 1, world, 0)
+    checkZoom(2, 6)
+    camera.zoom(0.001)
+    checkZoom(4, 0.65)
+  }
 })
 
-test('both cameras stay aligned with the airframe throughout a pitching barrel roll', () => {
-  for (const pilot of [false, true]) {
+test('zoom stops above the runway without tilting the tail view during a climb', () => {
+  const f = new Flight(world, 'runway', 'raptor')
+  f.status = 'flying'
+  f.y += 10
+  quat.rotateX(f.orientation, f.orientation, 0.2)
+  const camera = new FlightCamera()
+  camera.update(f, 'tail', 0, world, 0)
+  const forward = vec3.clone(camera.forward)
+  const distance = () => vec3.distance(camera.eye, [f.x, f.y, f.z])
+  const original = distance()
+  camera.zoom(6)
+  camera.update(f, 'tail', 2, world, 0)
+  assert.ok(distance() > original && distance() < 6 * original)
+  assert.ok(camera.eye[1] > surface(world, camera.eye[0], camera.eye[2]))
+  assert.ok(vec3.distance(camera.forward, forward) < 0.0001)
+})
+
+test('all flight cameras stay aligned with the airframe throughout a pitching barrel roll', () => {
+  for (const mode of ['chase', 'tail', 'pilot'] as const) {
     const f = new Flight(world, 'valley', 'raptor')
     const camera = new FlightCamera()
     const model = mat4.create()
     const framing = (time: number) => {
-      camera.update(f, pilot ? 'pilot' : 'chase', time, world, 0)
+      camera.update(f, mode, time, world, 0)
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
       mat4.multiply(model, camera.matrix, model)
       // The chase distance changes with speed, but its direction stays fixed.
@@ -787,20 +817,20 @@ test('the chase camera stays continuous through a full loop', () => {
   }
 })
 
-test('mouse look leaves the flight alone and eases back in both views', () => {
+test('mouse look leaves the flight alone and eases back in all three views', () => {
   const f = new Flight(world, 'valley', 'raptor')
-  for (const pilot of [false, true]) {
+  for (const mode of ['chase', 'tail', 'pilot'] as const) {
     const camera = new FlightCamera()
-    camera.update(f, pilot ? 'pilot' : 'chase', 0, world, 0)
+    camera.update(f, mode, 0, world, 0)
     const initial = vec3.clone(camera.forward)
     const eye = vec3.clone(camera.eye)
     camera.look(1.6, -0.1)
     const frames = (start: number, end: number) => {
-      for (let i = start; i <= end; i++) camera.update(f, pilot ? 'pilot' : 'chase', i / 60, world, 0)
+      for (let i = start; i <= end; i++) camera.update(f, mode, i / 60, world, 0)
     }
     frames(1, 60)
     assert.ok(vec3.dot(camera.forward, f.right) > 0.95)
-    assert.equal(vec3.distance(eye, camera.eye) < 0.01, pilot)
+    assert.equal(vec3.distance(eye, camera.eye) < 0.01, mode === 'pilot')
     frames(61, 120)
     assert.ok(vec3.dot(camera.forward, f.right) > 0.4 && vec3.dot(camera.forward, f.right) < 0.85)
     const before = vec3.clone(camera.forward)

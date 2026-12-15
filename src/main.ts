@@ -519,11 +519,11 @@ function toggleGuide() {
   flight.guided = !flight.guided
   render()
 }
-const nextCamera = { chase: 'pilot', pilot: 'cinematic', cinematic: 'chase' } as const
+const nextCamera = { chase: 'tail', tail: 'pilot', pilot: 'chase', cinematic: 'chase' } as const
 function camera(mode: CameraMode = nextCamera[cameraMode]) {
   if (cameraMode !== 'cinematic') previousCamera = cameraMode
   cameraMode = mode
-  el('camera').title = 'Switch to ' + nextCamera[mode] + ' camera (C)'
+  el('camera').title = 'Switch to ' + nextCamera[mode] + ' camera (V)'
   el('cinematic-hint').hidden = mode !== 'cinematic'
   el('flight-hint').hidden = mode === 'cinematic'
   world.camera.center()
@@ -969,7 +969,7 @@ window.addEventListener('keydown', (e) => {
     else if (mapView.key(e.code, flight)) e.preventDefault()
     return
   }
-  if (e.code === 'KeyV' || (survey && e.code === 'Escape')) {
+  if (e.code === 'KeyC' || (survey && e.code === 'Escape')) {
     if (!e.repeat) toggleSurvey()
     return
   }
@@ -1016,7 +1016,7 @@ window.addEventListener('keydown', (e) => {
     case 'Space':
       pause(!paused)
       break
-    case 'KeyC':
+    case 'KeyV':
       camera()
       break
     case 'KeyK':
@@ -1063,7 +1063,7 @@ scene.addEventListener(
   (e) => {
     if (!flightActive()) return
     e.preventDefault()
-    if (cameraMode === 'chase') world.camera.zoom(wheelZoom(e, scene.clientHeight))
+    if (cameraMode === 'chase' || cameraMode === 'tail') world.camera.zoom(wheelZoom(e, scene.clientHeight))
   },
   { passive: false },
 )

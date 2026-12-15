@@ -6,7 +6,7 @@ import { makeStone, resolution } from './material.ts'
 import { FlightCamera, type CameraMode } from './camera.ts'
 import { layers, palette } from './overlays.ts'
 import { mat4, vec3 } from 'gl-matrix'
-import { aircraft, spinPropeller } from './aircraft.ts'
+import { aircraft, cockpit, spinPropeller } from './aircraft.ts'
 import type { Flight } from './flight.ts'
 import { WingtipTrails } from './trails.ts'
 import * as shader from './shaders.ts'
@@ -272,7 +272,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         part.draw()
       }
     }
-    return { draw, corners }
+    return { draw, corners, drawCockpit: geometry(new Float32Array(cockpit(kind)), 3) }
   }
   const planes = {
     cub: airframe('cub'),
@@ -857,7 +857,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight
       const speed = Math.min(1, f.speed / f.profile.top)
       const jet = f.kind !== 'cub'
-      const fov = 0.94 + speed * (jet ? 0.32 : 0.12)
+      const fov = Math.max(0.94 + speed * (jet ? 0.32 : 0.12), 2 * Math.atan(0.65 / aspect))
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
       const crash = !survey && f.status === 'crashed'
       if (!jet && !crash) bladeAngle = spinPropeller(bladeAngle, f.power, Math.max(0, time - lastTime))
@@ -878,7 +878,7 @@ export function renderer(gl: WebGL2RenderingContext) {
           ? surveyFov
           : mode === 'cinematic'
             ? 2 * Math.atan(Math.tan(camera.flybyFov / 2) / Math.min(1, aspect))
-            : Math.max(fov, 2 * Math.atan(0.65 / aspect)),
+            : fov,
         aspect,
         survey ? Math.min(1.1, 0.055 * survey.distance) : 1.1,
         34000,
@@ -1045,6 +1045,21 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 256)
         gl.depthMask(true)
         gl.disable(gl.BLEND)
+      }
+      if (mode === 'pilot' && !survey) {
+        // Draw close to the eye without sacrificing depth precision in the landscape.
+        gl.clear(gl.DEPTH_BUFFER_BIT)
+        mat4.copy(mvp, view)
+        mvp[12] = mvp[13] = mvp[14] = 0
+        mat4.perspective(projection, fov, aspect, 0.05, 2)
+        mat4.multiply(mvp, projection, mvp)
+        mat4.fromQuat(model, f.orientation)
+        gl.useProgram(plane.p)
+        gl.uniformMatrix4fv(plane.model, false, model)
+        gl.uniformMatrix4fv(plane.vp, false, mvp)
+        gl.uniform3f(plane.eye, 0, 0, 0)
+        gl.uniform1f(plane.jet, 0)
+        planes[f.kind].drawCockpit()
       }
       if (explosion || mode === 'pilot' || survey) {
         background()
