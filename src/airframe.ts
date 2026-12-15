@@ -141,7 +141,7 @@ export class Airframe {
     stations: [x: number, y: number, leading: number, trailing: number, thickness: number][],
     paint: Paint,
     vertical = false,
-    control?: { surface: Surface; spans: [number, number][] },
+    control?: { surface: Surface; spans: [number, number][]; hingeZ?: number },
   ) {
     const profile = [
       [0, 0],
@@ -158,13 +158,21 @@ export class Airframe {
       [0.08, -0.29],
       [0.015, -0.16],
     ]
-    const rings = stations.map(([x, y, front, back, h]) =>
-      profile.map(([fraction, height]): V => [
-        x + (vertical ? h * height : 0),
-        y + (vertical ? 0 : h * height),
-        front + fraction * (back - front),
-      ]),
-    )
+    const rings = stations.map(([x, y, front, back, h], i) => {
+      // A constant hinge station keeps the joint straight on a curved wing.
+      // Outside the moving spans the foil can taper to a tip ahead of it.
+      const hinge = control?.spans.some(([from, to]) => from <= i && i <= to)
+        ? control.hingeZ
+        : undefined
+      return profile.map(([fraction, height], j): V => {
+        let z = front + fraction * (back - front)
+        if (hinge !== undefined) {
+          if (j === 5 || j === 9) z = hinge
+          if (j === 4) z = hinge - 0.028
+        }
+        return [x + (vertical ? h * height : 0), y + (vertical ? 0 : h * height), z]
+      })
+    })
     if (!control) return this.loft(rings, paint)
 
     // Cut along the upper and lower hinge seams. Cap both halves, including
