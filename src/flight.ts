@@ -12,15 +12,13 @@ import {
 import { smooth } from './noise.ts'
 import { quat, vec3 } from 'gl-matrix'
 import { wheels, contact, finalApproach, landingHint, touchdown } from './landing.ts'
-import { approachStart, finalDistance, localPoint } from './airports.ts'
-import { hitsBuilding } from './airportBuildings.ts'
-import { hitsTree } from './forest.ts'
+import { approachStart, finalDistance } from './airports.ts'
 import { cell, survey, clamp, surface, river, tau, wrap, type World } from './terrain.ts'
 
 export { profiles, type Kind }
 
 export const input = { bank: 0, pitch: 0, yaw: 0, throttle: 0, brake: false }
-const tailDown = Math.asin((profiles.cub.gear - 0.435) / (wheels.cub.main - wheels.cub.third))
+const tailDown = Math.atan((profiles.cub.gear - 0.435) / (wheels.cub.main - wheels.cub.third))
 const approach = (a: number, b: number, rate: number, dt: number) =>
   a + (b - a) * (1 - Math.exp(-rate * dt))
 const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -141,6 +139,7 @@ export class Flight {
   status: 'flying' | 'landed' | 'crashed' = 'flying'
   reason = ''
   impactDetail = ''
+  impact?: { effect: 'dust' | 'explosion' | 'splash'; x: number; y: number; z: number }
   approachHint = ''
   // -Z points out the nose. These axes stay continuous even when
   // heading and bank are ambiguous at the top of a vertical climb.
@@ -220,7 +219,7 @@ export class Flight {
       this.speed = this.power = this.throttle = 0
       this.alpha = kind === 'cub' ? tailDown : 0
       this.alignTrack()
-      this.y = contact(world, this, site.y).height
+      this.y = contact(world, this).height
       return
     } else if (start === 'approach') {
       this.speed = p.approach / Math.sqrt(densityRatio(site.y))
@@ -255,7 +254,9 @@ export class Flight {
     this.agl = this.y - surface(world, this.x, this.z) - p.gear
   }
 
-  private crash(reason: string, detail = '') {
+  private crash(hit: ReturnType<typeof contact>, reason: string, severity: number, detail = '') {
+    const { x, y, z } = hit
+    this.impact = { x, y, z, effect: hit.water ? 'splash' : severity >= 12 ? 'explosion' : 'dust' }
     this.impactDetail = detail
     this.status = 'crashed'
     this.reason = reason
@@ -310,7 +311,13 @@ export class Flight {
   }
 
   advance(world: World, dt: number, controls = input) {
-    if (this.status === 'crashed' || dt <= 0) return
+    if (dt <= 0) return
+    // A fast jet can cross a tree between physics ticks. Subdivide only near the ground.
+    const steps = this.agl < 67 ? Math.max(1, Math.ceil(this.speed * dt / 2)) : 1
+    for (let i = 0; i < steps && this.status !== 'crashed'; i++) this.step(world, dt / steps, controls)
+  }
+
+  private step(world: World, dt: number, controls: typeof input) {
     this.gearExtension = clamp(this.gearExtension + (this.gearDown ? dt : -dt) / 1.6)
     if (controls.bank || controls.pitch || controls.yaw || controls.brake) this.guided = false
     const stick = this.guided ? this.guidance(world) : controls
@@ -373,7 +380,11 @@ export class Flight {
       const inertia = (p.span * 0.28) ** 2
       this.pitchRate += dt * (aero.pitch + (main * support) / inertia - 3 * this.pitchRate)
       const attitude = this.alpha + this.pitchRate * dt
-      this.alpha = this.kind === 'cub' ? clamp(attitude, -0.07, tailDown) : clamp(attitude, 0, 0.22)
+      // The Blackbird's longer tail runs out of clearance first.
+      this.alpha =
+        this.kind === 'cub'
+          ? clamp(attitude, -0.07, tailDown)
+          : clamp(attitude, 0, this.kind === 'blackbird' ? 0.18 : 0.22)
       if (attitude !== this.alpha) this.pitchRate = 0
       if (normal < 0) {
         // The centre of mass is already rising as the nosewheel lifts.
@@ -415,20 +426,16 @@ export class Flight {
     this.y += this.climb * dt
     const floor = surface(world, this.x, this.z)
     this.agl = Math.max(0, this.y - floor - p.gear)
-    if (hitsTree(world, this.x, this.z, this.agl)) return this.crash('Tree strike')
     this.approachHint = ''
     if (this.status === 'flying' && this.agl > 160) return
     const px = this.x + this.originX,
       pz = this.z + this.originZ
     const site = world.airports.at(px, pz)
-    if (site && this.agl < 30) {
-      const { across, aft } = localPoint(site, px, pz)
-      if (hitsBuilding(site, across, aft, this.agl)) return this.crash('Building strike')
-    }
     if (this.status === 'flying' && this.agl > 3 && this.climb <= 0.5 && site)
       this.approachHint = finalApproach(this, site) ?? ''
     if (this.status === 'flying' && this.agl > 67) return
-    const support = contact(world, this, floor)
+    const support = contact(world, this, site)
+    if (support.obstacle) return this.crash(support, support.obstacle, this.speed)
     if (this.status === 'flying' && this.y > support.height) {
       if (this.y - support.height > 0.3) this.rotating = false
       if (this.climb > 0.5) return
@@ -437,20 +444,25 @@ export class Flight {
         this.approachHint = this.gearDown ? 'Gear extending' : 'Lower gear · G'
       return
     }
-    if (support.water) return this.crash('Water impact')
-    if (support.steep) return this.crash('Terrain too steep')
-    if (this.status === 'flying') {
-      // During rotation the main wheels can still touch as the centre
-      // of mass rises. Transfer their upward impulse until they clear.
-      if (this.rotating && this.pitchRate > 0 && this.path > support.pitch && support.sink > 0) {
+    if (support.water) return this.crash(support, 'Water impact', this.speed)
+    // A light tail scrape during rotation arrests the pitch before it digs in.
+    if (this.rotating && this.pitchRate > 0 && this.path > support.pitch && support.sink > 0) {
+      if (support.part === 'Tail' && support.sink <= 5.5) {
+        this.pitchRate = 0
+        this.y = support.height
+        return
+      }
+      if (support.part === 'Wheel') {
         this.y = support.height
         vec3.scale(this.track, this.track, this.speed)
         this.track[1] += support.sink
         this.readVelocity()
         return
       }
-      const failure = touchdown(this, support)
-      if (failure) return this.crash(failure.reason, failure.detail)
+    }
+    const failure = touchdown(this, support)
+    if (failure) return this.crash(support, failure.reason, failure.severity, failure.detail)
+    if (this.status === 'flying') {
       this.status = 'landed'
       this.rotating = false
       this.separation = 0

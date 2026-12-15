@@ -470,7 +470,7 @@ function render() {
             ? flight.approachHint
             : '',
   )
-  el('crash').hidden = flight.status !== 'crashed'
+  el('crash').hidden = flight.status !== 'crashed' || impactTime < 1
   if (flight.status === 'crashed') {
     el('notice').textContent = ''
     el('mode').textContent = 'Crashed'
@@ -1212,7 +1212,9 @@ function tick(now: number) {
     requestAnimationFrame(tick)
     return
   }
-  countFrame(now, !busy && !panel.open && (flight.status === 'crashed' ? impactTime < 1.35 : !paused))
+  const impactDuration = flight.impact?.effect === 'explosion' ? 2.4 : 1.35
+  const playing = flight.status === 'crashed' ? impactTime < impactDuration : !paused
+  countFrame(now, !busy && !panel.open && playing)
   if (panel.open && mixing) updateAudio()
   if (!busy && !paused && !panel.open && flight.status !== 'crashed' && delta > 0) {
     stream()
@@ -1227,7 +1229,7 @@ function tick(now: number) {
     }
     render()
   }
-  if (!busy && !panel.open && flight.status === 'crashed' && impactTime < 1.35) {
+  if (!busy && !panel.open && flight.status === 'crashed' && impactTime < impactDuration) {
     impactTime += delta
     render()
   }

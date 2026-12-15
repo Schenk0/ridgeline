@@ -181,12 +181,15 @@ export function soundscape(levels: Record<'music' | 'engine' | 'wind' | 'effects
   const warning = tone([0, 1, 0.12], channels.effects)
   warning.frequency.value = 720
 
-  function touchdown(crash: boolean, water: boolean) {
+  function touchdown(impact?: Flight['impact']) {
+    const crash = !!impact
+    const water = impact?.effect === 'splash'
+    const blast = impact?.effect === 'explosion'
     const t = ctx.currentTime
     const src = ctx.createBufferSource()
     const filter = ctx.createBiquadFilter()
     const hit = ctx.createGain()
-    const duration = crash ? 2.2 : 0.6
+    const duration = blast ? 2.4 : crash ? 1.2 : 0.6
     src.buffer = buffer
     filter.frequency.setValueAtTime(water ? 950 : crash ? 6300 : 1300, t)
     if (water) filter.frequency.exponentialRampToValueAtTime(3400, t + 0.18)
@@ -198,9 +201,9 @@ export function soundscape(levels: Record<'music' | 'engine' | 'wind' | 'effects
     src.stop(t + duration)
     const thud = ctx.createOscillator()
     const level = ctx.createGain()
-    thud.frequency.setValueAtTime(crash ? 115 : 80, t)
+    thud.frequency.setValueAtTime(blast ? 160 : crash ? 115 : 80, t)
     thud.frequency.exponentialRampToValueAtTime(32, t + 0.18)
-    level.gain.setValueAtTime(crash ? 0.32 : 0.25, t)
+    level.gain.setValueAtTime(blast ? 0.5 : crash ? 0.32 : 0.25, t)
     level.gain.exponentialRampToValueAtTime(0.001, t + duration * 0.4)
     thud.connect(level).connect(channels.effects)
     thud.start()
@@ -244,7 +247,7 @@ export function soundscape(levels: Record<'music' | 'engine' | 'wind' | 'effects
       tires.gain.setTargetAtTime(f.status === 'landed' ? Math.min(0.4, f.speed * 0.009) : 0, t, 0.06)
       warning.gain.setTargetAtTime(0.045 * f.stallWarning ** 2, t, 0.13)
       if (previous !== f.status && (off || (f.status === 'landed' && f.speed > 0)) && enabled) {
-        touchdown(off, f.reason === 'Water impact')
+        touchdown(f.impact)
       }
       previous = f.status
     },
