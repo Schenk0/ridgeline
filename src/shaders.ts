@@ -944,7 +944,7 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec3 paint;
 uniform mat4 model;
 uniform float wheels;
-uniform float propAngle;
+uniform vec2 propSpin;
 out vec3 n;
 out vec3 c;
 out vec3 p;
@@ -955,9 +955,7 @@ void main(){
   vec3 direction=normal;
   if(paint.r<0.)point.y*=wheels;
   if(paint.g<0.){
-    // Omit the slowed exterior blades to prevent strobing across the windshield.
-    if(propAngle<0.){gl_Position=vec4(0.,0.,2.,1.);return;}
-    float angle=propAngle+.88;
+    float angle=propSpin.x+.88-float(gl_InstanceID)*propSpin.y;
     mat2 spin=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
     point.xy=spin*(point.xy-vec2(0.,.04))+vec2(0.,.04);
     direction.xy=spin*direction.xy;

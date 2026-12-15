@@ -175,9 +175,10 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.enableVertexAttribArray(j)
       gl.vertexAttribPointer(j, 3, gl.FLOAT, false, attributes * 12, j * 12)
     }
-    return () => {
+    const count = vertices.length / (attributes * 3)
+    return (first = 0, size = count - first, instances = 1) => {
       gl.bindVertexArray(vao)
-      gl.drawArrays(gl.TRIANGLES, 0, vertices.length / (attributes * 3))
+      gl.drawArraysInstanced(gl.TRIANGLES, first, size, instances)
     }
   }
   const sky = program(shader.skyVert, shader.skyFrag)
@@ -206,7 +207,7 @@ export function renderer(gl: WebGL2RenderingContext) {
   const trailPoints = gl.getUniformLocation(vapor.p, 'points[0]')
   const lastPoint = gl.getUniformLocation(vapor.p, 'lastPoint')
   const plane = program(shader.planeVert, shader.planeFrag)
-  const propAngle = gl.getUniformLocation(plane.p, 'propAngle')
+  const propSpin = gl.getUniformLocation(plane.p, 'propSpin')
   let bladeAngle = 0,
     lastTime = 0
   const drawAirports = airportBuildings(gl, program)
@@ -237,7 +238,8 @@ export function renderer(gl: WebGL2RenderingContext) {
   const drawLand = terrainGrid(gl, 1)
   const drawCoarse = terrainGrid(gl, mirrorFactor)
   function airframe(kind: Flight['kind']) {
-    const { vertices, hinges } = aircraft(kind)
+    const { vertices, hinges, firstBlade } = aircraft(kind)
+    const bladeVertices = vertices.length / 9 - firstBlade
     const drawBody = geometry(new Float32Array(vertices), 3)
     const parts = hinges.map(({ pivot, axis, surface, vertices }) => ({
       draw: geometry(new Float32Array(vertices), 3),
@@ -262,9 +264,20 @@ export function renderer(gl: WebGL2RenderingContext) {
     )
     function draw(f: Flight, pilot = false) {
       gl.uniform1f(plane.wheels, f.gearExtension)
-      if (kind === 'cub') gl.uniform1f(propAngle, pilot ? -1 : bladeAngle)
       gl.uniformMatrix4fv(plane.model, false, model)
-      drawBody()
+      // From the seat, blend a short sweep of the blades to soften windshield flicker.
+      const samples = pilot && bladeVertices ? 21 : 1
+      if (bladeVertices) gl.uniform2f(propSpin, bladeAngle, spinPropeller(0, f.power, 0.025 / samples))
+      if (samples > 1) {
+        drawBody(0, firstBlade)
+        gl.enable(gl.BLEND)
+        gl.blendColor(0, 0, 0, 1 / samples)
+        gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA)
+        gl.depthMask(false)
+        drawBody(firstBlade, bladeVertices, samples)
+        gl.depthMask(true)
+        gl.disable(gl.BLEND)
+      } else drawBody()
       for (const part of parts) {
         mat4.translate(joint, model, part.pivot)
         mat4.rotate(joint, joint, f.surfaces[part.surface], part.axis)
