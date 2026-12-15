@@ -1,7 +1,8 @@
-import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills, dunes } from './landmarks.ts'
+import { velocity } from './deformation.ts'
+import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills, dunes, volcano } from './landmarks.ts'
 import { channelProjection } from './riverSurface.ts'
-import { contact, generatePlanet, rock, rockTypes, velocity, type Planet, type Vector } from './geology.ts'
-import { globe, orientation, unproject } from './globe.ts'
+import { contact, generatePlanet, rock, rockTypes, type Planet, type Vector } from './geology.ts'
+import { globe, orientation, originsKey, unproject } from './globe.ts'
 import { closest, detailOpacity, orbitalSpan, pitchFor, pointerOffset, rad, viewingAngles } from './planetCamera.ts'
 import { clamp, smooth } from './noise.ts'
 import { cellAt, radius } from './sphere.ts'
@@ -37,11 +38,12 @@ const descriptions = [
   'Height above sea level and depth below it, including submerged ridges and trenches.',
   'Each color marks one rotating plate. Longer arrows show faster projected motion.',
   'Buoyant continental crust can extend offshore. A single plate can carry both kinds of crust.',
-  'Vertical change from plate interactions alone. Compare with elevation to see what broke the surface.',
+  'Vertical change from current plate interactions and volcanic deposits. Compare with elevation to see what broke the surface.',
   'Brighter channels collect water from more land. Rain, slope and rock strength control incision.',
   'Rock and structure survive from older landscapes. New volcanic rock covers parts of the active margins.',
   'Ice, rivers and weathering remove rock. Sediment settles where the water slows. Color shows the dominant change.',
   'Height range within 5 km of each point. High plains can be as smooth as coastal lowlands.',
+  'Older collisions left worn ranges. Present plate motion lifts new ones. Vents build cones in rifts and behind trenches.',
 ]
 const explanations = [
   'Far from active margins, inherited crust and weathering account for most of the relief.',
@@ -64,6 +66,7 @@ const explanations = [
   'The highest summit in the regional grid. Inspect a point to compare the detailed surface with its regional elevation.',
   'The river passes between low ridges. Trees grow close together on damp slopes and thin out on exposed crests.',
   'Long windward slopes climb to sharp crests. Smaller dunes cross the larger ridges as the sand thins toward the edge of the basin.',
+  'Repeated eruptions built a cone around this vent. The crater cuts into the summit. Switch to Origins to trace the volcanic deposits.',
 ]
 const keys = [
   [],
@@ -75,6 +78,7 @@ const keys = [
   ['#dfc483', '#ac87d1', '#dc7144', '#61c5b5', '#a4b8d7', '#dd93a8'].map((color, i) => [color, rockTypes[i]]),
   [['#9bedff', 'Ice'], ['#d181fa', 'Weathering'], ['#3399ee', 'Rivers'], ['#efb849', 'Deposits']],
   [['#23846a', '0 m'], ['#a4d75a', '60 m'], ['#e7b450', '200 m'], ['#d96139', '500 m'], ['#fff1e0', '1 km+']],
+  originsKey,
 ]
 const loads = [['#efaf52', '0.1 km³+'], ['#ff7848', '1 km³+'], ['#fff0ac', '10 km³+']]
 const boundaries = [['#ff5440', 'Converging'], ['#38f0ff', 'Diverging'], ['#ffd138', 'Sliding']]
@@ -147,7 +151,7 @@ function summarize() {
   features.replaceChildren(features.options[0])
   const landscapes = document.createElement('optgroup')
   landscapes.label = '3D terrain'
-  for (const index of [alpine, fjord, summit, hills, plateau, limestone, contact.arc, meander, steppe, dunes]) {
+  for (const index of [alpine, fjord, volcano, summit, hills, plateau, limestone, contact.arc, meander, steppe, dunes]) {
     if (sites[index] !== -1) landscapes.append(new Option(names[index], 't' + index))
   }
   const maps = document.createElement('optgroup')
@@ -179,6 +183,7 @@ function inspect(i: number) {
   } else {
     const site = destination >= 0 ? destination : sites.indexOf(i)
     const feature = site >= 0 ? site
+      : world.vents[i] ? volcano
       : world.lakeDepth[i] >= 1 ? lake
       : world.ocean[i] && world.glacial[i] > 200 && height[i] + world.glacial[i] > 0 ? fjord
       : world.weathering[i] > 250 && world.bedrock[i] === rock.limestone ? limestone
@@ -196,9 +201,16 @@ function inspect(i: number) {
     if (!step && (!world.ocean[i] || world.glacial[i])) {
       values.push(['Bedrock', rockTypes[world.bedrock[i]]], ['Moisture index', world.moisture[i].toFixed(2)])
     }
-    values.push(['Initial height', metres(base[i])])
+    const old = world.ancient[i], cone = world.volcanism[i]
+    values.push(['Initial platform', metres(base[i] - old)])
+    if (old >= 0.5) values.push(['Older collision', '+' + metres(old)])
     const through = step || 5
-    if (through >= 2) values.push(['Tectonics', (uplift[i] >= 0.5 ? '+' : '') + metres(uplift[i])])
+    if (through >= 2) {
+      const motion = uplift[i] - cone
+      values.push(['Plate motion', (motion >= 0.5 ? '+' : '') + metres(motion)])
+      if (cone >= 0.5) values.push(['Volcanic deposits', '+' + metres(cone)])
+      if (world.vents[i]) values.push(['Vent source', names[kind[i]]])
+    }
     if (through >= 3 && world.weathering[i] >= 0.5) values.push(['Weathering', metres(-world.weathering[i])])
     if (through >= 4 && world.glacial[i] >= 0.5) values.push(['Ice carving', metres(-world.glacial[i])])
     if (step) {
@@ -591,6 +603,7 @@ features.onchange = () => {
   if (close) {
     const [span, pitch] = index === meander ? [3600, 41]
       : index === alpine || index === fjord ? [10200, 76]
+      : index === volcano ? [7400, 52]
       : index === summit ? [9650, 68]
       : index === hills ? [4600, 73]
       : index === dunes ? [3400, 66]
@@ -618,7 +631,7 @@ document.onkeydown = e => {
   if (!world || e.target === seed || ((e.target === stage || e.target === features) && e.key.startsWith('Arrow'))) return
   const key = e.key
   if (e.altKey || e.ctrlKey || e.metaKey) return
-  if (/^[1-9]$/.test(key)) choose(Number(key) - 1)
+  if (/^[0-9]$/.test(key)) choose(key === '0' ? 9 : Number(key) - 1)
   else if (key.toLowerCase() === 't') (in3D() ? map : terrain).click()
   else if (tilt && key.toLowerCase() === 'g') ground.click()
   else if (tilt && ['q', 'w', 'e', 's'].includes(key.toLowerCase())) {

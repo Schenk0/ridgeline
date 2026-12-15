@@ -5,9 +5,9 @@ import { cellAt } from './sphere.ts'
 export const names = [
   'Plate interior', 'Continental collision', 'Coastal subduction', 'Island arc',
   'Continental rift', 'Spreading ridge', 'Transform fault', 'River mouth', 'Lake',
-  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit', 'Wooded hills', 'Dune field',
+  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit', 'Wooded hills', 'Dune field', 'Volcano',
 ]
-export const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17, hills = 18, dunes = 19
+export const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17, hills = 18, dunes = 19, volcano = 20
 
 // Score the breadth of the skyline ahead from low flight. Subtract the
 // globe's drop below the tangent plane and cap each ray so a single tall
@@ -73,6 +73,17 @@ export function landmarks(world: Planet, main: Int32Array) {
   for (let i = 0; i < height.length; i++) {
     if (!ocean[i]) {
       if (!lakeDepth[i]) consider(summit, i, height[i])
+      if (world.vents[i] && !lakeDepth[i] && height[i] > 1100 && bedrock[i] === rock.volcanic) {
+        // Prefer a distinct cone with room to see its flanks on all sides.
+        const frame = frameAt([x[i], y[i], z[i]])
+        let drop = world.volcanism[i]
+        for (let d = 0; d < 12; d++) {
+          const angle = d * Math.PI / 6
+          const j = cellAt(world.grid.size, ...direction(frame, 3800 * Math.sin(angle), 3800 * Math.cos(angle)))
+          drop = Math.min(drop, height[i] - height[j])
+        }
+        consider(volcano, i, drop * (1 - 0.7 * Math.abs(y[i])) / (1 + Math.abs(height[i] - 2200) / 1000))
+      }
       if (flow[i] > 140 && !lakeDepth[i] && receiver[i] === world.sedimentReceiver[i] && !ocean[receiver[i]]) {
         const { drift } = world
         const shift = Math.hypot(drift[3 * i], drift[3 * i + 1], drift[3 * i + 2])

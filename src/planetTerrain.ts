@@ -71,15 +71,13 @@ function fields(world: Planet) {
     cap[i] = +(bedrock[i] === rock.sandstone)
     karst[i] = +(bedrock[i] === rock.limestone)
     fold[i] = +(bedrock[i] === rock.folded)
-    let summit = bedrock[i] === rock.volcanic && height[i] > 1200
     let level = -16000
     for (let k = 0; k < 8; k++) {
       const j = grid.neighbors[i * 8 + k]
-      if (height[j] >= height[i]) summit = false
       if (lakeDepth[j] > 0) level = Math.max(level, height[j] + lakeDepth[j] - height[i])
     }
     if (!depth[i]) depth[i] = Math.min(0, level)
-    if (bedrock[i] === rock.volcanic) vents[i] = summit ? 1 : 0.5
+    if (bedrock[i] === rock.volcanic) vents[i] = world.vents[i] ? 1 : 0.5
   }
   return {
     ...cubemap(grid), depth, cap, karst, fold, vents,
@@ -168,7 +166,7 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
   const sx = a + warp(0), sy = b + warp(1), sz = c + warp(2)
   locate(sx, sy, sz)
   const base = get(world.height), moisture = get(world.moisture)
-  const vent = get(f.vents) + 0.046 * ledge[0] + 0.073 * spur[1]
+  const vent = get(f.vents) + 0.02 * ledge[0] + 0.038 * spur[1]
   const lakeDepth = get(f.depth)
   const lakeLevel = lakeDepth === 0 ? 0 : Math.max(0, base + lakeDepth)
   const latitude = 4500 * Math.abs(b) ** 3
@@ -223,9 +221,9 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
     const headwall = 1 - smooth(0, 0.48, spine)
     h += massif * (360 - Math.min(1300, spine * 1180 + saddle * 620) - 260 * headwall * smooth(0.3, 0.72, saddle))
   }
-  const crater = smooth(0.70, 0.905, vent)
+  const crater = smooth(0.665, 0.91, vent)
   h += volcanic * mountain * 85 * (0.32 - Math.abs(spur[0] + 0.22 * ledge[2]))
-  h += smooth(0.54, 0.72, vent) * 123 - crater * 426
+  h += smooth(0.57, 0.68, vent) * 155 - crater * 665
   // Sand accumulates in warm dry basins, thinning toward shores and
   // rough ground. Whole cycles of longitude join across the date line.
   // The dry interior is encoded as -16000. Fade over half the transition

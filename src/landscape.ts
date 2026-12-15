@@ -216,11 +216,10 @@ void main(){
   float saddle=abs(ridge.w-.22*hill.w+.085*spur.z);
   float headwall=1.-smoothstep(.0,.48,spine);
   h+=massif*(360.-min(1300.,spine*1180.+saddle*620.)-260.*headwall*smoothstep(.3,.72,saddle));
-  // A local summit in volcanic rock marks a possible vent. Scour the
-  // center and build an irregular lip into its existing volcanic cone.
+  // Only a vent gets a crater. Other volcanic rock encodes at half strength.
   if(rock.z>.5){
-    float vent=regional(beds,site).z+.046*ledge.x+.073*spur.y;
-    h+=smoothstep(.54,.72,vent)*123.-smoothstep(.70,.905,vent)*426.;
+    float vent=regional(beds,site).z+.02*ledge.x+.038*spur.y;
+    h+=smoothstep(.57,.68,vent)*155.-smoothstep(.665,.91,vent)*665.;
   }
   float exposed=smoothstep(0.,6.,-geo.y);
   float sand=(1.-smoothstep(.09,.18,wet))*(1.-rough)*(1.-smoothstep(1450.,2400.,thermalHeight))
@@ -723,10 +722,7 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
         for (let i = 0; i < count; i++) {
           const unit = units.indexOf(world.bedrock[f * count + i])
           if (world.bedrock[f * count + i] === rock.volcanic) {
-            const j = f * count + i
-            let peak = world.height[j] > 1200
-            for (let d = 0; d < 8 && peak; d++) peak = world.height[j] > world.height[world.grid.neighbors[j * 8 + d]]
-            mask[4 * i + unit] = peak ? 255 : 128
+            mask[4 * i + unit] = world.vents[f * count + i] ? 255 : 128
           } else if (unit >= 0) mask[4 * i + unit] = 255
         }
         gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, gl.RGBA8, world.grid.size, world.grid.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, mask)

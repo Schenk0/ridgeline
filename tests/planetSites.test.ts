@@ -4,25 +4,52 @@ import { approachStart, localPoint, runwayPair } from '../src/airports.ts'
 import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
 import { Flight, input } from '../src/flight.ts'
 import { plant } from '../src/forest.ts'
-import { generatePlanet } from '../src/geology.ts'
+import { contact, generatePlanet, rock } from '../src/geology.ts'
+import { landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
+import { planetSample } from '../src/planetTerrain.ts'
+import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
 import { createWorld, generatePage } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
 
-test('low flight across the open steppe and down the default runway faces distant high ground', () => {
-  const world = generatePlanet(458)
+const world = generatePlanet(458)
+const sites = landmarks(world, mainTributaries(world))
+function siteFrame(site: number) {
+  const { x, y, z } = world.grid
+  const i = sites[site]
+  assert.ok(i >= 0)
+  return frameAt([x[i], y[i], z[i]])
+}
+
+test('volcanoes originate at opening rifts or converging arcs and the featured vent has a crater', () => {
+  for (let i = 0; i < world.vents.length; i++) {
+    if (!world.vents[i]) continue
+    const kind = world.kind[i]
+    if (kind === contact.rift) assert.ok(world.opening[i] > 0)
+    else assert.ok((kind === contact.subduction || kind === contact.arc) && world.opening[i] < 0)
+    assert.ok(world.volcanism[i] > 0 && world.bedrock[i] === rock.volcanic)
+  }
+  const atlas = { planet: world, frame: siteFrame(volcano) }
+  const floor = planetSample(atlas, 0, 0)
+  assert.ok(floor.crater > 0.9 && floor.h > 0)
+  for (const sign of [-1, 1]) {
+    let rim = -Infinity
+    for (let x = 120; x <= 1500; x += 60) rim = Math.max(rim, planetSample(atlas, sign * x, 0).h)
+    assert.ok(rim > floor.h + 100)
+  }
+})
+
+test('the open plains, steppe and runway shortcuts face distant high ground', () => {
   const rad = Math.PI / 180
-  // Fly west over the reported flat stretch on the production grid.
-  const lat = -34.011 * rad, lon = 152.1 * rad
-  const steppe = frameAt([Math.sin(lon), Math.tan(lat), Math.cos(lon)], -Math.PI / 2)
   const frame = startingFrame(world, 'runway')
   const home = planetAirports({ planet: world, frame }).nearest(0, 0)
-  for (const view of [steppe, frameAt(frame.slice(6), home.heading)]) {
+  const runway = frameAt(frame.slice(6), home.heading)
+  for (const view of [siteFrame(plain), siteFrame(steppe), runway]) {
     const cell = (x: number, z: number) => cellAt(world.grid.size, ...direction(view, x, z))
     const origin = cell(0, 0)
-    if (view === steppe) assert.ok(world.relief[origin] < 60 && world.height[origin] > 0 && !world.lakeDepth[origin])
+    if (view !== runway) assert.ok(world.relief[origin] < 60 && world.height[origin] > 0 && !world.lakeDepth[origin])
     const eye = radiusM + world.height[origin] + 145
     let highest = -Infinity
     for (let ray = -5; ray <= 5; ray++) {

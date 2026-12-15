@@ -1,6 +1,6 @@
 import { coordinates, course, frameAt, radiusM } from './chart.ts'
 import type { Planet } from './geology.ts'
-import { globe, orientation, unproject } from './globe.ts'
+import { globe, orientation, originsKey, unproject } from './globe.ts'
 import { landmarks, names } from './landmarks.ts'
 import { clamp } from './noise.ts'
 import { detailOpacity } from './planetCamera.ts'
@@ -29,6 +29,13 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
   const canvas = document.querySelector<HTMLCanvasElement>('#earth')!
   const marks = document.querySelector<HTMLCanvasElement>('#earth-pins')!
   const ctx = marks.getContext('2d')!
+  const origins = el('orbit-origins')
+  for (const [color, label] of originsKey) {
+    const item = document.createElement('span')
+    item.textContent = label
+    item.style.borderColor = color
+    origins.append(item)
+  }
   let renderer: ReturnType<typeof globe>
   let view: View
   let lon = 0, lat = 0, zoom = 1, scale = 1, ratio = 1
@@ -58,6 +65,7 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
     // At regional scale use the explorer's overhead terrain, so planning
     // a flight shows the shore and inlets between the global grid points.
     const span = Math.max(width, height) * radiusM / scale
+    origins.hidden = layer.selectedIndex !== 9
     const opacity = detailOpacity(span, layer.selectedIndex)
     displacement = (1 - opacity) / radiusM
     renderer.draw({ frame, scale: scale * ratio, layer: layer.selectedIndex, displacement,
@@ -193,7 +201,7 @@ export function planner(choose: (action: Action, point: number[]) => void, resum
     const { grid } = view.planet
     const site = Number(places.value)
     places.selectedIndex = 0
-    zoom = 13
+    zoom = view.planet.vents[site] ? 42 : 13
     center([grid.x[site], grid.y[site], grid.z[site]])
   }
   el('orbit-in').onclick = () => move(0, 0, 1.8)

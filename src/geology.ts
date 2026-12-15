@@ -1,3 +1,4 @@
+import { contactNormal, formerCollisions, velocity, volcanoes } from './deformation.ts'
 import { drain } from './drainage.ts'
 import { carveIce, localRelief, oceanMask, remnants } from './landforms.ts'
 import { clamp, hash, mix, random, smooth, tau } from './noise.ts'
@@ -8,15 +9,9 @@ type Grid = ReturnType<typeof sphere>
 export type Vector = [number, number, number]
 export type Planet = ReturnType<typeof generatePlanet>
 
-// A plate rotates around an Euler pole. Its angular velocity includes the
-// radius factor here so the result is in relative surface speed units.
-export function velocity([a, b, c]: Vector, x: number, y: number, z: number): Vector {
-  return [b * z - c * y, c * x - a * z, a * y - b * x]
-}
-
-function platesFor(seed: number) {
+function platesFor(seed: number, fragments?: number) {
   const rand = random(hash(seed, 0, 17))
-  const count = 18 + Math.floor(7 * rand())
+  const count = fragments ?? 18 + Math.floor(7 * rand())
   function direction(y: number, phi: number, scale = 1): Vector {
     const r = Math.sqrt(1 - y * y) * scale
     return [r * Math.cos(phi), scale * y, r * Math.sin(phi)]
@@ -130,12 +125,11 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
 
     // Sample the rock column at the depth exposed by folding. Layers
     // vary faster with depth than along the belt, and can pinch out.
-    const belt = smooth(0.01, 0.68, noise(4, 26) + 0.26 * noise(9, 27))
     const fold = noise(2.8, 34) + 0.075 * noise(7, 35) + 0.024 * noise(15, 44)
     const beds = noise3(22 * fold, 6 * a + 4 * c, 7 * b - 3 * c, 1, seed + 45)
     const ribs = smooth(-0.49, 0.55, beds + 0.23 * rough[i])
-    const highland = noise(3, 29)
-    const platform = 145 + 210 * noise(2, 22) + 560 * smooth(0.08, 0.72, highland)
+    const highland = noise3(a, b, c, 3, seed + 29)
+    const platform = 145 + 210 * noise3(a, b, c, 2, seed + 22) + 560 * smooth(0.08, 0.72, highland)
     // An old sedimentary platform can carry resistant sandstone or more
     // soluble carbonate beds. Joints and water attack these differently.
     const cap = caprock[i] = smooth(0.24, 0.62, highland) * smooth(0.18, 0.43, continent)
@@ -143,60 +137,57 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     // A few metres of old floodplain relief steer runoff across very
     // shallow grades without covering the plains in short steep hills.
     const alluvium = 5 * noise(66, 42) + 1.8 * noise(142, 43)
-    const plain = platform + 140 * interior + 18 * noise(8, 28) + 9 * folds + (1 - belt) * alluvium
+    const plain = platform + 140 * interior + 31 * noise(8, 28) + 9 * folds + alluvium
     // Older platforms retain broad warping, even where today's climate
     // is too dry for much weathering. Leave low alluvial plains gentle.
     const plateau = 820 + 180 * noise(5, 46) + 100 * noise(15, 47) + 64 * folds
-    const inland = plain + plateau * cap + belt * (1 - 0.8 * cap) * (435 + 310 * ribs + 220 * rough[i] + 85 * folds)
-    // Outside the high belts, patches of the folded strata survive as
-    // lower ridges. Broad sediment-filled basins bury the old beds entirely.
-    const exposure = noise(7, 52) + 0.28 * noise(16, 53)
-    const exposed = smooth(0.04, 0.27, exposure) * (1 - cap) * (1 - belt) * smooth(0.13, 0.39, continent)
-    const spine = noise3(9 * fold, 10 * a + 8 * c, 10 * b - 5 * c, 1, seed + 54)
-    const crest = 1 - smooth(0.04, 0.46, Math.abs(spine + 0.31 * folds))
-    strata[i] = exposed * (120 + 470 * crest + 95 * ribs)
-    // Older mountain belts run across today's plate interiors. A broad
-    // shoulder flanks a broken crest above the low sedimentary platform.
-    // The drainage pass below cuts gaps through both along inherited valleys.
-    const axis = noise3(a, b, c, 16, seed + 60) + 0.17 * noise(28, 56)
-    const shoulder = 1 - smooth(0, 0.22, Math.abs(axis))
-    const summit = 1 - smooth(0, 0.11, Math.abs(axis + 0.053 * rough[i]))
-    const range = 0.5 * (shoulder + summit) * (1 - 0.8 * cap) * smooth(0.1, 0.33, continent)
-    strata[i] += range * (2800 + 860 * ribs + 1300 * rough[i] + 950 * noise(17, 57))
-    bedrock[i] = cap > 0.5 ? (carbonate > 0.5 ? rock.limestone : rock.sandstone)
-      : belt > 0.35 ? rock.folded : rock.sediment
-    erodibility[i] = mix(mix(1.45, 1.2 - 0.82 * ribs, belt), 0.38 + 0.42 * carbonate, cap)
+    const inland = plain + plateau * cap
+    // Store the resistance of the beds, independent of whether they folded.
+    strata[i] = ribs
+    bedrock[i] = cap > 0.5 ? (carbonate > 0.5 ? rock.limestone : rock.sandstone) : rock.sediment
+    erodibility[i] = mix(1.45, 0.38 + 0.42 * carbonate, cap)
     base[i] = mix(mix(seafloor, shelf, smooth(-0.23, 0.04, continent)), inland, smooth(0.09, 0.41, continent))
     moisture[i] = clamp(0.64 - 0.46 * Math.exp(-(((Math.abs(y[i]) - 0.45) / 0.19) ** 2))
       + 0.5 * noise(4, 31) + 0.25 * noise(12, 32) + 0.11 * noise(40, 33))
+  }
+
+  const warped = { x: wx, y: wy, z: wz }
+  const fragments = platesFor(hash(seed, 0, 60), 360)
+  const ancient = formerCollisions(grid, crust, fragments, warped)
+  for (let i = 0; i < n; i++) {
+    // Older belts have worn down. Strong beds retain folded ribs where
+    // convergence shortened the crust, while the platform buries weak folds.
+    const shortening = ancient[i] * smooth(0.5, 1, crust[i])
+    const folds = smooth(60, 800, shortening)
+    const ribs = strata[i]
+    const resistance = Math.max(0.15, 0.63 + 0.27 * ribs + 0.32 * rough[i])
+    const rise = 3850 * (1 - Math.exp(-shortening / 3850)) * resistance
+    // Route runoff after the first quarter of the rise. Established
+    // rivers can keep cutting through the remaining uplift.
+    strata[i] = rise * 0.75 + folds * (1 - caprock[i]) * (75 + 490 * ribs)
+    ancient[i] = rise * 0.25
+    base[i] += ancient[i]
+    if (folds > 0.5) bedrock[i] = rock.folded
+    erodibility[i] = mix(erodibility[i], 1.2 - 0.82 * ribs, folds)
+    caprock[i] *= 1 - folds
+  }
+  remnants(grid, base, strata)
+  for (let i = 0; i < n; i++) {
+    ancient[i] += strata[i]
+    base[i] += strata[i]
   }
 
   // Measure motion only at contacts, then spread each side's profile
   // inland. The same margin determines the line, trench and volcanic arc.
   const source = new Int32Array(n).fill(-1)
   const queue = new Int32Array(n)
-  const overriding = new Uint8Array(n)
+  const overriding = new Uint8Array(n), supply = field()
   let tail = 0
   for (let i = 0; i < n; i++) {
     const l = neighbors[i * 8], r = neighbors[i * 8 + 1], u = neighbors[i * 8 + 2], v = neighbors[i * 8 + 3]
     if (plate[l] === plate[i] && plate[r] === plate[i] && plate[u] === plate[i] && plate[v] === plate[i]) continue
     const a = plates[plate[i]], b = plates[other[i]]
-    const ax = b.center[0] - a.center[0], ay = b.center[1] - a.center[1], az = b.center[2] - a.center[2]
-    const score = (j: number) => wx[j] * ax + wy[j] * ay + wz[j] * az
-    // The local gradient of the difference in warped Voronoi scores
-    // points across the boundary from plate A toward plate B.
-    const dx = x[r] - x[l], dy = y[r] - y[l], dz = z[r] - z[l]
-    const ex = x[v] - x[u], ey = y[v] - y[u], ez = z[v] - z[u]
-    const dd = dx * dx + dy * dy + dz * dz, ee = ex * ex + ey * ey + ez * ez
-    const de = dx * ex + dy * ey + dz * ez
-    const ds = score(r) - score(l), es = score(v) - score(u)
-    const m = (ds * ee - es * de) / (dd * ee - de * de)
-    const t = (es * dd - ds * de) / (dd * ee - de * de)
-    let nx = dx * m + ex * t, ny = dy * m + ey * t, nz = dz * m + ez * t
-    const len = Math.max(1e-6, Math.sqrt(nx * nx + ny * ny + nz * nz))
-    nx /= len
-    ny /= len
-    nz /= len
+    const [nx, ny, nz, len] = contactNormal(grid, warped, i, a, b)
     const d = Math.min(2 / size, distance[i] / len)
     const px = x[i] + nx * d, py = y[i] + ny * d, pz = z[i] + nz * d
     const va = velocity(a.rotation, px, py, pz), vb = velocity(b.rotation, px, py, pz)
@@ -250,14 +241,19 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
       const side = plate[i] < other[i] ? 1 : -1
       const tilt = segment * side
       // The active valley steps between overlapping faults within the belt.
-      const offset = noise3(x[i], y[i], z[i], 20, seed + 50)
-      across = Math.abs(across + side * 6 * offset) * (1 + 0.5 * tilt)
+      const offset = 6 * noise3(x[i], y[i], z[i], 20, seed + 50) + 2.4 * noise3(x[i], y[i], z[i], 51, seed + 58)
+      across = Math.abs(across + side * offset) * (1 + 0.5 * tilt)
       relief *= 0.33 + 0.86 * Math.abs(segment) + 0.2 * tilt
-    } else if (kind[i] === contact.arc && overriding[best]) {
-      // Volcanism clusters on parts of the upper plate. Leave gaps along
-      // the arc without changing the boundary or the sinking side.
+      // Melt can rise along the border fault as well as on the rift axis.
+      const melt = 0.48 + 0.65 * noise3(wx[i], wy[i], wz[i], 20, seed + 51)
+      const fault = Math.abs(side * d - 13 * segment)
+      supply[i] = melt * opening[i] * crust[i] * (1 - smooth(0, 7, fault))
+    } else if ((kind[i] === contact.arc || kind[i] === contact.subduction) && overriding[best]) {
+      // Melt reaches the overriding side behind the trench. Reserve some
+      // of the broad arc relief for individual volcanoes.
       const activity = noise3(wx[i], wy[i], wz[i], 19, seed + 51)
-      relief *= 1 + 0.54 * activity * smooth(3, 10, d)
+      supply[i] = -opening[i] * (0.8 + 0.45 * activity) * (1 - smooth(0, 7, Math.abs(across - 13)))
+      relief *= 1 + (0.38 * activity - 0.16) * smooth(3, 10, d)
     }
     uplift[i] = relief * (1 - smooth(40, 54, d)) * displacement(kind[i], Math.abs(opening[i]), across, !!overriding[best], rough[i])
     for (let j = 0; j < 8; j++) {
@@ -279,12 +275,21 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     }
     uplift.set(height)
   }
+  const { vents, volcanism } = volcanoes(grid, supply)
   for (let i = 0; i < n; i++) {
     // Taper small-scale crags where uplift dies away into the foreland.
     if (uplift[i] > 0) uplift[i] *= 1 + 0.3 * rough[i] * smooth(100, 1100, uplift[i])
-    // Newly emplaced volcanic rock covers older strata along the arc.
-    if (kind[i] === contact.arc || kind[i] === contact.subduction) {
-      const cover = smooth(150, 1000, uplift[i])
+    const arc = kind[i] === contact.arc || kind[i] === contact.subduction
+    uplift[i] += volcanism[i]
+    // Taper stacked uplifts before the flight sampler's 7800 m ceiling.
+    const extra = base[i] + uplift[i] - 6200
+    if (extra > 0) {
+      const rise = 6200 - base[i] + 1300 * (1 - Math.exp(-extra / 1300))
+      volcanism[i] *= rise / uplift[i]
+      uplift[i] = rise
+    }
+    if (arc || volcanism[i]) {
+      const cover = Math.max(smooth(0, 190, volcanism[i]), arc ? smooth(150, 1000, uplift[i]) : 0)
       if (cover > 0.5) bedrock[i] = rock.volcanic
       erodibility[i] = mix(erodibility[i], 0.55, cover)
       caprock[i] *= 1 - cover
@@ -297,16 +302,6 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
       caprock[i] *= 1 - exposure
     }
     height[i] = base[i] + uplift[i]
-    strata[i] *= smooth(0, 130, height[i]) * (1 - smooth(130, 570, Math.abs(uplift[i])))
-  }
-  remnants(grid, height, strata)
-  for (let i = 0; i < n; i++) {
-    if (!strata[i]) continue
-    base[i] += strata[i]
-    height[i] = base[i] + uplift[i]
-    const resistance = smooth(65, 265, strata[i])
-    erodibility[i] = mix(erodibility[i], 0.62, resistance)
-    if (resistance > 0.5) bedrock[i] = rock.folded
   }
 
   rainShadow(grid, height, moisture)
@@ -337,6 +332,6 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
   const ocean = oceanMask(height, neighbors)
   const drainage = drain(height, neighbors, area, { ocean, moisture, erodibility, grid })
   const relief = localRelief(grid, height, drainage.lakeDepth)
-  return { grid, seed, plates, plate, other, crust, base, moisture, distance, uplift, kind, opening, shear,
-    height, bedrock, weathering, glacial, ocean, relief, ...drainage }
+  return { grid, seed, plates, plate, other, crust, base, ancient, moisture, distance, uplift, kind, opening, shear,
+    height, bedrock, vents, volcanism, weathering, glacial, ocean, relief, ...drainage }
 }

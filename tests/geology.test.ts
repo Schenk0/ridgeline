@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { boundary, contact, displacement, generatePlanet, velocity } from '../src/geology.ts'
+import { formerCollisions, velocity } from '../src/deformation.ts'
+import { boundary, contact, displacement, generatePlanet, type Vector } from '../src/geology.ts'
 import { orientation, unproject } from '../src/globe.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
 
@@ -8,6 +9,23 @@ test('rotating plates are stationary at the pole and move tangentially at the eq
   assert.deepEqual(velocity([0, 1, 0], 0, 1, 0), [0, 0, 0])
   assert.deepEqual(velocity([0, 1, 0], 0, 0, 1), [1, 0, 0])
   assert.deepEqual(velocity([0, 1, 0], 1, 0, 0), [0, 0, -1])
+})
+
+test('old continental ranges follow shortening and reverse sides when the motion reverses', () => {
+  const grid = sphere(56)
+  const crust = new Float32Array(grid.area.length).fill(1)
+  const rise = (left: Vector, right: Vector) => formerCollisions(grid, crust, [
+    { center: [-1, 0, 0], rotation: left }, { center: [1, 0, 0], rotation: right },
+  ])
+  const east: Vector = [0, 0.65, 0], west: Vector = [0, -0.65, 0]
+  const front = cellAt(grid.size, 0, 0, 1), back = cellAt(grid.size, 0, 0, -1)
+  const forward = rise(east, west), reverse = rise(west, east)
+  assert.ok(forward[front] > 0 && forward[back] === 0)
+  assert.ok(reverse[front] === 0 && reverse[back] > 0)
+  assert.ok(!rise(east, east).some(Boolean))
+  assert.ok(!rise([1, 0, 0], [-1, 0, 0]).some(Boolean))
+  crust.set(grid.x.map(x => Number(x < 0)))
+  assert.ok(!rise(east, west).some(Boolean))
 })
 
 test('normal motion and crust distinguish mountain belts, sinking slabs, rifts and spreading', () => {

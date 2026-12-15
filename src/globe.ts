@@ -2,6 +2,8 @@ import { landscape, type CloseView } from './landscape.ts'
 import { type Planet, type Vector } from './geology.ts'
 import { radius } from './sphere.ts'
 
+export const originsKey = [['#b87dfa', 'Older collision'], ['#f25c30', 'Active uplift'], ['#ffdb3d', 'Volcanic deposits']]
+
 const overlays = `vec3 elevationColor(float h){
   if(h<0.)return mix(vec3(.055,.105,.27),vec3(.28,.74,.85),smoothstep(-5600.,0.,h));
   vec3 low=mix(vec3(.15,.39,.255),vec3(.855,.786,.45),smoothstep(0.,1200.,h));
@@ -59,7 +61,7 @@ void main(){
 const fragment = `#version 300 es
 precision highp float;
 precision highp samplerCube;
-uniform samplerCube relief, geology, ids, processes;
+uniform samplerCube relief, geology, ids, processes, origins;
 uniform mat3 frame;
 uniform vec2 viewport;
 uniform float scale;
@@ -190,13 +192,19 @@ void main(){
     float cut=max(change.y,change.z);
     vec3 agent=cut>abs(change.w)?(change.y>change.z?ice:joint):water;
     c=mix(rock,agent,smoothstep(.0,1.,sqrt(max(cut,abs(change.w))/60.)));
-  }else{
+  }else if(layer==8){
     float m=change.x;
     c=mix(vec3(.137,.52,.416),vec3(.644,.844,.35),smoothstep(0.,60.,m));
     c=mix(c,vec3(.906,.706,.31),smoothstep(60.,200.,m));
     c=mix(c,vec3(.85,.38,.225),smoothstep(200.,500.,m));
     c=mix(c,vec3(1.,.945,.88),smoothstep(500.,1000.,m));
     if(h<0. || lake>.5)c=vec3(.05,.12,.19);
+  }else{
+    vec2 rock=texture(origins,p).xy;
+    c=level<0.?vec3(.04,.1,.17):vec3(.26,.32,.36);
+    c=mix(c,vec3(.72,.49,.98),smoothstep(0.,900.,rock.x));
+    c=mix(c,vec3(.95,.36,.19),smoothstep(0.,1300.,geo.x-rock.y));
+    c=mix(c,vec3(1.,.86,.24),smoothstep(0.,530.,rock.y));
   }
   c*=shade*mix(.84+.29*sunlit,.94+.15*sunlit,layer==0?0.:1.);
   if(layer>0){
@@ -235,7 +243,9 @@ export function globe(canvas: HTMLCanvasElement) {
   const program = compile(gl,vertex,fragment)
   gl.useProgram(program)
   const uniform = (name: string) => gl.getUniformLocation(program, name)
-  const maps = ['relief', 'geology', 'ids', 'processes'].map((name, unit) => {
+  const units = ['relief', 'geology', 'ids', 'processes', 'origins'].map((name, i) => {
+    // Units 4 through 8 belong to the close terrain renderer.
+    const unit = name === 'origins' ? 9 : i
     const texture = gl.createTexture()
     gl.activeTexture(gl.TEXTURE0 + unit)
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture)
@@ -243,7 +253,7 @@ export function globe(canvas: HTMLCanvasElement) {
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, filter)
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, filter)
     gl.uniform1i(uniform(name), unit)
-    return texture
+    return unit
   })
   let local: ReturnType<typeof landscape> | undefined
   let planet: Planet
@@ -278,7 +288,7 @@ export function globe(canvas: HTMLCanvasElement) {
       }
       const count = size * size
       const data = new Float32Array(count * 4)
-      for (let unit = 0; unit < maps.length; unit++) {
+      for (const unit of units) {
         gl.activeTexture(gl.TEXTURE0 + unit)
         for (let face = 0; face < 6; face++) {
           for (let j = 0; j < count; j++) {
@@ -298,14 +308,18 @@ export function globe(canvas: HTMLCanvasElement) {
               data[k + 1] = kind[i]
               data[k + 2] = Math.log2(Math.max(1, flow[i] / 10))
               data[k + 3] = world.bedrock[i]
-            } else {
+            } else if (unit === 3) {
               data[k] = world.relief[i]
               data[k + 1] = world.glacial[i]
               data[k + 2] = world.weathering[i]
               data[k + 3] = world.erosion[i] - world.deposition[i]
+            } else {
+              data[2 * j] = world.ancient[i]
+              data[2 * j + 1] = world.volcanism[i]
             }
           }
-          gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RGBA16F, size, size, 0, gl.RGBA, gl.FLOAT, data)
+          gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, unit === 9 ? gl.RG16F : gl.RGBA16F,
+            size, size, 0, unit === 9 ? gl.RG : gl.RGBA, gl.FLOAT, data)
         }
       }
     },
