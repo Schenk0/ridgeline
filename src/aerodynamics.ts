@@ -223,7 +223,7 @@ export function forces(
     0.65 * slip * slip +
     0.04 * (left * left + right * right + rudder * rudder)
   // Arrest small sideslips promptly without multiplying broadside loads.
-  const side = (4 * slip) / (1 + 5 * slip * slip)
+  const side = mix(0.65 * slip, (4 * slip) / (1 + 5 * slip * slip), assist)
   return {
     surfaces,
     lift: q * coefficient * (1 - slip * slip),
