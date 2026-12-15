@@ -139,7 +139,7 @@ export class Flight {
   status: 'flying' | 'landed' | 'crashed' = 'flying'
   reason = ''
   impactDetail = ''
-  impact?: { effect: 'dust' | 'explosion' | 'splash'; x: number; y: number; z: number }
+  impact?: { effect: 'explosion' | 'splash'; x: number; y: number; z: number }
   approachHint = ''
   // -Z points out the nose. These axes stay continuous even when
   // heading and bank are ambiguous at the top of a vertical climb.
@@ -255,9 +255,9 @@ export class Flight {
     this.agl = this.y - surface(world, this.x, this.z) - p.gear
   }
 
-  private crash(hit: ReturnType<typeof contact>, reason: string, severity: number, detail = '') {
+  private crash(hit: ReturnType<typeof contact>, reason: string, detail = '') {
     const { x, y, z } = hit
-    this.impact = { x, y, z, effect: hit.water ? 'splash' : severity >= 12 ? 'explosion' : 'dust' }
+    this.impact = { x, y, z, effect: hit.water ? 'splash' : 'explosion' }
     this.impactDetail = detail
     this.status = 'crashed'
     this.reason = reason
@@ -393,14 +393,13 @@ export class Flight {
         this.approachHint = finalApproach(this, site) ?? ''
       if (this.agl <= 67) {
         const hit = contact(world, this, site)
-        if (hit.obstacle) return this.crash(hit, hit.obstacle, this.speed)
+        if (hit.obstacle) return this.crash(hit, hit.obstacle)
         if (this.y <= hit.height) {
-          if (hit.water) return this.crash(hit, 'Water impact', this.speed)
+          if (hit.water) return this.crash(hit, 'Water impact')
           // Keep the horizontal stick usable for taxiing on touchscreens.
           const steering = clamp(yaw + bank, -1, 1)
           const moment = groundReaction(world, this, hit, steering, controls.brake, dt)
-          if (moment.reason !== undefined)
-            return this.crash(hit, moment.reason, moment.severity, moment.detail)
+          if (moment.reason !== undefined) return this.crash(hit, moment.reason, moment.detail)
           touching = hit.tires.length > 0
           aero.pitch += moment.pitch
           aero.roll += moment.roll

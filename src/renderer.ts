@@ -163,7 +163,6 @@ export function renderer(gl: WebGL2RenderingContext) {
       elapsed: gl.getUniformLocation(p, 'elapsed'),
       projectionScale: gl.getUniformLocation(p, 'projectionScale'),
       pixelScale: gl.getUniformLocation(p, 'pixelScale'),
-      splash: gl.getUniformLocation(p, 'splash'),
       reflection: gl.getUniformLocation(p, 'reflection'),
     }
   }
@@ -871,11 +870,6 @@ export function renderer(gl: WebGL2RenderingContext) {
       lastTime = time
       const explosion = crash && f.impact?.effect === 'explosion' ? f.impact : undefined
       if (crash) mode = 'chase'
-      if (crash && !explosion) {
-        const settle = 1 - Math.exp(-impactTime * 8)
-        mat4.rotateX(model, model, -0.39 * settle)
-        mat4.rotateZ(model, model, 0.44 * settle)
-      }
       if (survey) survey.update(world, eye, view)
       else if (explosion) camera.explosion(f, explosion, world, impactTime)
       else camera.update(f, mode, time, world, impactTime)
@@ -1023,11 +1017,10 @@ export function renderer(gl: WebGL2RenderingContext) {
           gl.depthMask(true)
           gl.disable(gl.BLEND)
         }
-        if (crash && impactTime < 1.35) {
+        if (f.impact?.effect === 'splash' && impactTime < 1.35) {
           use(impact)
           gl.uniform1f(impact.elapsed, impactTime)
           gl.uniform1f(impact.pixelScale, pixelScale)
-          gl.uniform1i(impact.splash, Number(f.impact?.effect === 'splash'))
           gl.enable(gl.BLEND)
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
           gl.depthMask(false)

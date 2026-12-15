@@ -132,6 +132,7 @@ export function contact(world: World, f: Flight, site?: Airport) {
   return { height, ...point, water, obstacle, pitch, bank, sink, acrossSpeed, tires }
 }
 
+const gearLimit = 5.5
 const rate = (speed: number) => speed.toFixed(1) + ' m/s'
 
 // A slope under the approach path can give a false sink-rate warning.
@@ -176,10 +177,9 @@ export function groundReaction(
   dt: number,
 ) {
   if (hit.part !== 'Wheel' || f.gearExtension < 1) {
-    const severity = Math.hypot(hit.sink, hit.acrossSpeed * 0.5, f.speed * 0.25)
     if (f.gearExtension < 1 && (hit.part === 'Wheel' || hit.part === 'Belly' || hit.part === 'Tail'))
-      return { reason: 'Gear not down', detail: 'Press G earlier on approach', severity }
-    return { reason: hit.part + ' strike', detail: '', severity }
+      return { reason: 'Gear not down', detail: 'Press G earlier on approach' }
+    return { reason: hit.part + ' strike', detail: '' }
   }
 
   // Size the springs for equal static compression with no net pitching moment.
@@ -216,11 +216,13 @@ export function groundReaction(
     const sink = -vec3.dot(velocity, normal)
     const slip = vec3.dot(velocity, across)
     const side = Math.abs(slip) * 0.5
-    const severity = Math.hypot(Math.max(0, sink), side)
-    if (severity > 5.5) {
-      return side > sink
-        ? { reason: 'Sideways impact', detail: rate(Math.abs(slip)) + ' sideways', severity }
-        : { reason: 'Hard impact', detail: rate(sink) + ' into the ground', severity }
+    if (Math.hypot(Math.max(0, sink), side) > gearLimit) {
+      const sideways = side > sink
+      const speed = sideways ? rate(Math.abs(slip)) + ' sideways' : rate(sink) + ' into the ground'
+      return {
+        reason: sideways ? 'Sideways impact' : 'Hard impact',
+        detail: speed + '\nLanding gear overloaded · ' + rate(gearLimit) + ' combined limit',
+      }
     }
 
     // A rebounding strut can push but never pull the aircraft toward the ground.

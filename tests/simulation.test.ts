@@ -602,12 +602,26 @@ test('one wheel rolls the plane toward a cross slope while rising ground can ove
   const hard = arrive(0.065, 0)
   assert.equal(hard.status, 'crashed')
   assert.equal(hard.reason, 'Hard impact')
-  assert.match(hard.impactDetail, /^\d+\.\d m\/s into the ground$/)
-  assert.equal(hard.impact?.effect, 'dust')
+  assert.match(hard.impactDetail, /^\d+\.\d m\/s into the ground/)
+  assert.equal(hard.impact?.effect, 'explosion')
   assert.equal(arrive(0, 0.35).reason, 'Wing strike')
 })
 
-test('a dive explodes at the nose while a slower wing strike kicks up dust', () => {
+test('a high-speed hard touchdown explodes at the wheels', () => {
+  const f = new Flight(world, 'approach', 'raptor')
+  f.x = strip.x
+  f.z = strip.z
+  f.y = contact(world, f).height + 0.01
+  f.speed = 694 / 3.6
+  f.track[1] = -8.6 / f.speed
+  vec3.normalize(f.track, f.track)
+  f.advance(world, 1 / 120)
+  assert.equal(f.reason, 'Hard impact')
+  assert.equal(f.impactDetail, '8.6 m/s into the ground\nLanding gear overloaded · 5.5 m/s combined limit')
+  assert.equal(f.impact?.effect, 'explosion')
+})
+
+test('both a nose dive and a slow wing strike explode at contact', () => {
   const dive = new Flight(world, 'approach', 'raptor')
   dive.y += 10 // Allow the nose to rotate below the extended wheels.
   fly(dive, 3, { pitch: -1 })
@@ -622,7 +636,7 @@ test('a dive explodes at the nose while a slower wing strike kicks up dust', () 
   banked.y = strip.y + 2.4
   fly(banked, 0.2)
   assert.equal(banked.reason, 'Wing strike')
-  assert.equal(banked.impact?.effect, 'dust')
+  assert.equal(banked.impact?.effect, 'explosion')
   assert.ok(banked.agl > 0)
 })
 
