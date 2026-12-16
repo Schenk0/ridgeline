@@ -610,7 +610,6 @@ const map = planner((action, unit, field, secondary) => {
 })
 
 function openMap() {
-  if (busy || panel.open || map.active) return
   release()
   map.open({
     chart: terrain.districts?.chart,
@@ -626,7 +625,6 @@ function openMap() {
   updateCursor()
   countFrame(0, false)
 }
-el('open-map').onclick = el('map-button').onclick = openMap
 
 const keys = new Set<string>()
 let pointer: number | undefined,
@@ -687,8 +685,6 @@ window.addEventListener('keydown', (e) => {
     case 'BracketRight':
       cycleLayer(1)
       break
-    case 'KeyC':
-    case 'KeyN':
     case 'KeyM':
       openMap()
       break

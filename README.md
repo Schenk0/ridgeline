@@ -19,7 +19,7 @@ Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **
 
 ## Explore a tectonic planet
 
-Press **M** or click the globe or minimap to pause flight. The map opens above your aircraft. Choose **Globe** to see the whole planet. Drag to rotate, click a location to center it and scroll or pinch to zoom. Double-click to descend. The camera tilts as you get closer. Right-drag to orbit, press **T** to switch between overhead and 3D, or press **G** to look around at eye level. **Home** returns to the aircraft. **Esc** resumes flight. The old **C** and **N** shortcuts open the same map.
+Press **M** to pause flight and open the map above your aircraft. Choose **Globe** to see the whole planet. Drag to rotate, click a location to center it and scroll or pinch to zoom. Double-click to descend. The camera tilts as you get closer. Right-drag to orbit, press **T** to switch between overhead and 3D, or press **G** to look around at eye level. **Home** returns to the aircraft. Press **M** again or **Esc** to resume flight.
 
 The **Surface** map shows present-day towns, roads and airports as soon as it opens. Select a dot or its name to centre the map. Zoom in to see streets, buildings, hospitals and harbours. Try **Explore → Largest city** for an overhead street map, then press **T** to see the skyline.
 

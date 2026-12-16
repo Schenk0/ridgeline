@@ -31,9 +31,6 @@
           <div id="runways"></div>
         </div>
         <nav>
-          <button id="map-button" title="3D map (M)" aria-label="3D map" aria-keyshortcuts="M">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
-          </button>
           <button id="sound" title="Toggle sound (T)" aria-label="Sound" aria-keyshortcuts="T" aria-pressed="false">
             <svg viewBox="0 0 24 24">
               <path d="M3 9h4l5-4v14l-5-4H3Z" />
@@ -114,12 +111,7 @@
             <span id="g-load"></span>
           </div>
         </section>
-        <button id="open-map" aria-label="Open terrain map" aria-keyshortcuts="M" aria-haspopup="dialog" title="Terrain map (M)">
-          <canvas id="map" width="320" height="320"></canvas>
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>
-          </svg>
-        </button>
+        <canvas id="map" width="320" height="320" aria-label="Minimap"></canvas>
       </footer>
     </main>
     <section id="crash" hidden role="alert">
