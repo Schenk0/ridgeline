@@ -32,7 +32,7 @@ Aim for the aircraft’s approach speed, line up with your direction of travel a
 
 ## Impacts
 
-The game checks the wheels, body, wings and tail against terrain, water, trees and airport buildings. Each wheel's impact depends on its velocity relative to the local slope. A sideways skid or a rising hillside can overload the gear even with little vertical speed. Airframe contact, including a tail strike during takeoff, ends the flight.
+The game checks the wheels, body, wings and tail against terrain, water, trees, airport buildings, houses and wharves. Moving freight vehicles are scenery and have no collision checks. Each wheel's impact depends on its velocity relative to the local slope. A sideways skid or a rising hillside can overload the gear even with little vertical speed. Airframe contact, including a tail strike during takeoff, ends the flight.
 
 The wheels can absorb up to 5.5 m/s of combined impact speed, a gameplay estimate. The game combines speed into the surface and half the sideways speed using the Pythagorean theorem. Forward speed alone won't overload the gear, but flying into rising ground increases the impact speed. Crashes explode at the contact point. On water, spray rises around the fireball and a ring of foam spreads across the surface. Press **R** to restart immediately.
 

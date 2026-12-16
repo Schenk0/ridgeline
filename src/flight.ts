@@ -14,7 +14,7 @@ import { advanceOnSphere, convergence, radiusM } from './chart.ts'
 import { mix, smooth } from './noise.ts'
 import { quat, vec3 } from 'gl-matrix'
 import { sag, tailDown, contact, groundReaction } from './landing.ts'
-import { approachStart, finalDistance } from './airports.ts'
+import { approachStart, finalDistance, localPoint } from './airports.ts'
 import { cell, survey, clamp, surface, river, tau, wrap, type World } from './terrain.ts'
 
 export { profiles, type Kind }
@@ -47,7 +47,8 @@ export function departure(world: World, start: Start, kind: Kind) {
   if (start === 'runway') {
     const a = world.airports.nearest(0, 0, minimumRunway(kind))
     const d = a.halfLength - 115
-    return { x: a.x - d * a.sin, z: a.z + d * a.cos, y: a.y, heading: a.heading }
+    const offset = a.parallel && Math.abs(localPoint(a, 0, 0).across - a.parallel) < 1 ? a.parallel : 0
+    return { x: a.x + offset * a.cos - d * a.sin, z: a.z + offset * a.sin + d * a.cos, y: a.y, heading: a.heading }
   }
   if (start === 'approach') return approachStart(world.airports.nearest(0, 0))
   if (world.atlas || start === 'globe') {

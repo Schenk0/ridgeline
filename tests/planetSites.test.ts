@@ -1,17 +1,22 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { approachStart, localPoint, runwayPair } from '../src/airports.ts'
+import { approachStart, fieldMargin, gradeSite, localPoint, runwayPair } from '../src/airports.ts'
+import { hitsBuilding } from '../src/airportBuildings.ts'
+import { civilisation, generations, industry } from '../src/civilisation.ts'
+import { countries, migration, readSociety } from '../src/societyMap.ts'
+import { hitsHouse, stride } from '../src/districts.ts'
 import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
-import { Flight, input } from '../src/flight.ts'
+import { departure, Flight, input } from '../src/flight.ts'
 import { plant } from '../src/forest.ts'
 import { contact, generatePlanet, rock } from '../src/geology.ts'
 import { iceCover } from '../src/ice.ts'
 import { ice, lake, landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
 import { planetSample } from '../src/planetTerrain.ts'
+import { alignment } from '../src/roads.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
-import { cell, createWorld, frozenWater, generatePage, ground, pages, tile } from '../src/terrain.ts'
+import { cell, N, createWorld, frozenWater, generatePage, ground, pages, tile } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
 
@@ -128,6 +133,38 @@ test('moving and rotating a chart preserves the runway and its practice approach
   assert.ok(airports.nearby(final.x, final.z, 3000).includes(a))
 })
 
+test('airports serve domestic settlements and the hub grades both runways around its terminal', () => {
+  const { towns, owner } = civilisation(world)
+  const fields = airfields(world)
+  for (const field of fields) {
+    const town = towns.find(t => t.cell === field.town)
+    assert.ok(town && town.population > 0)
+    assert.equal(owner[cellAt(world.grid.size, ...field.unit)], town.country)
+  }
+  const hub = fields.find(f => f.parallel)
+  assert.ok(hub)
+  const airport = planetAirports({ planet: world, frame: frameAt(hub.unit) }).nearest(0, 0)
+  assert.ok(airport.parallel)
+  assert.match(runwayPair(airport), /^\d\dL\/\d\dR$/)
+  assert.match(runwayPair(airport, true), /^\d\dR\/\d\dL$/)
+  for (const across of [0, airport.parallel]) {
+    const unit = direction(frameAt(hub.unit, hub.trueHeading), across, 0)
+    const w = createWorld(world.seed, 0, { planet: world, frame: frameAt(unit) })
+    const start = departure(w, 'runway', 'cub')
+    const runway = w.airports.nearest(0, 0)
+    assert.ok(Math.abs(localPoint(runway, start.x, start.z).across - across) < 0.1)
+    assert.ok(!hitsBuilding(airport, across, 0, 1))
+    for (const aft of [-airport.halfLength, 0, airport.halfLength]) {
+      const x = airport.x + across * airport.cos - aft * airport.sin
+      const z = airport.z + across * airport.sin + aft * airport.cos
+      assert.equal(gradeSite(airport, x, z, airport.y + 12, 0).height, airport.y)
+      assert.ok(fieldMargin(airport, across, aft) < 0)
+    }
+  }
+  assert.ok(hitsBuilding(airport, airport.parallel / 2, 0, 10))
+  assert.ok(!hitsBuilding(airport, airport.parallel / 2, 300, 1))
+})
+
 test('the valley departure points along a connected downstream course', () => {
   const frame = startingFrame(planet, 'valley')
   const route = valleyCourse({ planet, frame })
@@ -167,4 +204,95 @@ test('all aircraft can take off and land on the graded planetary runway', () => 
     const { across, aft } = localPoint(site, approach.x, approach.z)
     assert.ok(Math.abs(across) < site.halfWidth && Math.abs(aft) < site.halfLength)
   }
+})
+
+test('modern surveys complete the map without backdating remote claims or founding towns', () => {
+  const p = world, s = civilisation(p)
+  for (let i = 0; i < p.height.length; i++) {
+    if (p.height[i] <= 0 || p.lakeDepth[i]) continue
+    assert.ok(s.arrival[i] && s.arrival[i] <= generations)
+    assert.ok(s.owner[i] >= 0 && s.culture[i])
+  }
+  const i = s.surveyed.findIndex((g, i) => g > industry && s.arrival[i] === g)
+  assert.ok(i >= 0)
+  const g = s.surveyed[i]
+  assert.equal(readSociety(p, migration, i, g - 1).title, 'Unreached')
+  assert.equal(readSociety(p, migration, i, g).title, 'Surveyed')
+  assert.equal(readSociety(p, countries, i, g - 1).title, 'Unclaimed land')
+  assert.equal(readSociety(p, countries, i).title, s.countries[s.owner[i]].name)
+  assert.ok(!s.towns.some(t => t.cell === i))
+})
+
+test('road surveys go around a steep hill while keeping both junctions fixed', () => {
+  const start = { x: 0, z: 0 }, end = { x: 3600, z: 0 }
+  const route = alignment(start, end, (x,z) => ({
+    water: 0, h: 30 + 220 * Math.exp(-((x - 1800) ** 2 + z ** 2) / 250000),
+  }))
+  assert.equal(route[0].x, start.x)
+  assert.equal(route[0].z, start.z)
+  assert.equal(route.at(-1)!.x, end.x)
+  assert.equal(route.at(-1)!.z, end.z)
+  assert.ok(Math.max(...route.map(p => Math.abs(p.z))) > 500)
+  assert.ok(Math.max(...route.map(p => p.y)) < 60)
+})
+
+test('port earthworks reclaim the apron and dredge the water outside the quay', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  const port = w.districts!.works.find(b => b.quay && Math.hypot(b.x,b.z)<1500)
+  assert.ok(port)
+  const { x, z, c, s } = port
+  generatePage(w, { x: Math.floor(x/(tile*cell)), z: Math.floor(z/(tile*cell)) })
+  for (const u of [-72, -24, 0]) assert.ok(Math.abs(ground(w,x+u*c,z+u*s)-3) < .25)
+  assert.ok(ground(w,x+120*c,z+120*s) <= -8)
+})
+
+test('a rural bend draws both connected approaches and its farm lane reaches the yard', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  const { lines, works, layout, pavement } = w.districts!
+  const drives = lines.filter(l => l.track && Math.hypot(l.x,l.z) < 10000 &&
+    works.some(b => Math.hypot(l.x+l.dx-b.x, l.z+l.dz-b.z) < 1))
+  assert.ok(drives.length)
+  const bend = lines.find((l,k) => {
+    const next = lines[k+1]
+    return next && !l.track && !l.rail && !next.rail && !next.track &&
+      drives.some(d => Math.hypot(l.x-d.x,l.z-d.z) < 600) &&
+      Math.hypot(l.x+l.dx-next.x, l.z+l.dz-next.z) < 1 &&
+      Math.abs(l.dx*next.dz-l.dz*next.dx) > 40
+  })
+  assert.ok(bend)
+  const col = Math.round((bend.x+bend.dx)/cell), row = Math.round((bend.z+bend.dz)/cell)
+  generatePage(w, { x: Math.floor(col/tile), z: Math.floor(row/tile) })
+  const k = 4*((col & (N-1)) + (row & (N-1))*N)
+  const joint = (Math.round(bend.x+bend.dx)-col*cell+128) | ((Math.round(bend.z+bend.dz)-row*cell+128)<<8)
+  const asphalt = pavement.slice(k,k+4).filter((_,j) => ((layout[k+3] >> (2*j)) & 3) === 1)
+  assert.ok(asphalt.some(line => (line >>> 16) === joint))
+  assert.ok(asphalt.some(line => (line & 65535) === joint))
+})
+
+test('city collision follows a lot across a rotated terrain chart and clears a reused page', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  generatePage(w, { x: 0, z: 0 })
+  const blocks = w.districts!.blocks[0]!
+  let lot = 0
+  while (lot < blocks.length && (blocks[lot] < 60 || blocks[lot + 1] < 60)) lot += stride
+  assert.ok(lot < blocks.length)
+  const x = blocks[lot], z = blocks[lot + 1]
+  assert.ok(hitsHouse(w, x, z, ground(w, x, z) + 2))
+  assert.ok(!hitsHouse(w, x, z, ground(w, x, z) + 80))
+  const rotated = frameAt(direction(frame, -8000, 9000), 1.7)
+  const other = createWorld(seed, 0, { planet: world, frame: rotated })
+  const p = project(rotated, direction(frame, x, z))
+  generatePage(other, { x: Math.floor(p.x / (tile * cell)), z: Math.floor(p.z / (tile * cell)) })
+  assert.ok(hitsHouse(other, p.x, p.z, ground(other, p.x, p.z) + 2))
+  generatePage(w, { x: pages, z: 0 })
+  assert.ok(!hitsHouse(w, x, z, 0))
 })

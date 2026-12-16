@@ -1,4 +1,5 @@
-import { coordinates, course, frameAt, radiusM } from './chart.ts'
+import { coordinates, course, direction, frameAt, radiusM } from './chart.ts'
+import { civilisation, generations, statehood, townRadius } from './civilisation.ts'
 import type { Planet } from './geology.ts'
 import { globe, layerKeys, orientation, unproject } from './globe.ts'
 import { landmarks, names } from './landmarks.ts'
@@ -7,6 +8,8 @@ import { closest, detailOpacity, orbitalSpan, pitchFor, rad, viewingAngles, zoom
 import { airfields } from './planetSites.ts'
 import { mainTributaries } from './riverSurface.ts'
 import { cellAt } from './sphere.ts'
+import { age, aviation, countries, destinations, drawSociety, migration, readSociety, societyLayers } from './societyMap.ts'
+import { timeline } from './timeline.ts'
 import { regionInfo, wheelZoom } from './map.ts'
 
 const el = (id: string) => document.getElementById(id)!
@@ -20,13 +23,14 @@ type View = {
 }
 type Field = ReturnType<typeof airfields>[number]
 
-export function planner(choose: (action: Action | undefined, point: number[]) => void) {
+export function planner(choose: (action: Action | undefined, point: number[], field?: Field, secondary?: boolean) => void) {
   const panel = document.querySelector<HTMLDialogElement>('#orbit')!
   const layer = document.querySelector<HTMLSelectElement>('#geography')!
   const places = document.querySelector<HTMLSelectElement>('#destinations')!
   const canvas = document.querySelector<HTMLCanvasElement>('#earth')!
   const marks = document.querySelector<HTMLCanvasElement>('#earth-pins')!
   const ctx = marks.getContext('2d')!
+  const history = timeline(() => draw())
   const pointers = new Map<number, PointerEvent>()
   let renderer: ReturnType<typeof globe>
   let view: View
@@ -35,7 +39,14 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
   let frame: number[], focus: number[], cell = -1
   let info: ReturnType<typeof regionInfo>
   let runway: Field | undefined, nearest: Field
+  let secondary = false
   let queued = 0, settle = 0
+  let hitMarker: ReturnType<typeof drawSociety> | undefined
+  const human = () => layer.selectedIndex >= countries
+  const group = document.createElement('optgroup')
+  group.label = 'Civilisation'
+  for (const name of societyLayers) group.append(new Option(name))
+  layer.append(group)
 
   const fullSpan = () => radiusM * Math.max(canvas.clientWidth, canvas.clientHeight) /
     (.42 * Math.min(canvas.clientWidth, canvas.clientHeight))
@@ -63,17 +74,29 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
     if (selected !== cell) {
       cell = selected
       info = regionInfo(planet, cell)
-      el('processes').textContent = info.explanation
-      el('downstream').hidden = planet.receiver[cell] < 0
     }
     scale = Math.max(width, height) * radiusM / span
     const index = layer.selectedIndex
-    const opacity = detailOpacity(span)
-    const displacement = (1 - opacity) / radiusM
-    const angles = viewingAngles(span, terrain, pitch, heading)
+    const generation = history.show(index)
+    if (!el('history').hidden) {
+      el('era').textContent = index === countries && generation < statehood
+        ? 'First states in gen ' + statehood : age(generation)
+      const { towns } = civilisation(planet)
+      let count = 0, population = 0
+      for (const t of towns) if (t.founded <= generation) {
+        count++
+        population += t.history[generation]
+      }
+      el('population').textContent = count === 0 ? 'No permanent settlements yet'
+        : count.toLocaleString('en-US') + (count === 1 ? ' settlement' : ' settlements') +
+          ' · ' + population.toLocaleString('en-US') + ' residents'
+    }
+    const opacity = human() ? 0 : detailOpacity(span)
+    const displacement = human() ? 0 : (1 - opacity) / radiusM
+    const angles = viewingAngles(span, !human() && terrain, pitch, heading)
     tilt = angles.tilt
     bearing = angles.bearing
-    renderer.draw({ frame, scale: scale * ratio, layer: index, displacement,
+    renderer.draw({ frame, scale: scale * ratio, layer: index, displacement, generation,
       moving, grid: false, faults: index === 2, stage: 0 },
       opacity ? { span, tilt, bearing, opacity } : undefined)
 
@@ -85,6 +108,7 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
     const { planet, aircraft, destination } = view
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
     ctx.clearRect(0, 0, width, height)
+    hitMarker = human() ? drawSociety(ctx, planet, frame, scale, width, height, layer.selectedIndex, cell, history.value) : undefined
     ctx.translate(width / 2, height / 2)
     ctx.lineWidth = 2
     ctx.strokeStyle = '#09111a'
@@ -100,6 +124,7 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
 
     // Only the overhead projection is linear. Never paint flat markers across the sky.
     runway = undefined
+    secondary = false
     let best = Infinity
     for (const field of airfields(planet)) {
       const [x, y, z] = field.unit
@@ -108,20 +133,29 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
         best = distance
         nearest = field
       }
+      if (human() && layer.selectedIndex !== aviation) continue
       const pos = pin(field.unit, field.y)
       if (!pos) continue
       const a = field.trueHeading, s = Math.sin(a), c = Math.cos(a)
-      const along = Math.abs(pos.x * s - pos.y * c), across = Math.abs(pos.x * c + pos.y * s)
+      const along = Math.abs(pos.x * s - pos.y * c), side = pos.x * c + pos.y * s
+      const other = Math.abs(side + (field.parallel ?? 0) * scale / radiusM)
+      const across = Math.min(Math.abs(side), other)
       const half = field.halfLength * scale / radiusM
       const pad = Math.min(12, 400 * scale / radiusM)
-      if (along < half + pad && across < field.halfWidth * scale / radiusM + pad) runway = field
-      if (tilt || span > 420000) continue
+      if (along < half + pad && across < field.halfWidth * scale / radiusM + pad) {
+        runway = field
+        secondary = other < Math.abs(side)
+      }
+      if (tilt || span > 420000 || human()) continue
       ctx.save()
       ctx.translate(pos.x, pos.y)
       ctx.rotate(a)
       const w = Math.max(2, field.halfWidth * scale / radiusM)
-      ctx.strokeRect(-w, -half, 2*w, 2*half)
-      ctx.fillRect(-w, -half, 2*w, 2*half)
+      for (const offset of field.parallel ? [0,field.parallel] : [0]) {
+        const x = offset * scale / radiusM
+        ctx.strokeRect(x-w, -half, 2*w, 2*half)
+        ctx.fillRect(x-w, -half, 2*w, 2*half)
+      }
       ctx.restore()
       if (span < 140000) {
         ctx.strokeText(field.name, pos.x + 8, pos.y - 7)
@@ -183,10 +217,17 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
     const { aircraft } = view
     const { distance, bearing: courseAngle } = course(frameAt(aircraft), 0, 0, focus)
     const degrees = (Math.round(courseAngle / rad) + 360) % 360
-    el('orbit-fly').textContent = runway && runway.halfLength * 2 >= view.minRunway ? 'Take off' : 'Fly here'
-    el('orbit-location').textContent = (runway ? runway.name + ' · ' + 2 * runway.halfLength + ' m · ' : '') + coordinates(focus)
+    const takeoff = runway?.parallel ? (secondary ? 'Take off right' : 'Take off left') : 'Take off'
+    el('orbit-fly').textContent = runway && runway.halfLength * 2 >= view.minRunway ? takeoff
+      : history.value === generations ? 'Fly here' : 'Fly here today'
+    const data = human() ? readSociety(view.planet, index, runway?.town ?? cell, history.value) : undefined
+    el('formation').querySelector('summary')!.textContent = data ? 'Local history and economy' : 'How this region formed'
+    el('processes').textContent = data ? [data.story, ...data.values.map(row => row.join('  ·  '))].filter(Boolean).join('\n') : info.explanation
+    el('downstream').hidden = !!data || view.planet.receiver[cell] < 0
+    const airfield = runway && (runway.name + ' · ' + (runway.parallel ? '2 × ' : '') + 2 * runway.halfLength + ' m')
+    el('orbit-location').textContent = [airfield, data?.title, coordinates(focus).replaceAll('° ', '°\u00a0')].filter(Boolean).join(' · ')
     const range = distance < 1 ? 'Aircraft position' : (distance / 1000).toFixed(2) + ' km · ' + degrees + '°'
-    el('orbit-distance').textContent = range + ' · ' + info.readings[index]
+    el('orbit-distance').textContent = [range, data ? data.values[0]?.join(' ') : info.readings[index]].filter(Boolean).join(' · ')
     el('orbit-tilt').setAttribute('aria-pressed', String(!!tilt))
     el('orbit-hint').textContent = tilt && span === closest ? 'Drag to look around · Arrows to move'
       : tilt ? 'Drag to move · Right-drag to orbit · T for overhead'
@@ -214,7 +255,7 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
     const size = Math.max(width, height)
     if (factor < 1 || span < fullSpan() / 3) {
       const target = zoomCenter(lon, lat, span, next, (x - width / 2) / size, (height / 2 - y) / size,
-        terrain, pitch, heading)
+        !human() && terrain, pitch, heading)
       lon = target.lon
       lat = target.lat
     }
@@ -250,6 +291,13 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
   canvas.onclick = (e) => {
     if (!tap || e.detail > 1) return
     tap = undefined
+    const marker = hitMarker?.(e.offsetX, e.offsetY)
+    if (marker !== undefined) return visit(marker, span)
+    if (human()) {
+      const point = unproject(frame, (e.offsetX-canvas.clientWidth/2)/scale, (canvas.clientHeight/2-e.offsetY)/scale)
+      if (point) center(point)
+      return
+    }
     const x = e.offsetX * ratio, y = e.offsetY * ratio
     const hit = span <= orbitalSpan ? renderer.pick(x, y) : undefined
     const point = hit ? unproject(frame, hit.x, hit.y) : tilt ? undefined : renderer.pickGlobe(x, y)
@@ -285,10 +333,16 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
   places.onchange = () => {
     canvas.focus()
     const site = Number(places.value)
+    const target = Number(places.selectedOptions[0].dataset.layer)
     places.selectedIndex = 0
+    history.reset()
+    if (target || human()) {
+      layer.selectedIndex = target || 0
+      changeLayer()
+    }
     terrain = true
     pitch = heading = 0
-    visit(site, 10200)
+    visit(site, target === aviation ? 33000 : target ? 100000 : 10200)
   }
   el('downstream').onclick = () => {
     const next = view.planet.receiver[cell]
@@ -296,6 +350,16 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
   }
   el('orbit-in').onclick = () => zoom(.55)
   el('orbit-out').onclick = () => zoom(1/.55)
+  el('present').onclick = () => { history.reset(); draw() }
+  el('orbit-history').onclick = () => {
+    const origin = civilisation(view.planet).origins[0]
+    history.reset(1)
+    layer.selectedIndex = migration
+    pitch = heading = 0
+    if (origin !== undefined) visit(origin, fullSpan())
+    changeLayer()
+    history.slider.focus()
+  }
   el('orbit-fit').onclick = () => {
     terrain = true
     pitch = heading = 0
@@ -303,6 +367,10 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
   }
   el('orbit-tilt').onclick = () => {
     terrain = !tilt
+    if (human()) {
+      layer.selectedIndex = 0
+      changeLayer()
+    }
     if (terrain) span = Math.min(span, 10200)
     pitch = heading = 0
     draw()
@@ -321,21 +389,38 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
   }
   el('orbit-airport').onclick = () => {
     terrain = false
+    if (human()) {
+      layer.selectedIndex = aviation
+      changeLayer()
+    }
     center(nearest.unit, 9000)
   }
   window.addEventListener('resize', () => draw())
-  function close(action?: Action, point = focus) {
+  function close(action?: Action) {
     cancelAnimationFrame(queued)
     clearTimeout(settle)
     queued = 0
+    history.pause()
     panel.close()
     pointers.clear()
-    choose(action, point)
+    const town = action === 'fly' && human() && civilisation(view.planet).towns.find(t => t.cell === cell)
+    if (runway && (action === 'takeoff' || action === 'waypoint')) {
+      const unit = secondary && runway.parallel
+        ? direction(frameAt(runway.unit, runway.trueHeading), runway.parallel, 0)
+        : runway.unit
+      choose(action, unit, runway, secondary)
+    } else if (town) {
+      // Give the pilot a view of the destination before crossing the town centre.
+      const { x, y, z } = view.planet.grid
+      const approach = Math.max(3100, townRadius(town.population) + 1100)
+      choose(action, direction(frameAt([x[cell], y[cell], z[cell]]), 0, approach))
+    } else choose(action, focus)
   }
   panel.oncancel = (e) => { e.preventDefault(); close() }
   panel.onkeydown = (e) => {
     e.stopPropagation()
     if (e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.target === history.slider && (e.code.startsWith('Arrow') || e.code === 'Home' || e.code === 'End')) return
     if (e.target instanceof HTMLSelectElement && e.code.startsWith('Arrow')) return
     if (e.code === 'KeyM' || e.code === 'KeyC' || e.code === 'KeyN') {
       if (!e.repeat) close()
@@ -356,10 +441,10 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
     e.preventDefault()
   }
   el('orbit-back').onclick = () => close()
-  el('orbit-waypoint').onclick = () => close('waypoint', runway?.unit ?? focus)
+  el('orbit-waypoint').onclick = () => close('waypoint')
   el('clear-waypoint').onclick = () => close('clear')
   el('orbit-fly').onclick = () => {
-    if (runway && runway.halfLength * 2 >= view.minRunway) close('takeoff', runway.unit)
+    if (runway && runway.halfLength * 2 >= view.minRunway) close('takeoff')
     else close('fly')
   }
   return {
@@ -367,10 +452,11 @@ export function planner(choose: (action: Action | undefined, point: number[]) =>
     open(next: View) {
       renderer ??= globe(canvas)
       if (view?.planet !== next.planet) {
+        history.reset()
         cell = -1
         const main = mainTributaries(next.planet)
         renderer.upload(next.planet, main)
-        places.replaceChildren(places.options[0])
+        places.replaceChildren(places.options[0], destinations(next.planet))
         landmarks(next.planet, main).forEach((site, i) => {
           if (site >= 0) places.add(new Option(names[i], String(site)))
         })

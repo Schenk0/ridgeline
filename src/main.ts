@@ -564,17 +564,15 @@ el('apply').onclick = () => {
 
 const position = () => ({ x: flight.x + flight.originX, z: flight.z + flight.originZ })
 
-const map = planner((action, unit) => {
+const map = planner((action, unit, field, secondary) => {
   last = performance.now()
   flightFrame = requestAnimationFrame(tick)
   if (!action) return render()
   if (action === 'clear') {
     waypoint = undefined
   } else if (action === 'waypoint') {
-    const point = project(atlas.frame, unit)
-    const field = terrain.airports.at(point.x, point.z)
-    const airport = field && Math.hypot(point.x - field.x, point.z - field.z) < 1 ? field : undefined
-    waypoint = { ...point, unit, airport }
+    const airport = field && { name: field.name, heading: field.trueHeading, parallel: field.parallel }
+    waypoint = { ...project(atlas.frame, unit), unit, airport, secondary }
   } else {
     home = frameAt(unit)
     startPoint = action === 'takeoff' ? 'runway' : 'globe'

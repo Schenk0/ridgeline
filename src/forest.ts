@@ -1,3 +1,4 @@
+import { castShadows } from './districts.ts'
 import { clamp, hash, noise, smooth } from './noise.ts'
 import { N, cell, size, wrap, tile, type Page, type World } from './terrain.ts'
 
@@ -92,6 +93,7 @@ export function* plantRows(world: World, page: Page) {
       }
       world.forest[blockIndex(bx, bz)] = scratch.slice(0, count)
     }
+  castShadows(world, page)
 }
 
 export function hitsTree(world: World, x: number, z: number, agl: number) {

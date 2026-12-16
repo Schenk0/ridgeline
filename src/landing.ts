@@ -2,6 +2,7 @@ import { vec3 } from 'gl-matrix'
 import { gravity, profiles } from './aerodynamics.ts'
 import { clamp } from './noise.ts'
 import { hitsBuilding } from './airportBuildings.ts'
+import { hitsHouse } from './districts.ts'
 import { hitsTree } from './forest.ts'
 import { localPoint, type Airport } from './airports.ts'
 import type { Flight } from './flight.ts'
@@ -80,6 +81,7 @@ export function contact(world: World, f: Flight, site?: Airport) {
     const y = f.y + dy
     const floor = surface(world, x, z)
     if (hitsTree(world, x, z, y - floor)) obstacle = 'Tree strike'
+    if (hitsHouse(world, x + f.originX, z + f.originZ, y)) obstacle = 'Building strike'
     if (site && y - site.y < 30) {
       const { across, aft } = localPoint(site, x + f.originX, z + f.originZ)
       if (hitsBuilding(site, across, aft, y - site.y)) obstacle = 'Building strike'

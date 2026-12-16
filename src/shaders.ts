@@ -22,7 +22,7 @@ vec3 curved(vec3 p){
   return vec3(eye.x,p.y,eye.z)+(radiusM+p.y)*arc(p.xz);
 }`
 
-const common = `#version 300 es
+export const common = `#version 300 es
 precision highp float;
 precision highp int;
 uniform highp sampler2D stoneMap;
@@ -72,23 +72,29 @@ ${reliefGLSL}
 uniform sampler2D shadows;
 // A projected airport can straddle chart sectors, especially after recentering.
 uniform vec4 fields[32];
-vec4 runwayAt(vec2 p,out float number){
+vec4 runwayAt(vec2 p,out float number,out float twin){
+  twin=0.;
   for(int i=0;i<32;i+=2){
     vec4 a=fields[i], b=fields[i+1];
     if(b.x==0.)break;
     vec2 d=p-a.xy;
     if(max(abs(d.x),abs(d.y))>b.y+1800.)continue;
     vec2 local=vec2(dot(d,a.zw),dot(d,vec2(-a.w,a.z)));
-    number=local.y>=0.?b.z:b.w;
+    number=local.y>=0.?b.z:mod(b.z+17.,36.)+1.;
+    if(b.w>0.){
+      twin=local.x<=.5*b.w?1.:-1.;
+      if(twin<0.)local.x=b.w-local.x;
+    }
     return vec4(local,b.xy);
   }
   number=0.;
   return vec4(1e6,1e6,0.,0.);
 }
 bool cleared(vec2 p){
-  float number;
-  vec4 r=runwayAt(p,number);
-  return (abs(r.x)<87. && abs(r.y)<r.w+55.) || (abs(r.x-145.)<75. && abs(r.y)<191.);
+  float number,twin;
+  vec4 r=runwayAt(p,number,twin);
+  if(twin!=0.)return r.x> -90. && abs(r.y)<r.w+55.;
+  return (abs(r.x)<90. && abs(r.y)<r.w+55.) || (abs(r.x-145.)<75. && abs(r.y)<191.);
 }
 uniform vec4 aircraftPos;
 uniform float time;
@@ -416,6 +422,100 @@ uniform int overlayIndex;
 uniform float opacity;
 uniform sampler2D overlayMap;
 uniform sampler2D numbers;
+in vec3 pos;
+uniform highp usampler2D districtMap;
+ivec2 districtCell(){return ivec2(floor((pos.xz+12.)/24.)) & 1023;}
+// Round caps overlap at a bend. Taking the minimum first also keeps a
+// through road continuous where a second road or farm lane joins it.
+vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
+  if(plot.w==0.)return c;
+  uvec4 lines=texelFetch(districtMap,districtCell()+ivec2(0,1024),0);
+  uint code=uint(plot.w), types=code&255u;
+  if(code>255u){
+    vec2 yard=vec2((uvec2(code)>>uvec2(8,16))&255u)-128.-offset;
+    float rim=length(yard)+8.*(noise(pos.xz/17.)-.5);
+    c=mix(c,light*mix(vec3(.58,.47,.32),vec3(.29,.38,.16),smoothstep(20.,34.,rim)),1.-smoothstep(35.,41.,rim));
+  }
+  vec3 distances=vec3(100.);
+  for(int j=0;j<4;j++){
+    if(types==0u)break;
+    vec4 p=vec4((uvec4(lines[j])>>uvec4(0,8,16,24))&255u)-128.;
+    vec2 a=offset-p.xy, b=p.zw-p.xy;
+    vec2 delta=a-b*clamp(dot(a,b)/max(1.,dot(b,b)),0.,1.);
+    int k=int(types&3u)-1;
+    distances[k]=min(distances[k],dot(delta,delta));
+    types>>=2;
+  }
+  vec3 d=sqrt(distances);
+  float aa=clamp(pixel*.4,.09,3.5);
+  c=mix(c,light*vec3(.59,.48,.326),1.-smoothstep(2.-aa,2.+aa,d.z));
+  float stripe=1.-smoothstep(.06,.11+aa,min(d.x,abs(d.x-3.82)));
+  vec3 asphalt=vec3(.24,.25,.255)+.28*stripe*(1.-smoothstep(.45,2.,aa));
+  c=mix(c,light*asphalt,1.-smoothstep(4.5-aa,4.5+aa,d.x));
+  float rail=1.-smoothstep(.12,.12+aa,abs(d.y-.88));
+  vec3 ballast=vec3(.426,.359,.295)-.22*rail;
+  return mix(c,light*ballast,1.-smoothstep(3.1-aa,3.1+aa,d.y));
+}
+vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float light,float fleck){
+  if(plot.z < -10.){
+    float angle=plot.z+16.,a=cos(angle),b=sin(angle);
+    vec2 at=plot.xy+mat2(a,-b,b,a)*offset;
+    float lane=1.-smoothstep(5.,7.,abs(at.x+29.));
+    float seam=step(.93,fract(at.y/22.));
+    vec3 pavement=mix(vec3(.46,.456,.42),vec3(.255,.26,.26),lane);
+    return corridor(light*pavement*(1.-.06*seam+.22*fleck),plot,offset,pixel,light);
+  }
+  if(max(useMask.x,useMask.y)>.03){
+    float phase=floor((plot.z+4.)/16.), angle=plot.z-phase*16.;
+    float a=cos(angle), b=sin(angle);
+    vec2 u=plot.xy+mat2(a,-b,b,a)*offset;
+    float aa=clamp(.42*pixel,.16,4.);
+    if(useMask.x>.03){
+      // Survey blocks bend gently with the land. Split each into holdings,
+      // then divide each holding into its own strips or broad parcels.
+      vec2 fieldPos=u+1000.*vec2(mod(phase,32.),floor(phase/32.));
+      vec2 at=fieldPos+195.*(vec2(noise(fieldPos/910.),noise(fieldPos/1150.+61.))-.5);
+      vec2 span=vec2(920.,770.), block=floor(at/span);
+      vec2 xy=fract(at/span), split=.28+.44*scatter(block).xy;
+      vec2 side=step(split,xy), size=mix(split,1.-split,side);
+      vec2 id=block*2.+side;
+      vec4 plan=scatter(id+181.);
+      vec2 n=1.+floor(plan.xy*vec2(3.9,2.4));
+      if(plan.z<.24)n=vec2(1.,4.+floor(plan.w*4.));
+      vec2 q=(xy-side*split)*n/size;
+      vec2 edge=(.5-abs(fract(q)-.5))*span*size/n;
+      float inner=min(edge.x,edge.y);
+      vec4 field=scatter(id*9.+floor(q));
+      float t=field.x;
+      vec3 crop=t<.21?mix(vec3(.363,.259,.16),vec3(.69,.535,.315),t*4.76):
+        mix(vec3(.194,.315,.112),vec3(.81,.698,.361),(t-.21)*1.27);
+      float row=plan.z<.5?u.y:u.x;
+      float orchard=step(.93,field.z);
+      float bands=cos(row*mix(1.7,.74,orchard))*(1.-smoothstep(.7,3.+orchard*4.,pixel));
+      crop*=1.+(.05+.13*orchard)*bands+.26*fleck;
+      vec3 hedge=plan.w<.18?vec3(.61,.514,.345):vec3(.138,.213,.094);
+      crop=mix(hedge,crop,smoothstep(.15-aa,1.+field.y*3.+aa,inner));
+      c=mix(c,crop*light,smoothstep(.18,.58,useMask.x)*.97);
+    }
+    if(useMask.y>.03){
+      u.x-=38.*sin(u.y/230.);
+      u.y-=22.*sin(u.x/210.);
+      vec2 block=abs(mod(u+48.,96.)-48.);
+      float lane=1.-smoothstep(3.8-aa,3.8+aa,min(block.x,block.y));
+      vec3 yard=mix(vec3(.255,.334,.188),vec3(.479,.447,.385),.65+fleck);
+      c=mix(c,mix(yard,vec3(.22,.235,.243),lane)*light,useMask.y);
+    }
+  }
+  if(useMask.z>.01){
+    float pit=useMask.z+.044*noise((plot.xy+offset)/65.)+.035*fleck;
+    float bench=fract(pit*8.);
+    vec3 soil=mix(vec3(.63,.454,.301),vec3(.269,.228,.209),pit);
+    soil*=(.73+.38*step(.22,bench)+fleck)*light;
+    c=mix(c,soil,smoothstep(.04,.16,pit));
+  }
+  return corridor(c,plot,offset,pixel,light);
+}
+
 // Distance to the yellow taxiway centre line. Two quarter circles
 // join the parallel taxiway to the thresholds, with two apron exits.
 float taxiDistance(vec4 r){
@@ -429,10 +529,10 @@ float taxiDistance(vec4 r){
   line=min(line,length(vec2(max(x-49.,0.),z-turn-24.)));
   return min(line,length(vec2(max(0.,abs(x-92.5)-19.5),z-125.)));
 }
-vec3 runwayPaint(vec3 ground,vec4 r,float number,vec2 p,float graininess,float wet,float dry,float light){
+vec3 runwayPaint(vec3 ground,vec4 r,float number,float twin,vec2 p,float graininess,float wet,float dry,float light){
   float x=abs(r.x), z=abs(r.y), end=r.w-z;
-  float apron=max(abs(r.x-145.)-60.,z-175.);
-  float border=min(max(x-66.,-end-44.),apron-17.);
+  float apron=twin==0.?max(abs(r.x-145.)-60.,z-175.):max(85.-r.x,z-334.);
+  float border=min(max(x-80.,-end-44.),apron-17.);
   if(border>45.)return ground;
   vec2 pixel=max(fwidth(r.xy),vec2(.02));
   float grain=graininess+.35*(noise(p*7.9)-.5);
@@ -443,6 +543,7 @@ vec3 runwayPaint(vec3 ground,vec4 r,float number,vec2 p,float graininess,float w
   float taxi=taxiDistance(r);
   float asphalt=max(x-r.z,-end);
   float apronLine=abs(r.x-112.);
+  if(twin!=0.)taxi=min(taxi,length(vec2(max(73.-r.x,0.),z-300.)));
   if(r.x>0. && (taxi<10. || apron<0.)){
     vec3 pavement=vec3(.28,.29,.292)+.09*grain;
     if(apron<0.){
@@ -451,6 +552,7 @@ vec3 runwayPaint(vec3 ground,vec4 r,float number,vec2 p,float graininess,float w
       pavement=vec3(.497,.49,.465)+.114*grain-.081*seam;
       taxi=min(apronLine, max(taxi,r.x-112.));
       if(r.x>112. && r.x<148.)taxi=min(taxi,abs(mod(z+25.,50.)-25.));
+      if(twin!=0. && r.x>112.)taxi=min(taxi,abs(z-300.));
     }
     float paint=1.-smoothstep(.12,.22+min(.42,pixel.x*.6),taxi);
     if(abs(r.x-47.)<.56 && (r.w<800. || z>r.w-76.))paint=1.;
@@ -464,15 +566,25 @@ vec3 runwayPaint(vec3 ground,vec4 r,float number,vec2 p,float graininess,float w
   // Filter thin paint separately along and across the landing direction.
   float aa=clamp(pixel.x*.56,.025,1.35);
   float edge=1.-smoothstep(.34-aa,.34+aa,abs(x-r.z+1.35));
-  float dash=(1.-smoothstep(.4-aa,.4+aa,x))*step(91.,end)*step(13.,mod(z+11.,38.));
+  float dash=(1.-smoothstep(.4-aa,.4+aa,x))*step(twin==0.?91.:124.,end)*step(13.,mod(z+11.,38.));
   float bars=step(9.,end)*step(end,39.)*step(1.6,x)*step(x,r.z-3.)*step(1.4,mod(x,3.3));
   float aim=step(abs(end-min(300.,r.w*.32)),19.)*step(abs(x-r.z*.55),2.6);
   float paint=max(max(edge,dash),max(aim,bars));
+  float side=twin*sign(r.y);
+  float lateral=side==0.?sign(r.y)*r.x:side*r.x;
   if(abs(end-64.)<16. && x<10.){
-    vec2 uv=vec2(sign(r.y)*r.x/20.,(64.-end)/32.)+.5;
+    vec2 uv=vec2(lateral/20.,(64.-end)/32.)+.5;
     float n=number-1.;
     uv=(uv+vec2(mod(n,6.),floor(n/6.)))/6.;
     paint=max(paint,textureLod(numbers,uv,clamp(log2(max(pixel.x*6.4,pixel.y*4.)),0.,4.)).a);
+  }
+  // The left and right designations swap when approaching from the other end.
+  if(twin!=0. && abs(end-101.)<11. && x<6.){
+    float y=end-101.;
+    bool letter=lateral< -3.;
+    if(side>0.)letter=letter || y< -8.;
+    else letter=letter || y>8. || abs(y)<1.5 || (y>0.?lateral>3.:abs(lateral+.52*y)<1.6);
+    if(letter)paint=1.;
   }
   road=mix(road,vec3(.93,.921,.88)+grain*.08,paint*(.98-.18*wear));
   return mix(road*light,base,smoothstep(-aa,aa,asphalt));
@@ -481,7 +593,6 @@ uniform vec3 ramp[20];
 uniform int stops;
 uniform bool discrete;
 uniform bool cellCentered;
-in vec3 pos;
 out vec4 color;
 // A steep local crease can break up a rock face, but cannot turn
 // a level bench into exposed bedrock. Use the same rule to the horizon.
@@ -655,6 +766,8 @@ void main(){
     return;
   }
   float distanceToEye=length(pos-eye);
+  vec4 plot=uintBitsToFloat(texelFetch(districtMap,districtCell(),0));
+  vec2 lotOffset=mod(pos.xz+12.,24.)-12.;
   float contact=1.-smoothstep(8.,24.,distanceToEye);
   vec3 beachSlope=vec3(0.);
   float footprint=max(length(dFdx(pos)),length(dFdy(pos)));
@@ -688,6 +801,7 @@ void main(){
       // At walking height keep the actual lit bed visible through thin water.
       transmission=contact*(1.-smoothstep(.0,.54,waterDepth));
     }
+    if(plot.w!=0.)water=mix(water,corridor(water,plot,lotOffset,footprint,.92),1.-smoothstep(7600.,9900.,range));
     if(overlayIndex!=0 && discrete && !cellCentered && range<9900.){
       float category=texture(overlayMap,uv(pos.xz)).r*float(stops-1);
       water=mix(water,ramp[int(round(category))],opacity*(1.-smoothstep(4200.,10500.,range)));
@@ -903,14 +1017,15 @@ void main(){
   vec3 woodland=forest*.9;
   woodland*=.34+.38*mid+.53*t.b+.52*diffuse+.91*fleck+.43*(leaves-.5);
   c=mix(c,woodland,aerial*(1.-snow)*clamp(canopy*1.03+leaves*.73,0.,.92));
+  c=developLand(c,plot,lotOffset,texture(runoff,tex).gba,footprint,.63+.54*diffuse,fleck);
   float cloud=noise(p*.00057+time*.003)*.67+.33*noise(p*.00152);
   c*=.8+.28*smoothstep(.26,.57,cloud);
   c*=1.-.45*texture(shadows,pos.xz/span).r*(1.-smoothstep(950.,2520.,distanceToEye));
-  float number;
-  vec4 fieldPos=runwayAt(pos.xz,number);
+  float number,twin;
+  vec4 fieldPos=runwayAt(pos.xz,number,twin);
   if(abs(fieldPos.x)<275. && abs(fieldPos.y)<fieldPos.w+100.){
     float light=(.63+.39*diffuse)*(.8+.28*smoothstep(.26,.57,cloud));
-    c=runwayPaint(c,fieldPos,number,p,fleck,wet,dry,light);
+    c=runwayPaint(c,fieldPos,number,twin,p,fleck,wet,dry,light);
   }
   if(distanceToEye<311. && pos.y>1.){
     // Reconstruct nearby stone footprints on the actual curved terrain.
@@ -1799,4 +1914,83 @@ void main(){
   vec3 normal=normalize(n+vec3(stone.x,grainy,stone.y)*.52);
   vec3 c=tint*(1.+stone.b*.87+grainy*.35);
   color=vec4(c*(vec3(.39,.5,.68)+vec3(1.,.84,.63)*max(0.,dot(normal,sun))),1.);
+}`
+
+// Eight quads form a gabled house or a flat-roofed block. The two shorter
+// walls split at the ridge so their eaves meet either roof profile.
+export const houseVert = common + `
+layout(location=0) in vec4 lot;
+layout(location=1) in vec4 building;
+out vec3 local;
+out vec3 where;
+flat out float style;
+flat out float light;
+void main(){
+  vec2 root=lot.xy-origin;
+  float d=distance(root,eye.xz);
+  if(d>8000.){gl_Position=vec4(2.,2.,2.,1.);return;}
+  float y=building.w>=5.?0.:bedrock(root);
+  vec4 clip=vp*vec4(curved(vec3(root.x,y,root.y)),1.);
+  if(abs(clip.x)>clip.w+230. || abs(clip.y)>clip.w+230.){
+    gl_Position=vec4(2.,2.,2.,1.);return;
+  }
+  int face=gl_VertexID/6, k=gl_VertexID%6;
+  float side=face%2==0?1.:-1.;
+  float u=k==1 || k==2 || k==4?1.:0.;
+  float v=k==0 || k==1 || k==3?0.:1.;
+  style=building.w;
+  float pitch=style<1.?.35:0.;
+  vec3 n;
+  vec2 corner;
+  if(face<2){
+    corner=vec2(side,2.*u-1.);
+    n=vec3(side,0.,0.);
+  }else if(face<6){
+    corner=vec2(u-(face<4?1.:0.),side);
+    n=vec3(0.,0.,side);
+  }else{
+    corner=vec2(side*u,2.*v-1.);
+    n=normalize(vec3(side*pitch,1.,0.));
+    v=1.;
+  }
+  float top=building.z+pitch*(1.-abs(corner.x))*lot.z;
+  mat2 axis=mat2(building.xy,-building.y,building.x);
+  n.xz=axis*n.xz;
+  light=(.5+.68*max(0.,dot(n,sun)))*(.6+.4*textureLod(field,uv(root),0.).b);
+  float shrink=1.-smoothstep(6000.,8000.,d);
+  float h=mix(style>=8.?30.*shrink:-9.,top*shrink,v);
+  vec2 p=root+axis*(corner*lot.zw);
+  where=vec3(p.x,(style>=5.?0.:height(root))+h,p.y);
+  local=vec3((face<2?corner.y*lot.w:corner.x*lot.z), h,float(face>=6));
+  gl_Position=vp*vec4(curved(where),1.);
+}`
+
+export const houseFrag = common + `
+in vec3 local;
+in vec3 where;
+flat in float style;
+flat in float light;
+out vec4 color;
+void main(){
+  float t=fract(style);
+  float close=1.-smoothstep(380.,1150.,distance(where,eye));
+  vec3 c;
+  if(local.z>.5){
+    c=style<1.?mix(vec3(.29,.295,.286),vec3(.67,.272,.144),t):
+      mix(vec3(.36,.38,.38),vec3(.76,.725,.68),t);
+    c*=1.+close*.038*sin(local.x*3.);
+  }else{
+    c=mix(vec3(.56,.473,.387),vec3(.88,.81,.72),t);
+    if(style>=2.)c=mix(vec3(.32,.44,.49),vec3(.74,.76,.76),t);
+    vec2 pane=abs(fract(local.xy/vec2(3.2,3.55))-.5);
+    float glass=step(max(pane.x,pane.y),style>=2.?.38:.255)*step(.45,local.y);
+    vec3 paneTint=style>=2.?mix(vec3(.145,.195,.211),vec3(.354,.479,.561),t):vec3(.15,.22,.278);
+    c=mix(c,paneTint,mix(.24,glass,close));
+    c*=.77+.23*smoothstep(-1.,3.,local.y);
+  }
+  if(style>=4.)c=mix(vec3(.52,.384,.264),vec3(.777,.657,.511),local.z);
+  if(style>=5.)c=vec3(.47,.481,.467);
+  if(style>=6.)c=t<.3?vec3(.62,.226,.11):t<.6?vec3(.188,.317,.4):vec3(.879,.67,.242);
+  if(style>=7.)c=vec3(.991,.577,.071);
+  color=vec4(fog(c*light,where),1.);
 }`

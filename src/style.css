@@ -903,3 +903,31 @@ progress {
   #orbit-info { max-height: calc(100% - 64px); width: min(300px,45%); }
   #orbit-tools button { min-height: 33px; }
 }
+
+#history {
+  position: absolute;
+  top: max(68px, env(safe-area-inset-top) + 52px);
+  left: var(--edge);
+  width: min(346px, 100% - 2 * var(--edge));
+  padding: 11px 14px;
+  border-radius: 6px;
+  background: #0a1016ed;
+  font-size: 13px;
+}
+#history label, #history .row { display: flex; justify-content: space-between; gap: 10px; align-items: center }
+#history label { font-weight: 600 }
+#history .row { margin: 4px 0 }
+#history button { padding: 0 7px; min-height: 32px }
+#history #play { color: var(--sun) }
+#history #generation { flex: 1; min-width: 40px; height: 28px; margin: 0 }
+#population { color: #ccd5dc; font-size: 12px }
+#orbit:has(#history:not([hidden])) #orbit-hint { display: none }
+#orbit:has(#history:not([hidden])) #orbit-info { max-height: calc(100% - 212px); }
+@media (max-width: 700px), (max-height: 540px) {
+  #history { top: 54px; left: 8px; width: min(320px,100% - 64px); padding: 8px 10px; }
+  #orbit:has(#history:not([hidden])) #orbit-info { max-height: min(45%,100% - 165px); }
+}
+@media (max-height: 540px) and (min-width: 560px) {
+  #history { left: auto; right: 54px; width: min(320px,50% - 54px); }
+  #orbit:has(#history:not([hidden])) #orbit-info { max-height: calc(100% - 64px); }
+}

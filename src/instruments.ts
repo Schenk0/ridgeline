@@ -155,12 +155,14 @@ export function instruments(f: Flight, world: World, turn?: number) {
     map.save()
     map.translate((a.x - x) * scale, (a.z - z) * scale)
     map.rotate(a.heading)
-    map.fillStyle = '#08171b'
-    map.fillRect(-6, -length - 2, 12, 2 * length + 4)
-    map.fillStyle = '#fffbec'
-    map.fillRect(-4, -length, 8, 2 * length)
-    map.fillStyle = '#283638'
-    map.fillRect(-2, -length + 2, 4, 2 * length - 4)
+    for (const x of a.parallel ? [0, a.parallel * scale] : [0]) {
+      map.fillStyle = '#08171b'
+      map.fillRect(x - 6, -length - 2, 12, 2 * length + 4)
+      map.fillStyle = '#fffbec'
+      map.fillRect(x - 4, -length, 8, 2 * length)
+      map.fillStyle = '#283638'
+      map.fillRect(x - 2, -length + 2, 4, 2 * length - 4)
+    }
     map.restore()
   }
   map.globalAlpha = 1

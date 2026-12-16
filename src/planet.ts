@@ -1,3 +1,5 @@
+import { timeline } from './timeline.ts'
+import { aviation, countries, destinations, drawSociety, migration, readSociety, societyLayers } from './societyMap.ts'
 import { velocity } from './deformation.ts'
 import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills, dunes, volcano, ice } from './landmarks.ts'
 import { iceCover } from './ice.ts'
@@ -14,7 +16,30 @@ const ctx = marks.getContext('2d')!
 const seed = document.querySelector<HTMLInputElement>('#seed')!
 const features = document.querySelector<HTMLSelectElement>('#features')!
 const status = document.getElementById('status')!
-const buttons = [...document.querySelectorAll<HTMLButtonElement>('#layers button')]
+const layers = document.getElementById('layers')!
+const switches = document.getElementById('switches')!
+const society = document.getElementById('society')!
+const land = document.getElementById('land')!
+const people = document.getElementById('people')!
+const history = timeline(() => inspect(selected))
+const icons = [
+  'M5 22V3l5 2 6-2 5 2v10l-5-2-6 2-5-2',
+  'M4 8h16l-5-5m5 13H4l5 5',
+  'M4 18c0-15 16 3 16-13m-5 3 5-4 2 6M2 19h4v3H2z',
+  'M10 3h4v4h-4zM2 17h5v4H2zm15 0h5v4h-5zM12 7v5H4v5m8-5h8v5',
+  'M4 20 17 7M7 17C2 4 14 7 21 3c-1 9-1 17-14 14Z',
+  'M4 3h13l5 6-10 12L2 9l2-6M2 9h20M8 3 6 9l6 12 5-12-4-6',
+  'M8 3h8v18H8zM12 5v2m0 4v2m0 4v2',
+]
+societyLayers.forEach((name, i) => {
+  const button = document.createElement('button')
+  button.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + icons[i] + '"/></svg><span>' + name + '</span>'
+  society.append(button)
+})
+const buttons = [...document.querySelectorAll<HTMLButtonElement>('#layers button, #society button')]
+let hitMarker: ReturnType<typeof drawSociety> | undefined
+land.onclick = () => choose(0)
+people.onclick = () => choose(countries)
 const faults = document.querySelector<HTMLInputElement>('#faults')!
 const arrows = document.querySelector<HTMLInputElement>('#arrows')!
 const grid = document.querySelector<HTMLInputElement>('#grid')!
@@ -46,6 +71,13 @@ const descriptions = [
   'Height range within 5 km of each point. High plains can be as smooth as coastal lowlands.',
   'Older collisions left worn ranges. Present plate motion lifts new ones. Vents build cones in rifts and behind trenches.',
   'Water available to plants. Compare the rainy side of a mountain range with the dry valleys downwind.',
+  'Colours mark national borders. Zoom in to see the settlements and routes that connect them.',
+  'Select a settlement to see its trading partners. Freight volumes are relative to other routes on this planet.',
+  'Scrub through the generations to trace human expansion. Settlement sizes follow their population histories.',
+  'Colours follow related communities. Pick a region to trace its culture back to its parent.',
+  'Growing conditions reflect moisture, relief and access to water. Dots mark settlements.',
+  'Brighter deposits have higher grades. White dots mark towns with working mines.',
+  'Zoom in to inspect runway layouts. The nearest settlements supply passengers and freight.',
 ]
 const explanations = [
   'Far from active margins, inherited crust and weathering account for most of the relief.',
@@ -150,7 +182,7 @@ function summarize() {
   sites.forEach((site, i) => {
     if (site !== -1 && i < alpine) maps.append(new Option(names[i], String(i)))
   })
-  features.append(landscapes, maps)
+  features.append(destinations(world), landscapes, maps)
 }
 
 function inspect(i: number) {
@@ -167,7 +199,16 @@ function inspect(i: number) {
   const step = before.checked ? Number(stage.value) : 0
   let values: string[][]
   let description = descriptions[layer]
-  if (i < 0) {
+  const generation = history.show(layer)
+  if (layer >= countries) {
+    const data = readSociety(world, layer, i, generation)
+    name.textContent = data.title
+    values = data.values
+    if (data.story) description = data.story
+    location.textContent = i < 0 ? 'Planet overview'
+      : degrees(Math.asin(y[i])) + (y[i] < 0 ? ' S' : ' N') + '  ·  '
+      + degrees(Math.atan2(x[i], z[i])) + (x[i] < 0 ? ' W' : ' E')
+  } else if (i < 0) {
     values = stats[step] ??= statistics(step)
     name.textContent = step ? stage.selectedOptions[0].text : 'Planet overview'
     location.textContent = radius + ' km radius · ' + format(radius * 2 * Math.PI) + ' km around'
@@ -227,7 +268,7 @@ function inspect(i: number) {
       if (!world.ocean[i]) values.push(['Catchment', format(flow[i]) + ' km²'])
     }
   }
-  if (sediment.checked) description = 'Sediment carried by rivers draining at least 100 km² during erosion. Some rivers changed course afterward.'
+  if (layer < countries && sediment.checked) description = 'Sediment carried by rivers draining at least 100 km² during erosion. Some rivers changed course afterward.'
   document.getElementById('title')!.textContent = step ? stage.selectedOptions[0].text
     : in3D() && layer === 0 && destination >= 0 ? names[destination]
     : buttons[layer].querySelector('span')!.textContent
@@ -251,13 +292,18 @@ function in3D() {
 }
 
 function updateLayers() {
+  const human = layer >= countries
+  land.setAttribute('aria-pressed', String(!human))
+  people.setAttribute('aria-pressed', String(human))
+  layers.hidden = switches.hidden = human
+  society.hidden = !human
   terrain.setAttribute('aria-pressed', String(in3D()))
   map.setAttribute('aria-pressed', String(!in3D()))
   buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === visibleLayer())))
   stage.hidden = !before.checked
   sediment.disabled = before.checked
-  const key = [...layerKeys[visibleLayer()], ...(faults.checked ? boundaries : [])]
-  if (sediment.checked && !before.checked) key.push(...loads)
+  const key = [...layerKeys[visibleLayer()], ...(!human && faults.checked ? boundaries : [])]
+  if (!human && sediment.checked && !before.checked) key.push(...loads)
   document.getElementById('legend')!.replaceChildren(...key.map(([color, label]) => {
     const item = document.createElement('span'), line = document.createElement('i')
     line.style.background = color
@@ -412,8 +458,11 @@ function draw(moving = false) {
   displacement = in3D() ? (1 - opacity) / (radius * 1000) : 0
   local = opacity > 0
   const point: Vector | undefined = selected < 0 ? undefined : picked ?? [world.grid.x[selected], world.grid.y[selected], world.grid.z[selected]]
-  renderer.draw({ frame, scale: scale * ratio, layer: visibleLayer(), displacement, moving, faults: faults.checked,
-    stage: before.checked ? Number(stage.value) : 0, grid: grid.checked },
+  const human = layer >= countries
+  const generation = history.value
+  renderer.draw({ frame, scale: scale * ratio, layer: visibleLayer(), displacement, moving, faults: !human && faults.checked,
+    generation,
+    stage: before.checked ? Number(stage.value) : 0, grid: !human && grid.checked },
     local ? { span, tilt, bearing, opacity, selected: picked } : undefined)
   scaleBar.hidden = camera.zoom < 2 || (!!tilt && span < 300)
   if (!scaleBar.hidden) {
@@ -431,12 +480,13 @@ function draw(moving = false) {
   }
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
   ctx.clearRect(0, 0, width, height)
-  if (!before.checked && (sediment.checked || layer === 5 || (layer === 0 && camera.zoom > 2 && opacity < 1))) {
+  hitMarker = human ? drawSociety(ctx, world, frame, scale, width, height, layer, selected, generation) : undefined
+  if (!human && !before.checked && (sediment.checked || layer === 5 || (layer === 0 && camera.zoom > 2 && opacity < 1))) {
     if (!sediment.checked && layer === 0) ctx.globalAlpha = 1 - opacity
     drawChannels(sediment.checked ? transport : streams, width, height)
     ctx.globalAlpha = 1
   }
-  if (arrows.checked) vectors()
+  if (!human && arrows.checked) vectors()
   if (point) {
     const dot = (offset: number) => frame[offset] * point[0] + frame[offset+1] * point[1] + frame[offset+2] * point[2]
     if (dot(6) <= 0) return
@@ -571,6 +621,12 @@ canvas.onpointerup = e => {
   const p = hit ? unproject(frame, hit.x, hit.y) : tilt ? undefined
     : displacement ? renderer.pickGlobe(e.offsetX*ratio, e.offsetY*ratio) : at(e.offsetX, e.offsetY)
   destination = -1
+  const town = layer >= countries && hitMarker?.(e.offsetX, e.offsetY)
+  if (typeof town === 'number') {
+    picked = sample = undefined
+    inspect(town)
+    return
+  }
   sample = hit
   picked = p
   inspect(p ? cellAt(world.grid.size, ...p) : -1)
@@ -594,6 +650,20 @@ buttons.forEach((b, i) => b.onclick = () => choose(i))
 for (const input of [faults, arrows, grid, before, stage, sediment]) input.onchange = updateLayers
 features.onchange = () => {
   if (!features.value) return
+  const human = Number(features.selectedOptions[0].dataset.layer)
+  if (human) {
+    selected = Number(features.value)
+    destination = -1
+    picked = sample = undefined
+    centerSelection()
+    pitchOffset = heading = 0
+    camera.zoom = zoomForSpan(human === migration ? 210000 : human === aviation ? 33000 : 115000)
+    history.reset()
+    choose(human)
+    features.value = ''
+    canvas.focus({ preventScroll: true })
+    return
+  }
   const close = features.value.startsWith('t')
   const index = Number(features.value.replace('t', '')), i = sites[index]
   const { x, y, z } = world.grid
@@ -630,7 +700,7 @@ document.getElementById('fit')!.onclick = reset
 document.getElementById('in')!.onclick = () => zoom(1.3)
 document.getElementById('out')!.onclick = () => zoom(1 / 1.3)
 document.onkeydown = e => {
-  if (!world || e.target === seed || ((e.target === stage || e.target === features) && e.key.startsWith('Arrow'))) return
+  if (!world || e.target === seed || e.target === history.slider || ((e.target === stage || e.target === features) && e.key.startsWith('Arrow'))) return
   const key = e.key
   if (e.altKey || e.ctrlKey || e.metaKey) return
   if (/^[0-9]$/.test(key)) choose(key === '0' ? 9 : Number(key) - 1)
@@ -654,6 +724,7 @@ document.onkeydown = e => {
 
 let pending = 0
 function generate(value: number) {
+  history.reset()
   const ticket = ++pending
   seed.value = String(value)
   status.textContent = 'Generating planet…'

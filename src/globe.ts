@@ -3,6 +3,8 @@ import { landscape, regionalGLSL, type CloseView } from './landscape.ts'
 import { rockTypes, type Planet, type Vector } from './geology.ts'
 import { iceGLSL } from './ice.ts'
 import { lakeFields } from './riverSurface.ts'
+import { civilisation, generations, independence, statehood } from './civilisation.ts'
+import { societyKeys } from './societyMap.ts'
 import { radius } from './sphere.ts'
 
 const originsKey = [['#b87dfa', 'Older collision'], ['#f25c30', 'Active uplift'], ['#ffdb3d', 'Volcanic deposits']]
@@ -20,6 +22,7 @@ export const layerKeys = [
   [['#23846a', '0 m'], ['#a4d75a', '60 m'], ['#e7b450', '200 m'], ['#d96139', '500 m'], ['#fff1e0', '1 km+']],
   originsKey,
   moistureKey,
+  ...societyKeys,
 ]
 
 const overlays = `${iceGLSL}
@@ -145,7 +148,8 @@ const fragment = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp samplerCube;
-uniform samplerCube relief, geology, ids, processes, origins;
+uniform samplerCube relief, geology, ids, processes, origins, people, resources;
+uniform float generation;
 uniform mat3 frame;
 uniform vec2 viewport;
 uniform float scale;
@@ -187,6 +191,43 @@ vec3 surface(float h, float wet, float lat, float grain) {
 }
 ${overlays}
 ${regionalGLSL}
+float territory(vec3 p){
+  vec4 data=texture(people,p);
+  if(data.y>generation)return 0.;
+  if(layer==14)return data.z;
+  vec4 market=texture(resources,p);
+  if(generation<${statehood}. || generation<market.w)return 0.;
+  return generation<${independence}.?market.z:data.x;
+}
+vec3 societyColor(vec3 p,float h,float lake){
+  vec4 data=texture(people,p);
+  vec3 land=vec3(.195,.242,.268);
+  vec3 water=mix(vec3(.026,.079,.14),vec3(.08,.22,.29),smoothstep(-2300.,20.,h));
+  vec3 c=land;
+  vec4 oreData=texture(resources,p);
+  if(layer==11 || layer==14){
+    float id=territory(p);
+    vec2 next=vec2(territory(p+dFdx(p)),territory(p+dFdy(p)));
+    if(id>0.){
+      c=.57+.25*cos(id*2.399963+vec3(0.,2.0944,4.1888));
+      if(next.x!=id || next.y!=id)c*=.54;
+    }
+  }else if(layer==13 && data.y>0. && data.y<=generation){
+    c=mix(vec3(.34,.74,.67),vec3(1.,.93,.63),1.-smoothstep(0.,12.,generation-data.y));
+  }else if(layer==15){
+    c=mix(vec3(.53,.345,.26),vec3(.83,.78,.50),smoothstep(0.,.5,oreData.g));
+    c=mix(c,vec3(.30,.715,.46),smoothstep(.5,1.,oreData.g));
+  }else if(layer==16){
+    vec2 mine=vec2(data.w,oreData.r);
+    if(mine.x>0.){
+      vec3 ore=mine.x<1.5?vec3(.93,.53,.35):mine.x<2.5?vec3(.70,.63,.93):vec3(.28,.87,.79);
+      c=mix(land,ore,.34+mine.y*.66);
+    }
+  }else if(layer==12 || layer==17){
+    c=mix(land,vec3(.19,.35,.29),oreData.g);
+  }
+  return h<0. || lake>.5 ? water : c;
+}
 float ground(vec3 p){
   if(stage==0)return terrainAt(p,false).x;
   float h=texture(geology,p).y;
@@ -252,7 +293,7 @@ void main(){
       shade=mix(shade,1.,mask);
     }
   }else{
-    c=layerColor(p,h,level,lake,.78*smoothstep(0.,5.,texture(ids,p).z));
+    c=layer>=11?societyColor(p,h,lake):layerColor(p,h,level,lake,.78*smoothstep(0.,5.,texture(ids,p).z));
     if(layer==10 && (level<0. || lake>.5))shade=1.;
   }
   c*=shade*mix(.84+.29*sunlit,.94+.15*sunlit,layer==0?0.:1.);
@@ -283,7 +324,7 @@ function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
 
 export type View = {
   frame: number[], scale: number, layer: number, faults: boolean, stage: number, grid: boolean,
-  displacement: number, moving: boolean
+  displacement: number, moving: boolean, generation?: number
 }
 
 export function globe(canvas: HTMLCanvasElement) {
@@ -292,13 +333,13 @@ export function globe(canvas: HTMLCanvasElement) {
   const program = compile(gl,vertex,fragment)
   gl.useProgram(program)
   const uniform = (name: string) => gl.getUniformLocation(program, name)
-  const units = ['relief', 'geology', 'ids', 'processes', 'origins', 'inlets'].map((name, i) => {
+  const units = ['relief', 'geology', 'ids', 'processes', 'origins', 'inlets', 'people', 'resources'].map((name, i) => {
     // Units 4 through 8 belong to the close terrain renderer.
     const unit = i < 4 ? i : i + 5
     const texture = gl.createTexture()
     gl.activeTexture(gl.TEXTURE0 + unit)
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture)
-    const filter = name === 'ids' ? gl.NEAREST : gl.LINEAR
+    const filter = name === 'ids' || name === 'people' || name === 'resources' ? gl.NEAREST : gl.LINEAR
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, filter)
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, filter)
     gl.uniform1i(uniform(name), unit)
@@ -326,6 +367,7 @@ export function globe(canvas: HTMLCanvasElement) {
       local?.upload(world, main)
       const { grid: { size }, height, base, crust, moisture, distance, uplift, flow, plate, kind } = world
       const { depth, level, weight, inlets } = lakeFields(world)
+      const society = civilisation(world)
       const count = size * size
       const data = new Float32Array(count * 4)
       for (const unit of units) {
@@ -358,6 +400,28 @@ export function globe(canvas: HTMLCanvasElement) {
               data[k + 1] = world.glacial[i]
               data[k + 2] = world.weathering[i]
               data[k + 3] = world.erosion[i] - world.deposition[i]
+            } else if (unit === 11 || unit === 12) {
+              // Shorelines interpolate through cell edges. Extend the nearest
+              // land colour into the water ring to avoid dark square gaps.
+              let j = i
+              if (height[i] <= 0 || world.lakeDepth[i]) {
+                for (let d = 0; d < 8; d++) {
+                  const n = world.grid.neighbors[8*i+d]
+                  if (height[n] > 0 && !world.lakeDepth[n]) { j = n; break }
+                }
+              }
+              if (unit === 11) {
+                data[k] = society.owner[j]+1
+                data[k+1] = society.arrival[j]
+                data[k+2] = society.culture[j]
+                data[k+3] = society.mineral[i]
+              } else {
+                const town = society.towns[society.market[j]]
+                data[k] = society.grade[i]
+                data[k+1] = society.fertility[i]
+                data[k+2] = town ? town.firstCountry + 1 : 0
+                data[k+3] = Math.max(society.surveyed[j], town?.founded ?? 0)
+              }
             } else {
               data[k] = world.ancient[i]
               data[k + 1] = world.volcanism[i]
@@ -411,6 +475,7 @@ export function globe(canvas: HTMLCanvasElement) {
       gl.uniform1f(uniform('scale'), view.scale)
       gl.uniformMatrix3fv(uniform('frame'), false, view.frame)
       gl.uniform1i(uniform('layer'), view.layer)
+      gl.uniform1f(uniform('generation'), view.generation ?? generations)
       gl.uniform1i(uniform('faults'), Number(view.faults))
       gl.uniform1i(uniform('grid'), Number(view.grid))
       gl.uniform1i(uniform('stage'), view.stage)

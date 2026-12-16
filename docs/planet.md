@@ -113,11 +113,45 @@ The [connected dune ridges at Great Sand Dunes](https://www.nps.gov/grsa/learn/n
 
 At close range the shader interpolates heights at high precision before measuring the slope. This keeps small rounding steps in graphics hardware from appearing as parallel cliffs. The finest views add grass, stones and [trees](../src/groundCover.ts) according to local moisture, slope, elevation and temperature. From farther away, fewer crowns and shaded ground represent the same canopy. Flight places its own collidable trees, so individual trunks can differ between views.
 
+## From the first landings to a trading city
+
+![Migration map of seed 458 at generation 72, with newly reached land in yellow](migration.jpg)
+
+On seed 458, choose **Trading port**. People first reach Himeles in generation 66. A settlement appears a generation later and grows to about 3,100 residents by generation 140. Once industry arrives it imports iron ore and coal, makes steel and grows to about 153,000 residents by generation 200. By generation 280 it has 1.22 million residents and another ten cities exceed 150,000. Select **Trade** to see its largest shipment in gold. Select **Minerals** to compare working mines with deposits still in the ground.
+
+[Migration](../src/migration.ts) starts with a seeded draw of one to five origins where there is room. Water, fishing, warmth and gentle ground raise the odds. Migration travels faster down a valley than over a divide. A group can cross a dry plateau without founding a village. Short crossings under 10 km become possible in generation 85. The range increases to just under 50 km in generation 115 and to 230 km in generation 155. Islands can remain uninhabited. A large isolated branch can develop a related culture with its own sounds for place names.
+
+[Settlements](../src/civilisation.ts) compete for nearby farmland. Warm, wet lowlands with river deposits feed more people. Agriculture spreads from generation 65. Residents move toward connected towns with room to grow. [Roads and sea lanes](../src/routes.ts) connect neighboring markets along cheap routes. By generation 160 regional centers compete for influence through this network. Freight and shared culture extend their reach. Mountain passes and river crossings can become frontiers. Old forts can survive a change of border when distant centers gain independence in generation 240. A regional town with at least 250 residents more than 78 km from all existing capitals can govern itself. Closer towns need at least 1,800 residents and high travel costs to break away.
+
+From generation 175, survey parties can cross deep water and map remote territory beyond the settled markets. They cover about 20 km per generation on open ground and slow down on climbs. The first party to reach an outlying region establishes its claim. The modern map covers all dry land, including islands where no town was founded. This survey adds no farms, trade routes or residents.
+
+[Trade](../src/trade.ts) matches buyers to available supplies by transport cost, including port handling and tariffs. Towns reserve grain for their own residents first. Rock type limits where iron ore, coal and copper can occur. A regional noise field approximates enrichment. From generation 175, mills need both iron ore and coal, and busy overland freight routes can earn a railway. Cargo amounts are relative loads. A train, truck or ship represents the leading cargo on its route.
+
+Between generations 200 and 240, mechanization gradually increases the potential grain harvest at connected markets to 3.5 times its original level. Local labor still limits the harvest. Jobs in distribution and processing double for the same volume of freight and steel. Shortages slow growth in cities that cannot import enough food.
+
+In flight, a [road survey](../src/roads.ts) finds a path between towns and junctions. An A* search compares distance, grade, water crossings and runway clearances. The search can turn back along a hillside. It runs in sections of up to four regional links on a grid with at most 155 m between samples along an axis. Those tuning limits bound the work as the flight chart moves. A steep climb can still win where all the alternatives cost more.
+
+![The road around a hillside southeast of Susifan on seed 458](hill-road.jpg)
+
+The survey rounds the bends and smooths the elevation profile. Crews cut through rises and raise embankments, blending the shoulders back into the hillside. Water crossings keep the waterway open. Trucks and trains follow the surveyed curves. The map shows the regional routes.
+
+[City earthworks](../src/districts.ts) level each 96 m street block around the height of its center. Platforms step up the slope in 3 m increments with up to 8 m of cut or fill. These estimates let a hillside keep its overall shape. Intercity road grades take precedence over the blocks. At a port, a reclaimed apron meets a concrete quay. The basin beyond it is dredged to at least 8 m below sea level between the piers. The surrounding coast remains natural.
+
+![The cargo quay, cranes and warehouses at Himeles on seed 458](harbour.jpg)
+
+![Farmsteads and woodland west of Himeles on seed 458](farms.jpg)
+
+[NASA’s satellite photographs of farmland](https://science.nasa.gov/earth/earth-observatory/agricultural-patterns-6605/) inspired the mix of broad plots, narrow strips and irregular boundaries. Cultivation favors gently sloping, warm, moist ground. Woodland and rough grass break up the fields. Dirt lanes connect farmhouses, barns and storage sheds to nearby roads. These individual farmsteads are scenery. The trade model tracks grain by market.
+
+[Airports](../src/planetSites.ts) compete for sites on the outskirts of towns, with demand from residents, government, ports and industry. The search stays on connected land in the same country and checks terrain on both approaches. A large hub can build a second runway if there is enough clear ground.
+
+The dates, speeds and economic weights are gameplay estimates. The simulation computes first arrivals and the eventual market catchments once, then advances town populations through 280 generations. Both maps keep exact settlement counts and populations for each generation. Freight and working mines reflect the latest trade round, held every ten generations from generation 80 and again when industry begins. The country map shows the first political boundaries from generation 160 and the independence changes from generation 240. Flight uses the final snapshot. Traffic moves, but cargo stocks, politics and population stay fixed during a flight.
+
 ## Flying on the planet
 
 The starting runway and the lowland shortcuts favor distant ranges that clear the curved horizon from low flight. The search samples nine directions ahead from 145 m above the ground. A broad skyline scores higher than one isolated peak. The runway search also favors water or woodland along the climb and penalizes steep terrain directly ahead.
 
-The [flight chart](../src/chart.ts) stores an east, north and up frame on the sphere. Each physics step converts horizontal travel at altitude to a surface arc and carries the aircraft’s axes along it. Gravity and aerodynamic forces use the local vertical. The model omits planetary rotation and orbital mechanics. The map and compass convert to true north. The map stores targets as directions from the center of the planet, so crossing a pole or the date line preserves the route. All eleven flight map layers follow the terrain down to ground level. The inspector reports regional values, and the surface adds finer relief, channels and vegetation. The standalone explorer keeps the regional overview for diagnostic layers.
+The [flight chart](../src/chart.ts) stores an east, north and up frame on the sphere. Each physics step converts horizontal travel at altitude to a surface arc and carries the aircraft’s axes along it. Gravity and aerodynamic forces use the local vertical. The model omits planetary rotation and orbital mechanics. The map and compass convert to true north. The map stores targets as directions from the center of the planet, so crossing a pole or the date line preserves the route. The eleven terrain layers follow the terrain down to ground level. The seven civilisation layers use an overhead map. Switch to flight to see buildings and traffic. The inspector reports regional values, and the surface adds finer relief, channels and vegetation. The standalone explorer keeps the regional overview for diagnostic layers.
 
 The [flight mesh](../src/planetTerrain.ts) uses 24 m samples around the aircraft, then 96 m samples for the surrounding region. Between 15 and 19.5 km it blends into regional elevation, water and two scales of finer relief. The horizon drops with altitude. The renderer fades scenery into haze up to 43 km beyond the sea horizon and stops at 205 km to bound drawing work.
 
