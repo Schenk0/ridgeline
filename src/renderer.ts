@@ -4,7 +4,7 @@ import { runwayNumber } from './airports.ts'
 import { airportBuildings } from './airportBuildings.ts'
 import { direction, radiusM, transport, type Atlas } from './chart.ts'
 import { localSun, type Sky } from './solar.ts'
-import { stride } from './districts.ts'
+import { buildingBatch } from './buildings.ts'
 import { planetFields } from './planetTerrain.ts'
 import { makeStone, resolution } from './material.ts'
 import { FlightCamera, pilotSeat, type CameraMode } from './camera.ts'
@@ -193,17 +193,8 @@ export function renderer(gl: WebGL2RenderingContext) {
   const houses = program(shader.houseVert, shader.houseFrag)
   const vehicles = program(vehicleVert, vehicleFrag)
   const drawFreight = freight(gl, vehicles.p)
-  const plots = gl.createVertexArray()
-  const lots = gl.createBuffer()
-  gl.bindVertexArray(plots)
-  gl.bindBuffer(gl.ARRAY_BUFFER, lots)
-  for (let k = 0; k < 2; k++) {
-    gl.enableVertexAttribArray(k)
-    gl.vertexAttribPointer(k, 4, gl.FLOAT, false, 4 * stride, 16 * k)
-    gl.vertexAttribDivisor(k, 1)
-  }
-  gl.bindVertexArray(null)
-  let changed = true, count = 0
+  const buildings = buildingBatch(gl)
+  let changed = true
   let detailPage = -1
   function drawDistricts(world: World, x: number, z: number) {
     if (!world.districts) return
@@ -222,13 +213,10 @@ export function renderer(gl: WebGL2RenderingContext) {
         instances.set(b, offset)
         offset += b.length
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, lots)
-      gl.bufferData(gl.ARRAY_BUFFER, instances, gl.DYNAMIC_DRAW)
-      count = offset / stride
+      buildings.upload(instances)
       changed = false
     }
-    gl.bindVertexArray(plots)
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 48, count)
+    buildings.draw()
   }
   const rocks = program(shader.rockVert, shader.rockFrag)
   const cover = program(shader.groundCoverVert, shader.groundCoverFrag)

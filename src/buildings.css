@@ -1,0 +1,49 @@
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  color: #ddd;
+  background: #000;
+  font: 14px system-ui;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  color-scheme: dark;
+  --gold: #ffcc63;
+}
+header, footer, .group, nav, #variant { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+header, footer { padding: 10px 16px; justify-content: space-between; gap: 12px }
+header { border-bottom: 1px solid #2a2a2a }
+h1 { font-size: 16px; margin: 0 12px 0 0; color: white; letter-spacing: -.3px }
+button, select {
+  cursor: pointer;
+  font: inherit;
+  color: #b9b9b9;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  padding: 7px 10px;
+}
+select, option { background: #1b1b1b; color: white }
+button:hover { color: white; background: #202020 }
+button[aria-pressed=true] { color: var(--gold); background: #292217 }
+main { position: relative; flex: 1; min-height: 200px; overflow: hidden }
+canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab }
+canvas:active { cursor: grabbing }
+footer { border-top: 1px solid #282828 }
+small { color: #aaa; font-size: 12px }
+output { color: white; font-variant-numeric: tabular-nums; width: 58px; text-align: right }
+input { width: clamp(90px,18vw,320px); accent-color: var(--gold); cursor: pointer }
+#caption { position: absolute; left: 16px; top: 15px; pointer-events: none; color: white; text-shadow: 0 1px 3px #000 }
+#variant[hidden] { display: none }
+nav, #variant { gap: 1px }
+#variant button { font-size: 18px; padding: 4px 10px }
+@media (max-width: 860px) {
+  header, footer { padding: 6px 9px; gap: 5px }
+  h1 { font-size: 14px }
+  button, select { font-size: 13px; padding: 7px }
+  small { display: none }
+  .group { gap: 3px }
+  #caption { left: 10px; top: 8px; font-size: 12px }
+  #zoom, #distance { flex: 1 }
+  #variant button { padding: 2px 6px }
+}

@@ -2237,136 +2237,213 @@ void main(){
   color=vec4(illumination(sun.y)*c*(vec3(.39,.5,.68)+sunlight(sun.y)*max(0.,dot(normal,sun))),1.);
 }`
 
-// Eight quads form a gabled house or a flat-roofed block. The two shorter
-// walls split at the ridge so their eaves meet either roof profile.
-export const houseVert = common + `
+// Indexed rings share terrain samples across walls, terraces and roofs.
+export const houseModel = `
 layout(location=0) in vec4 lot;
 layout(location=1) in vec4 building;
-out vec3 local;
+layout(location=2) in vec4 roof;
+out vec3 model;
 out vec3 where;
-flat out float style;
-flat out float light;
+flat out vec4 dimensions;
+flat out vec3 lighting;
+flat out vec4 upper;
 void main(){
   vec2 root=lot.xy-origin;
   float d=distance(root,eye.xz);
-  if(d>(building.w>=13.?1350.:8000.)){gl_Position=vec4(2.,2.,2.,1.);return;}
-  float y=building.w>=9.?building.z:building.w>=5.?0.:bedrock(root);
+  float style=building.w;
+  if(d>(style>=13.?1350.:8000.)){gl_Position=vec4(2.,2.,2.,1.);return;}
+  float y=style>=9.?building.z:style>=5.?0.:bedrock(root);
   vec4 clip=vp*vec4(curved(vec3(root.x,y,root.y)),1.);
   if(abs(clip.x)>clip.w+230. || abs(clip.y)>clip.w+230.){
     gl_Position=vec4(2.,2.,2.,1.);return;
   }
-  int face=gl_VertexID/6, k=gl_VertexID%6;
-  float side=face%2==0?1.:-1.;
-  float u=k==1 || k==2 || k==4?1.:0.;
-  float v=k==0 || k==1 || k==3?0.:1.;
-  style=building.w;
-  float pitch=style<1.?.46:style<2. && fract(style)<.68?.33:0.;
-  vec3 n;
-  vec2 corner;
-  if(face<2){
-    corner=vec2(side,2.*u-1.);
-    n=vec3(side,0.,0.);
-  }else if(face<6){
-    corner=vec2(u-(face<4?1.:0.),side);
-    n=vec3(0.,0.,side);
-  }else{
-    corner=vec2(side*u,2.*v-1.);
-    n=normalize(vec3(side*pitch,1.,0.));
-    v=1.;
-  }
-  bool turn=pitch>0. && fract(style)<.37;
+  int id=gl_VertexID, k=id%6;
+  vec2 corner=k<3?vec2(k-1,-1):vec2(4-k,1);
   if(style==4.75 && abs(corner.x)>.5)corner.y*=.54;
-  float top=building.z+pitch*(1.-abs(corner.x))*(turn?lot.w:lot.z);
-  if(turn){corner=vec2(-corner.y,corner.x);n.xz=vec2(-n.z,n.x);}
-  mat2 axis=mat2(building.xy,-building.y,building.x);
-  n.xz=axis*n.xz;
-  light=(.5+.68*max(0.,dot(n,sun))*smoothstep(-.01,.1,sun.y))*(.6+.4*textureLod(field,uv(root),0.).b);
-  float shrink=1.-smoothstep(6000.,8000.,d);
-  float h=mix(style>=8.?30.*shrink:-9.,top*shrink,v);
-  if(style>=9.)h=top-(style==11.?7.:1.4)*(1.-v);
-  if(style>=9. && style<11.)h+=corner.x*lot.z*tan((fract(style)-.5)*3.14159265);
-  if(style>=13.){
-    bool canopy=style>=17.&&style<18.||style>=19.&&style<20.;
-    h=mix(canopy?top-.42:style==21.?top-3.:-2.,top,v);
-    if(style>=18.&&style<20.)corner*=inversesqrt(1.+.45*min(abs(corner.x),abs(corner.y)));
+  if(style>=18.&&style<20.)corner*=inversesqrt(1.+.45*min(abs(corner.x),abs(corner.y)));
+  vec2 offset=corner*lot.zw;
+  float top=building.z;
+  float h=id<6?-9.:style<4.?roof.w:top;
+  if(id>=12){
+    vec2 side=vec2(id%4==0||id%4==3?-1:1,id%4<2?-1:1);
+    offset=side*roof.xy+vec2(roof.z,0.);
+    if(style<1.68)h=top+(style<1.?.46:.33)*(roof.x>0.?lot.w:lot.z);
+    else if(id>=16)h=top;
   }
-  vec2 p=root+axis*(corner*lot.zw);
+  float shrink=1.-smoothstep(6000.,8000.,d);
+  if(style<9.){
+    if(id>=6)h*=shrink;
+    else if(style>=8.)h=30.*shrink;
+  }else{
+    h=id<6?top-(style==11.?7.:1.4):top;
+    if(style<11.)h+=offset.x*tan((fract(style)-.5)*3.14159265);
+    if(style>=13. && id<6){
+      bool canopy=style>=17.&&style<18.||style>=19.&&style<20.;
+      h=canopy?top-.42:style==21.?top-3.:-2.;
+    }
+  }
+  mat2 axis=mat2(building.xy,-building.y,building.x);
+  vec2 p=root+axis*offset;
   float base=style>=13.?height(style<14.?p:root):style>=5.?0.:height(root);
   where=vec3(p.x,base+h,p.y);
-  local=vec3(((face<2)!=turn?corner.y*lot.w:corner.x*lot.z), h,float(face>=6));
-  if(face>=6 && (style<2. || style>=3.&&style<4.))local.xy=corner*lot.zw;
-  if(style>4.3 && style<5. && face>=6)local.xy=corner*lot.zw;
-  if(style>=9. && face>=6)local.xy=vec2(corner.y*lot.w,lot.w);
-  if(style>=13.)local=vec3(corner.xy,face>=6?1.:0.);
+  model=vec3(offset.x,h,offset.y);
+  dimensions=vec4(lot.zw,top,style);
+  upper=style<4.?roof:vec4(0.,0.,0.,top);
+  lighting=vec3(sun.xz*axis,.6+.4*textureLod(field,uv(root),0.).b);
   gl_Position=vp*vec4(curved(where),1.);
 }`
 
+export const houseVert = common + houseModel
 export const houseFrag = common + `
-in vec3 local;
+in vec3 model;
 in vec3 where;
-flat in float style;
-flat in float light;
+flat in vec4 dimensions;
+flat in vec3 lighting;
+flat in vec4 upper;
 out vec4 color;
 void main(){
-  float t=fract(style);
+  float style=dimensions.w, t=fract(style), tone=fract(t*13.);
   float range=distance(where,eye);
-  float close=1.-smoothstep(380.,1150.,range);
+  vec3 dx=dFdx(model),dy=dFdy(model);
+  vec3 n=normalize(cross(dx,dy));
+  if(!gl_FrontFacing)n=-n;
+  float light=(.5+.68*max(0.,dot(n.xz,lighting.xy)+n.y*sun.y)*smoothstep(-.01,.1,sun.y))*lighting.z;
+  bool side=abs(n.x)>.7, roof=n.y>.2;
+  vec3 local=roof?vec3(model.xz,1.):vec3(side?model.z:model.x,model.y,0.);
+  if(style>=9. && roof)local.xy=vec2(model.z,dimensions.y);
+  if(style>=13.)local.xy=model.xz/dimensions.xy;
+  // Fade fine trim first, then blend subpixel windows into the wall.
+  float pixel=max(length(dx),length(dy));
+  float fine=1.-smoothstep(.06,.3,pixel);
+  float detail=1.-smoothstep(.65,2.4,pixel);
   float lamp=0.;
   vec3 c;
-  if(local.z>.5){
-    c=style<1.||style<2.&&t<.68?(fract(t*7.)<.23?vec3(.265,.288,.314):mix(vec3(.48,.178,.092),vec3(.846,.342,.159),fract(t*11.))):
-      mix(vec3(.36,.38,.38),vec3(.76,.725,.68),t);
-    c*=1.+close*(.06*sin(local.x*17.)+.034*sin(local.y*23.));
-    if(style<1.68){
-      vec2 roof=t<.37?local.yx:local.xy;
-      if(abs(roof.x)<.21)c*=1.24;
-      c*=1.+close*.066*sin(roof.y*13.);
-    }
-  }else{
-    c=mix(vec3(.56,.473,.387),vec3(.88,.81,.72),t);
-    if(style>=2.)c=mix(vec3(.32,.44,.49),vec3(.74,.76,.76),t);
-    else c=mix(vec3(.935,.861,.681),vec3(.773,.456,.307),fract(t*5.));
-    vec2 pane=abs(fract(local.xy/vec2(3.2,3.55))-.5);
-    float glass=step(max(pane.x,pane.y),style>=2.?.38:.255)*step(.45,local.y);
-    vec3 paneTint=style>=2.?mix(vec3(.145,.195,.211),vec3(.354,.479,.561),t):vec3(.15,.22,.278);
-    c=mix(c,paneTint,mix(.24,glass,close));
-    if(style<2.){
-      if(pane.x<.025||pane.y<.024)c=mix(c,vec3(.82,.77,.676),close*glass*.7);
-      if(abs(local.x)<.92 && local.y<2.65)c=vec3(.223,.16,.122);
-    }
-    if(style<4. && local.y>0.){
-      float lit=step(.51,fract(t*47.+dot(floor(local.xy/vec2(3.2,3.55)),vec2(.37,.73))));
-      lamp=mix(.073,glass*lit,close)*(1.-smoothstep(1800.,5000.,range));
-    }
-    c*=.77+.23*smoothstep(-1.,3.,local.y);
-  }
-  if(style>=3. && style<4.){
-    vec3 paint=t<.28?vec3(.55,.243,.152):t<.62?vec3(.216,.344,.403):vec3(.479,.473,.411);
-    if(local.z>.5){
-      c=mix(paint,vec3(.84,.823,.77),.26+.35*fract(t*6.));
-      if(abs(fract(local.x/6.)-.5)<.155 && abs(local.y)<6.8)c=vec3(.244,.355,.388);
-      c*=1.+.08*close*cos(local.y*8.);
+  if(style<4. || style>=4.9 && style<5.){
+    bool tower=style>=2. && style<3., mill=style>=3. && style<4., clinic=style>=4.9;
+    bool crown=model.y>upper.w+.01 && style>=1.68;
+    vec2 size=crown?upper.xy:dimensions.xy;
+    float height=crown?dimensions.z:upper.w;
+    float base=crown?upper.w:0.;
+    float level=model.y-base;
+    vec3 paint=mix(vec3(.94,.857,.69),vec3(.69,.32,.21),tone);
+    if(tower)paint=mix(vec3(.26,.39,.45),vec3(.88,.85,.77),tone);
+    if(style<2. && tone<.24)paint=vec3(.74,.796,.77);
+    if(mill)paint=t<.28?vec3(.55,.243,.152):t<.62?vec3(.216,.344,.403):vec3(.479,.473,.411);
+    if(clinic)paint=vec3(.855,.86,.81);
+    if(roof){
+      vec2 edge=size-abs(local.xy-vec2(crown?upper.z:0.,0.));
+      float rim=min(edge.x,edge.y);
+      if(style<1.68){
+        vec2 tile=upper.x>0.?local.yx:local.xy;
+        c=tone<.32?vec3(.22,.27,.31):mix(vec3(.48,.16,.085),vec3(.85,.38,.18),fract(t*7.));
+        c*=1.+fine*(.055*sin(tile.y*22.)-.14*step(.85,fract(abs(tile.x)*2.5)));
+        if(rim<.19)c*=1.-.5*detail;
+        if(abs(tile.x)<.17 && abs(tile.y)<max(upper.x,upper.y))c*=1.+.27*detail;
+      }else{
+        c=mix(paint,vec3(.57,.56,.52),.68);
+        if(!crown && !clinic){
+          vec2 gap=abs(local.xy-vec2(upper.z,0.))-upper.xy;
+          c*=.64+.36*smoothstep(0.,1.7,max(gap.x,gap.y));
+        }
+        if(mill && crown && rim>.6){
+          float skylight=mix(.88,step(fract((local.x+local.y)*.4),.88),detail);
+          c=mix(c,vec3(.22,.36,.42),skylight);
+          lamp=.29*skylight;
+        }
+        if(!mill && !clinic && crown && rim>1.){
+          vec2 unit=abs(local.xy-vec2(upper.z,0.));
+          if(unit.x<2.3 && unit.y<1.6){
+            c*=1.-.36*detail;
+            if(length(unit-vec2(1.15,0.))<.89)c*=1.-.54*detail+.19*fine*sin(unit.x*24.);
+          }
+        }
+        if(rim<.42)c=mix(c,paint*1.22,detail);
+        if(clinic && style>4.95 && abs(local.x)<6. && abs(local.y)<7. && (abs(local.x)>3. || abs(local.y)<1.5))c=vec3(.12,.35,.72);
+      }
     }else{
-      c=mix(paint,vec3(.79,.764,.673),step(5.5,local.y)*.65);
-      if(local.y<4.6 && abs(fract(local.x/5.)-.5)>.15)c=vec3(.209,.211,.192);
-      if(local.y>6. && local.y<7.5)c=vec3(.139,.199,.221);
+      float floors=max(1.,round((height-base)/(tower?3.7:3.25)));
+      float band=(height-base)/floors;
+      float w=side?size.y:size.x, x=local.x-(crown&&!side?upper.z:0.);
+      float bays=tower?round(2.*w/2.5):2.*floor(w/3.25)+1.;
+      vec2 grid=vec2((x/w+1.)*.5*bays,level/band);
+      vec2 pane=abs(fract(grid)-.5);
+      float top=height-model.y;
+      float border=w-abs(x);
+      vec3 glass=mix(vec3(.085,.15,.19),vec3(.31,.47,.56),tone);
+      vec2 opening=tower?vec2(.45,.37):vec2(.265,.27);
+      if(tower && tone<.42)opening=vec2(.47,.46);
+      if(tower && tone>.72)opening=vec2(.32,.435);
+      if(clinic)opening=vec2(.46,.22);
+      vec2 aa=clamp(pixel*.4*vec2(.5*bays/w,1./band),.004,.16);
+      vec2 paneMask=1.-smoothstep(opening-aa,opening+aa,pane);
+      float mask=paneMask.x*paneMask.y;
+      if(mill){
+        paint=mix(paint,vec3(.84,.8,.71),step(5.,level)*.68);
+        mask=step(pane.x,.43)*step(.55,top)*step(top,2.15);
+        if(!crown && level<4.6 && abs(fract(x/5.)-.5)>.15)paint=vec3(.23,.24,.25)*(1.+fine*.13*sin(level*23.));
+      }
+      // Hash whole rooms, including the face, so lights stay put in flight.
+      vec3 key=fract(vec3(floor(grid),t*107.+dot(round(n.xz),vec2(.23,.46)))*vec3(.1031,.103,.0973));
+      key+=dot(key,key.yzx+33.33);
+      float room=fract((key.x+key.y)*key.z);
+      float seed=fract(key.x*key.y);
+      glass*=.92+.54*(room-.5)*detail+.32*model.y/dimensions.z;
+      if(top>=0. && (style<2. || clinic)){
+        vec3 trim=vec3(.93,.88,.76);
+        if(pane.x<opening.x+.037 && pane.y<opening.y+.038)paint=mix(paint,trim,fine);
+        if(style<2.){
+          float mullion=step(min(pane.x,pane.y),.021)*fine;
+          glass=mix(glass,trim,.76*mullion);
+          mask*=1.-.75*mullion;
+          if(tone>.53 && pane.x>.31 && pane.x<.42 && pane.y<.3)paint=mix(paint,vec3(.14,.25,.23),fine);
+        }
+      }
+      float coverage=mill?.12:4.*opening.x*opening.y;
+      c=mix(paint,glass,mix(coverage,mask,detail));
+      lamp=mix(coverage*.28,mask*step(.57,room)*(.46+.52*seed),detail);
+      if(tower){
+        if(tone>.42 && border<.65){
+          c=mix(c,paint,detail);
+          lamp*=1.-detail;
+        }
+        if(tone<.42 && mod(floor(grid.y),7.)==0.){
+          c*=1.-.35*detail;
+          lamp*=1.-.9*detail;
+        }
+      }else if(!mill){
+        if(pane.y>.46)c*=1.-.17*detail;
+        if(!side && !crown && abs(x)<1.14 && level<min(2.6,.94*band)){
+          c=abs(x)>.85 || level>2.32?vec3(.84,.765,.635):vec3(.24,.155,.105);
+          if(level>1.4 && level<2.1 && abs(x)<.61){
+            c=glass;
+            lamp=.52;
+          }else lamp=0.;
+        }
+      }
+      if(top<0.){
+        c=paint;
+        lamp=0.;
+        if(length(vec2(x,top+1.1))<.44)c=vec3(.14,.2,.24);
+      }else if(top<.38){
+        c=mix(c,paint*.58,detail);
+        if(tower && top<.22 && crown)lamp=mix(lamp,.65,detail);
+      }
+      if(level<0.){c=paint;lamp=0.;}
+      c*=.72+.28*smoothstep(.0,2.,level);
     }
-  }
-  if(style>=4.)c=mix(vec3(.52,.384,.264),vec3(.777,.657,.511),local.z);
+  }else c=mix(vec3(.52,.384,.264),vec3(.777,.657,.511),local.z);
   if(style>4.3 && style<4.7){
     vec3 paint=t<.4?vec3(.83,.34,.19):t<.5?vec3(.18,.58,.55):t<.6?vec3(.97,.68,.26):vec3(.67,.29,.21);
     if(local.z>.5)c=local.y< -5.?mix(paint,vec3(.96,.87,.71),step(.5,fract(local.x*.4))):paint;
     else if(local.y>0.){
-      float glass=step(.12,fract(local.x*.33))*step(.15,fract(local.y/3.));
+      float glass=mix(.68,step(.12,fract(local.x*.33))*step(.15,fract(local.y/3.)),detail);
       c=mix(vec3(.94,.83,.67),vec3(.14,.26,.29),glass);
-      if(local.y>2.6 && local.y<3.4)c=paint;
+      if(local.y>2.6 && local.y<3.4){
+        c=mix(paint,vec3(.96,.87,.71),step(.5,fract(local.x*.4))*detail);
+        glass=0.;
+      }
       lamp=glass*(local.y<3.?1.:.28)*(1.-smoothstep(800.,3300.,range));
     }
-  }
-  if(style>=4.9 && style<5.){
-    c=vec3(.855,.86,.81);
-    vec2 r=abs(local.xy);
-    if(style>4.95 && local.z>.5 && r.x<6. && r.y<7. && (r.x>3. || r.y<1.5))c=vec3(.12,.35,.72);
   }
   if(style>=5.)c=vec3(.47,.481,.467);
   if(style>=6. || style>4.24 && style<4.3){
@@ -2405,5 +2482,7 @@ void main(){
       if(style>=23.&&local.z<.5)c=vec3(.142,.193,.209);
     }
   }
-  color=vec4(fog(c*light,where)+lamp*vec3(.97,.64,.29)*(1.-smoothstep(-.11,.03,sun.y)),1.);
+  lamp*=1.-smoothstep(1800.,5000.,range);
+  vec3 glow=mix(vec3(1.,.59,.23),vec3(.76,.87,1.),style>=2.&&style<3.?tone:.12);
+  color=vec4(fog(c*light,where)+lamp*glow*(1.-smoothstep(-.11,.03,sun.y)),1.);
 }`
