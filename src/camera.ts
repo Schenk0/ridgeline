@@ -11,7 +11,7 @@ const degree = Math.PI / 180
 export const pilotSeat = {
   cub: [0, 0.65, -0.5],
   raptor: [0, 1.15, -5.7],
-  spirit: [0, 1.76, -6.68],
+  spirit: [-0.53, 1.76, -6.68],
   blackbird: [0, 1.1, -12.7],
 } as const
 

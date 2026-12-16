@@ -67,6 +67,8 @@ export function soundscape(
   const compressor = loop(sounds.whine, engine, 0.16)
   const exhaust = loop(sounds.roar, engine, 0.08)
   const rumble = loop(sounds.burner, engine, -0.08)
+  // Four independently phased fans beat gently against each other.
+  const fans = [-0.62, -0.23, 0.23, 0.62].map((pan) => loop(sounds.turbofan, engine, pan))
   const rush = loop(sounds.ridge, wind, -0.45)
   const slipstream = loop(sounds.ridge, wind, 0.45)
   const direction = ctx.createStereoPanner()
@@ -161,7 +163,8 @@ export function soundscape(
       fade = off && f.impact?.effect === 'explosion' ? 0.003 : 0.045
       const ground = f.status === 'landed'
       const jet = f.kind !== 'cub'
-      const deep = f.kind === 'blackbird' || f.kind === 'spirit'
+      const deep = f.kind === 'blackbird'
+      const spirit = f.kind === 'spirit'
       const power = f.power
       const speed = off ? 0 : f.speed
       const moving = f.gearExtension > 0 && f.gearExtension < 1
@@ -173,11 +176,18 @@ export function soundscape(
       const running = !off && f.throttle > 0
       const spool = sqrt(power)
       const burn = smooth(0.53, 0.98, power)
-      const jets = jet && running ? (pilot ? 0.72 : 1) : 0
+      const audible = jet && running ? (pilot ? 0.72 : 1) : 0
+      const jets = spirit ? 0 : audible
+      const wing = spirit ? audible : 0
+      for (let i = 0; i < fans.length; i++) {
+        const rate = (0.53 + 0.49 * spool) * (1 + 0.009 * (i - 1.5))
+        fans[i](rate, wing * (0.12 + 0.51 * power), 0.2 + i * 0.018)
+      }
       const pitch = (deep ? 0.42 : 0.58) + spool * (deep ? 0.53 : 0.72)
       fan(pitch, jets * (deep ? 0.135 : 0.126) * (0.65 + spool), 0.17)
       compressor(pitch * 0.91, jets * (deep ? 0.13 : 0.19) * (1 - 0.35 * burn), 0.24)
-      exhaust(0.29 + pitch * 0.25, jets * (deep ? 0.61 : 0.78) * (0.12 + power + burn * 0.36))
+      if (spirit) exhaust(0.37 + spool * 0.36, wing * (0.08 + 0.46 * power))
+      else exhaust(0.29 + pitch * 0.25, jets * (deep ? 0.61 : 0.78) * (0.12 + power + burn * 0.36))
       rumble(0.32 + pitch * 0.45, jets * (deep ? 0.94 : 0.55) * (0.24 + 0.5 * spool + burn * 0.49))
       prop(0.72 + 1.23 * spool + 0.12 * clamp(speed / 55), !jet && running ? 0.41 + 0.84 * power : 0)
 

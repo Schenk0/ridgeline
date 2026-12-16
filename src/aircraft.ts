@@ -308,6 +308,65 @@ export function cockpit(kind: Kind) {
     mesh.loft([end(z - d / 2), end(z + d / 2)], color, color, color, false)
   }
 
+  if (kind === 'spirit') {
+    // The pilot sits to the left of the center post. Both stations share
+    // the glare shield, overhead console and the low wraparound sill.
+    const center = 0.53
+    const light: V = [0.23, 0.72, 0.61]
+    panel(center, -1.05, -0.21, 2.66, 0.12, 2.2, navy)
+    panel(center, -0.3, 0.66, 2.7, 1.65, 0.16, liner)
+    panel(center, 0.39, -0.05, 2.5, 0.14, 1.64, navy)
+    panel(center, 0.3, -0.1, 0.44, 0.08, 1.1, black)
+    panel(center, -0.69, -1.18, 2.68, 0.84, 0.24, navy)
+    panel(center, -0.273, -1.18, 2.62, 0.05, 0.32, black)
+    panel(center, -0.296, -1.025, 2.52, 0.018, 0.032, trim)
+    panel(center, -0.82, -0.25, 0.32, 0.5, 1.74, liner)
+    mesh.tube([center, -0.265, -1.27], [center, 0.34, -0.84], 0.038, navy)
+    for (const s of sides) {
+      const wall = center + s * 1.28
+      panel(wall, -0.7, -0.28, 0.15, 0.85, 2.02, liner)
+      panel(wall, -0.3, -0.28, 0.2, 0.06, 1.98, black)
+      panel(wall, 0.04, 0.32, 0.21, 0.75, 0.69, liner)
+      const post: V = [center + s * 1.02, 0.33, -0.84]
+      mesh.tube([wall, -0.29, -1.2], post, 0.06, navy)
+      mesh.tube([center, 0.32, -0.84], post, 0.045, black)
+      mesh.tube(post, [wall, 0.28, 0.2], 0.07, navy)
+      for (let i = 0; i < 6; i++) {
+        const z = -0.55 + i * 0.12
+        panel(center + s * 0.11, 0.254, z, 0.13, 0.02, 0.082, trim)
+        panel(center + s * 0.11, 0.24, z, 0.042, 0.011, 0.019, i === 1 ? amber : light)
+        panel(center + s * 0.07, -0.558, z, 0.094, 0.03, 0.069, black)
+      }
+
+      const seat = center + s * 0.53
+      panel(seat, -0.67, 0.04, 0.49, 0.19, 0.56, padding)
+      panel(seat, -0.33, 0.36, 0.5, 0.73, 0.16, navy)
+      panel(seat, -0.33, 0.28, 0.43, 0.63, 0.09, padding)
+      panel(seat, 0.06, 0.34, 0.34, 0.26, 0.18, black)
+      for (const side of sides) {
+        const x = seat + side * 0.23
+        panel(seat + side * 0.16, -0.28, 0.22, 0.055, 0.49, 0.04, webbing)
+        panel(seat + side * 0.16, -0.21, 0.19, 0.067, 0.045, 0.02, steel)
+        panel(x, -0.45, -1.032, 0.306, 0.267, 0.072, black)
+        // Mark the display glass with negative blue, as on the exterior windows.
+        panel(x, -0.45, -0.992, 0.245, 0.199, 0.012, [0.02, 0.06, -0.075])
+        for (let i = -2; i <= 2; i++) {
+          panel(x + i * 0.048, -0.336, -0.99, 0.03, 0.014, 0.014, i === 2 ? light : trim)
+          panel(x - 0.137, -0.45 + i * 0.04, -0.99, 0.014, 0.023, 0.018, trim)
+        }
+      }
+      for (let i = 0; i < 4; i++) {
+        const y = -0.35 - i * 0.052
+        panel(seat, y, -1.04, 0.112, 0.042, 0.055, black)
+        panel(seat, y, -1.01, 0.058, 0.01, 0.01, i === 0 ? amber : trim)
+        panel(seat + s * 0.435, y, -1.02, 0.05, 0.035, 0.1, trim)
+      }
+      mesh.tube([seat, -0.9, -0.47], [seat, -0.53, -0.4], 0.028, navy)
+      panel(seat, -0.52, -0.39, 0.1, 0.14, 0.07, black)
+    }
+    return mesh.vertices
+  }
+
   // Overlap the footwell, firewall and aft bulkhead so the corners stay opaque.
   panel(0, -1.09, -0.07, 0.96, 0.1, 1.5, navy)
   panel(0, -0.82, -0.72, 0.96, 0.55, 0.16, liner)

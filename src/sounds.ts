@@ -157,6 +157,12 @@ export function flightSounds() {
     return buffer
   }
 
+  // A low fan chord with a soft broadband rush for the flying wing.
+  const turbofan = sound(71, 2.84, -16, true,
+    noise([22,71, 48,41, 79,35, 122,40, 182,47, 270,47, 460,59,
+      740,57, 1100,60, 1700,69, 2900,70, 4800,85]),
+    tone(81, -31), tone(162, -35), tone([0,486, 1470,484, 2840,486], -37))
+
   // Loop lengths, RMS levels and breakpoints follow the original flight
   // recordings. Closely spaced harmonics carry the engine rhythm.
   const turbine = sound(8, 2.21, -15.64, true,
@@ -270,7 +276,7 @@ export function flightSounds() {
   const splash = sound(31, 1.76, -19.7, false, ...spray.map(([spectrum, level]) => noise(spectrum, level)), strikes)
 
   return {
-    turbine, whine, roar, burner, propeller, ridge, gust, rolling, skid,
+    turbine, whine, roar, burner, turbofan, propeller, ridge, gust, rolling, skid,
     touchdown, strut, hydraulic, latch,
     breakup: breakup(), splash,
   }

@@ -25,6 +25,11 @@ for (const kind of ['cub', 'raptor', 'blackbird', 'spirit'] as const) {
       })
     }
     assert.ok(!blocked([0, 0, -1]))
+    if (kind === 'spirit') {
+      // The pilot looks past the center post through either windshield.
+      assert.ok(blocked([0.49, 0, -1]))
+      assert.ok(!blocked([1, 0, -1]))
+    }
     assert.ok(blocked([0, -1, 0]))
     for (let i = 0; i < 36; i++) {
       const yaw = (i * Math.PI) / 18

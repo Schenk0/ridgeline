@@ -1473,7 +1473,30 @@ vec3 spiritPaint(vec3 base,vec3 q,float aa){
   base=mix(base,vec3(.68,.095,.043),band(triangle,.031,aa));
   return base;
 }
+// The two seats have mirrored panels. Project world up into the display
+// so the horizon stays level through banks, including inverted flight.
+vec3 spiritDisplay(vec3 q){
+  float x=abs(q.x-.53)-.53;
+  vec2 p=vec2((abs(x)-.23)/.1225,(q.y+.45)/.0995);
+  vec3 mint=vec3(.39,.92,.79),dark=vec3(.017,.046,.054);
+  if(x>0.){
+    p.x*=sign(q.x-.53);
+    float horizon=dot(p,vec2(model[0].y,model[1].y))-2.3*model[2].y;
+    vec3 screen=mix(vec3(.12,.092,.057),vec3(.037,.16,.22),smoothstep(-.02,.02,horizon));
+    screen=mix(screen,mint,band(horizon,.012,.02));
+    float bars=max(abs(mod(horizon+.25,.5)-.25),abs(p.x)-.24);
+    screen=mix(screen,mint,.7*band(max(bars,0.),.011,.016));
+    return mix(screen,vec3(1.,.72,.24),band(max(abs(p.y),abs(abs(p.x)-.38)-.2),.026,.018));
+  }
+  float lane=abs(mod(p.x+.8,.4)-.2);
+  if(abs(p.x)>.8 || abs(p.y)>.78)return dark;
+  if(lane>.108)return mix(dark,mint,.5*band(mod(p.y+.1,.2)-.1,.008,.014));
+  float level=p.y+.78-1.56*power;
+  vec3 fill=mix(mint*.6,vec3(.058,.12,.13),smoothstep(-.02,.02,level));
+  return mix(fill,mint,band(level,.023,.016));
+}
 vec3 livery(vec3 base){
+  if(jet<0.)return base;
   float x=abs(local.x),y=local.y,z=local.z;
   float aa=clamp(.5*length(fwidth(local)),.002,.1);
   if(jet==0.){
@@ -1501,7 +1524,8 @@ void main(){
   vec3 lit=surface*(.60+.19*normal.y+vec3(.53,.48,.43)*k);
   float highlight=max(0.,dot(reflected,sun));
   vec3 sky=mix(vec3(.085,.105,.135),vec3(.49,.65,.82),smoothstep(-.24,.42,reflected.y));
-  if(glass>0.){
+  if(jet<0. && glass>0.)lit=spiritDisplay(local);
+  else if(glass>0.){
     lit=c*(.55+.33*k)+sky*(.36+.5*rim);
     lit+=vec3(.34,.32,.28)*exp(-abs(reflected.y)*16.);
     if(jet>1.)lit+=sky*.17;
@@ -1899,6 +1923,10 @@ void main(){
   vec3 start=fast?vec3(4.27*side,.326,11.52):vec3(.933*side,.061,7.36);
   float len=.55+2.6*power+(fast?7.4:4.7)*smoothstep(.53,1.04,power);
   vec3 size=vec3(fast?vec2(1.05):vec2(.88,.52),len);
+  if(jet==3.){
+    start=vec3(4.*side,.65,3.43);
+    size=vec3(1.82,1.12,3.+8.*power);
+  }
   camera=(transpose(mat3(model))*(eye-model[3].xyz)-start)/size;
   gl_Position=vp*model*vec4(start+local*size,1.);
 }`
@@ -1908,6 +1936,8 @@ export const exhaustFrag =
 in vec3 local;
 flat in vec3 camera;
 flat in float side;
+uniform sampler2D behind;
+uniform vec2 viewport;
 out vec4 color;
 void main(){
   if(!gl_FrontFacing)discard;
@@ -1917,6 +1947,24 @@ void main(){
   vec3 wall=mix(vec3(-1.,-1.,0.),vec3(1.),step(vec3(0.),ray));
   vec3 dist=abs(wall-local)/max(abs(ray),vec3(.00001));
   float path=min(dist.x,min(dist.y,dist.z));
+  if(jet==3.){
+    // Refract the rendered wing and landscape through the hot air. Each
+    // pair of streams merges and fades as it moves away from the outlets.
+    vec2 shift=vec2(0.);
+    for(int i=0;i<8;i++){
+      vec3 p=local+ray*path*((float(i)+.5)/8.);
+      float t=p.z;
+      vec2 d=vec2(abs(p.x)-.36,p.y-.19*t);
+      float plume=length(d/vec2(.34+.37*t,.22+.62*t));
+      float phase=31.*t-9.*time+4.*side;
+      vec2 eddy=sin(p.xy*15.+phase+sin(p.yx*9.-phase*.53));
+      shift+=eddy*(1.-smoothstep(.2,1.,plume))*(1.-smoothstep(.1,1.,t))*smoothstep(0.,.065,t);
+    }
+    vec2 offset=shift*path*power*clamp(viewport.y*.0035,1.3,4.);
+    vec2 pixel=clamp(gl_FragCoord.xy+offset,vec2(.5),viewport-.5);
+    color=texture(behind,pixel/vec2(textureSize(behind,0)));
+    return;
+  }
   const int samples=20;
   vec3 stepRay=ray*(path/float(samples));
   vec3 pos=local+.5*stepRay;

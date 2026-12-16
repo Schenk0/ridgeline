@@ -298,6 +298,8 @@ export function renderer(gl: WebGL2RenderingContext) {
           lo[j] = Math.min(lo[j], mesh[i + j])
           hi[j] = Math.max(hi[j], mesh[i + j])
         }
+    // Include the Spirit's full heat trail in the high-resolution viewport.
+    if (kind === 'spirit') hi[2] = 14.5
     // A canted fin sweeps upward at full rudder (about 0.13 m on the Blackbird).
     hi[1] += 0.2
     const corners = Array.from({ length: 8 }, (_, i) =>
@@ -671,7 +673,10 @@ export function renderer(gl: WebGL2RenderingContext) {
   // MSAA resolve requires matching source and destination rectangles.
   const resolved = gl.createFramebuffer()
   gl.bindFramebuffer(gl.FRAMEBUFFER, resolved)
-  const resolvedColor = buffer(gl.COLOR_ATTACHMENT0)
+  // The Spirit reads this image back in its heat-distortion pass.
+  attachment(17, gl.COLOR_ATTACHMENT0, gl.LINEAR)
+  gl.useProgram(exhaust.p)
+  gl.uniform1i(gl.getUniformLocation(exhaust.p, 'behind'), 17)
   let capacityX = 0,
     capacityY = 0
   const mvp = mat4.create(),
@@ -727,8 +732,8 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.RGBA8, capacityX, capacityY)
       gl.bindRenderbuffer(gl.RENDERBUFFER, detailDepth)
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.DEPTH_COMPONENT24, capacityX, capacityY)
-      gl.bindRenderbuffer(gl.RENDERBUFFER, resolvedColor)
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, capacityX, capacityY)
+      gl.activeTexture(gl.TEXTURE0 + 17)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, capacityX, capacityY, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     }
     gl.enable(gl.SCISSOR_TEST)
     gl.scissor(0, 0, dx, dy)
@@ -742,7 +747,6 @@ export function renderer(gl: WebGL2RenderingContext) {
     gl.disable(gl.SCISSOR_TEST)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolved)
     gl.blitFramebuffer(0, 0, dx, dy, 0, 0, dx, dy, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
   }
   let rw = 0,
     rh = 0
@@ -1161,7 +1165,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.clear(gl.DEPTH_BUFFER_BIT)
         model[12] = model[13] = model[14] = 0
         gl.uniformMatrix4fv(plane.model, false, model)
-        gl.uniform1f(plane.jet, 0)
+        gl.uniform1f(plane.jet, f.kind === 'spirit' ? -1 : 0)
         aircraft.drawCockpit()
       }
       if (crash || mode === 'pilot') {
@@ -1176,6 +1180,16 @@ export function renderer(gl: WebGL2RenderingContext) {
 
       effects()
       resolveAircraft(rect)
+      if (f.kind === 'spirit' && f.power > 0.01) {
+        // Keep the original depth test so the wing hides the far wake.
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, detail)
+        use(exhaust)
+        gl.uniformMatrix4fv(exhaust.model, false, model)
+        gl.uniform2f(exhaust.viewport, rect.dx, rect.dy)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, 2)
+        resolveAircraft(rect)
+      }
+      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
       // Trails can extend beyond the airframe.
       gl.bindFramebuffer(gl.FRAMEBUFFER, scenery)
       gl.viewport(0, 0, w, h)
