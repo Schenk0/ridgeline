@@ -1,4 +1,4 @@
-import { agriculture, civilisation, generations, goods, independence, industry, minerals, sailing, statehood, type Town, type Shipment } from './civilisation.ts'
+import { agriculture, civilisation, generations, goods, independence, industry, mechanisation, minerals, sailing, statehood, type Town, type Shipment } from './civilisation.ts'
 import type { Planet } from './geology.ts'
 import { airfields } from './planetSites.ts'
 import { cellAt, radius } from './sphere.ts'
@@ -24,7 +24,7 @@ function nation(town: Town | undefined, generation: number) {
 
 export function age(generation: number) {
   return generation < agriculture ? 'Foraging' : generation < sailing ? 'Farming'
-    : generation < industry ? 'Sailing' : 'Industry'
+    : generation < industry ? 'Sailing' : generation < mechanisation ? 'Industry' : 'Modern'
 }
 
 export function destinations(planet: Planet) {
@@ -63,7 +63,7 @@ export function readSociety(planet: Planet, layer: number, i: number, generation
   const present = generation === generations
   const arrived = s.arrival[i] && s.arrival[i] <= generation
   const market = s.towns[s.market[i]]
-  const owner = arrived ? nation(market, generation) : -1
+  const owner = arrived && generation >= s.surveyed[i] ? nation(market, generation) : -1
   const country = s.countries[owner]
   const field = present && i >= 0 && layer === aviation ? airfields(planet).find(a => cellAt(planet.grid.size, ...a.unit) === i) : undefined
   const town = i >= 0 ? s.towns.find(t => t.founded <= generation && t.cell === (field?.town ?? i)) : undefined
@@ -86,7 +86,8 @@ export function readSociety(planet: Planet, layer: number, i: number, generation
     }
   } else if (tracing) {
     title = s.origins.includes(i) ? 'Human origin ' + (s.origins.indexOf(i)+1)
-      : town ? town.name : water ? 'Water' : arrived ? 'Reached' : 'Unreached'
+      : town ? town.name : water ? 'Water' : !arrived ? 'Unreached'
+      : s.surveyed[i] && generation >= s.surveyed[i] ? 'Surveyed' : 'Reached'
     if (arrived) values.push(['First arrival', 'Gen ' + s.arrival[i]])
     if (town) {
       values.push(['Founded', 'Gen ' + town.founded], ['Residents', count(town.history[generation])])
@@ -142,7 +143,9 @@ export function readSociety(planet: Planet, layer: number, i: number, generation
         if (largest) story = s.countries[largest[0]].name + ' supplies ' +
           count(largest[1] * 100 / country.imports) + '% of ' + country.name + '’s imports by volume.'
       }
-      if (market?.founded <= generation && arrived) values.push(['Market', market.name])
+      if (s.surveyed[i]) {
+        if (generation >= s.surveyed[i]) values.push(['Surveyed', 'Gen ' + s.surveyed[i]], ['From', market.name])
+      } else if (market?.founded <= generation && arrived) values.push(['Market', market.name])
     }
     if (culture) {
       values.push(['Culture', culture.name])

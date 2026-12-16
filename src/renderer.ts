@@ -779,7 +779,7 @@ export function renderer(gl: WebGL2RenderingContext) {
     }
   }
   let layerPixels: Uint8Array | undefined
-  function patch(unit: number, data: Uint8Array | Float32Array, area: Region, n: number, format: number, factor = 1) {
+  function patch(unit: number, data: Uint8Array | Uint32Array, area: Region, n: number, format: number, factor = 1) {
     const x = area.x * factor,
       z = area.z * factor
     gl.activeTexture(gl.TEXTURE0 + unit)
@@ -792,9 +792,9 @@ export function renderer(gl: WebGL2RenderingContext) {
       area.width * factor,
       area.height * factor,
       format,
-      data instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE,
+      data instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_BYTE,
       data,
-      (x + z * n) * (format === gl.RGBA ? 4 : format === gl.RG ? 2 : 1),
+      (x + z * n) * (format === gl.RGBA || format === gl.RGBA_INTEGER ? 4 : format === gl.RG ? 2 : 1),
     )
     gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
   }
@@ -859,7 +859,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.activeTexture(gl.TEXTURE8)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.landUse)
       gl.activeTexture(gl.TEXTURE16)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, N, N, 0, gl.RGBA, gl.FLOAT, world.districts?.layout ?? null)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, N, 2*N, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, world.districts?.pixels ?? null)
       changed = true
       forest = world.forest
       peakBlock = lastBlock = lastNear = -1
@@ -880,7 +880,10 @@ export function renderer(gl: WebGL2RenderingContext) {
       patch(14, world.hydrology, area, N, gl.RG)
       patch(11, world.geography, area, N, gl.RGBA)
       patch(8, world.landUse, area, N, gl.RGBA)
-      if (world.districts) patch(16, world.districts.layout, area, N, gl.RGBA)
+      if (world.districts) {
+        patch(16, world.districts.pixels, area, N, gl.RGBA_INTEGER)
+        patch(16, world.districts.pixels, { ...area, z: area.z+N }, N, gl.RGBA_INTEGER)
+      }
       changed = true
       patch(3, world.climate, area, N, gl.RGBA)
       patch(5, world.shade, area, shadeSize, gl.RED, 4)

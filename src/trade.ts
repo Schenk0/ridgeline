@@ -64,7 +64,7 @@ export function commerce(towns: Town[], links: Network, routes: Route[], farms: 
     return bought
   }
 
-  function exchange(g: number) {
+  function exchange(g: number, productivity: number) {
     year = g
     shipments = []
     for (const route of routes) {
@@ -80,7 +80,9 @@ export function commerce(towns: Town[], links: Network, routes: Route[], farms: 
       if (!t.population) continue
       // Feed the local population before releasing grain for export.
       // Buyers allow a small reserve for growth between exchanges.
-      const harvest = Math.floor(Math.min(t.population / 10, f.food / 48))
+      // Mechanised farms can supply distant customers through a market.
+      const yieldGain = links[i].some(e => e.route.opened <= g) ? 2.5 * productivity : 0
+      const harvest = Math.floor(Math.min(t.population / 10, f.food * (1 + yieldGain) / 48))
       const mouths = Math.ceil(t.population / 150)
       stocks[0][i] = Math.max(0, harvest - mouths)
       need[i] = Math.max(0, mouths - harvest)

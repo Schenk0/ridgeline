@@ -2,8 +2,9 @@ import { noise3, rock, type Planet } from './geology.ts'
 import { clamp, hash, random, smooth } from './noise.ts'
 import { reachLength } from './sphere.ts'
 
-export const generations = 200
+export const generations = 280
 export const agriculture = 65, sailing = 115, industry = 175
+export const mechanisation = 200
 
 // Indexed frontier for travel times, market catchments and political reach.
 // A better approach moves an existing entry up instead of duplicating it.

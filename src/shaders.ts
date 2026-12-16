@@ -422,44 +422,71 @@ uniform int overlayIndex;
 uniform float opacity;
 uniform sampler2D overlayMap;
 uniform sampler2D numbers;
-uniform highp sampler2D districtMap;
-// Each regional road sample represents a local tangent rather than an
-// asphalt pixel. This keeps both tracks narrow even below the 24 m grid.
+in vec3 pos;
+uniform highp usampler2D districtMap;
+ivec2 districtCell(){return ivec2(floor((pos.xz+12.)/24.)) & 1023;}
+// Round caps overlap at a bend. Taking the minimum first also keeps a
+// through road continuous where a second road or farm lane joins it.
 vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
   if(plot.w==0.)return c;
-  float a=(floor(abs(plot.w)/128.)-1.)/1024.-3.14159265;
-  vec2 n=vec2(cos(a),sin(a));
-  float d=mod(abs(plot.w),128.)-64.+dot(offset,n);
-  float x=abs(d+(plot.w<0.?11.:0.));
-  float aa=clamp(pixel*.4,.09,3.5);
-  float stripe=1.-smoothstep(.06,.11+aa,min(x,abs(x-3.82)));
-  vec3 asphalt=vec3(.24,.25,.255)+.28*stripe*(1.-smoothstep(.45,2.,aa));
-  c=mix(c,light*asphalt,1.-smoothstep(4.5-aa,4.5+aa,x));
-  if(plot.w<0.){
-    float rail=1.-smoothstep(.12,.12+aa,abs(abs(d)-.88));
-    vec3 ballast=vec3(.426,.359,.295)-.22*rail;
-    c=mix(c,light*ballast,1.-smoothstep(3.1-aa,3.1+aa,abs(d)));
+  uvec4 lines=texelFetch(districtMap,districtCell()+ivec2(0,1024),0);
+  uint code=uint(plot.w), types=code&255u;
+  if(code>255u){
+    vec2 yard=vec2((uvec2(code)>>uvec2(8,16))&255u)-128.-offset;
+    float rim=length(yard)+8.*(noise(pos.xz/17.)-.5);
+    c=mix(c,light*mix(vec3(.58,.47,.32),vec3(.29,.38,.16),smoothstep(20.,34.,rim)),1.-smoothstep(35.,41.,rim));
   }
-  return c;
+  vec3 distances=vec3(100.);
+  for(int j=0;j<4;j++){
+    if(types==0u)break;
+    vec4 p=vec4((uvec4(lines[j])>>uvec4(0,8,16,24))&255u)-128.;
+    vec2 a=offset-p.xy, b=p.zw-p.xy;
+    vec2 delta=a-b*clamp(dot(a,b)/max(1.,dot(b,b)),0.,1.);
+    int k=int(types&3u)-1;
+    distances[k]=min(distances[k],dot(delta,delta));
+    types>>=2;
+  }
+  vec3 d=sqrt(distances);
+  float aa=clamp(pixel*.4,.09,3.5);
+  c=mix(c,light*vec3(.59,.48,.326),1.-smoothstep(2.-aa,2.+aa,d.z));
+  float stripe=1.-smoothstep(.06,.11+aa,min(d.x,abs(d.x-3.82)));
+  vec3 asphalt=vec3(.24,.25,.255)+.28*stripe*(1.-smoothstep(.45,2.,aa));
+  c=mix(c,light*asphalt,1.-smoothstep(4.5-aa,4.5+aa,d.x));
+  float rail=1.-smoothstep(.12,.12+aa,abs(d.y-.88));
+  vec3 ballast=vec3(.426,.359,.295)-.22*rail;
+  return mix(c,light*ballast,1.-smoothstep(3.1-aa,3.1+aa,d.y));
 }
 vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float light,float fleck){
   if(max(useMask.x,useMask.y)>.03){
-    float a=cos(plot.z), b=sin(plot.z);
+    float phase=floor((plot.z+4.)/16.), angle=plot.z-phase*16.;
+    float a=cos(angle), b=sin(angle);
     vec2 u=plot.xy+mat2(a,-b,b,a)*offset;
     float aa=clamp(.42*pixel,.16,4.);
     if(useMask.x>.03){
-      // Narrow hedges between strips of stubble, tilled soil and crops.
-      vec2 at=u+14.*vec2(sin(u.y*.005),sin(u.x*.005));
-      at.x+=57.*floor(at.y/154.);
-      vec2 q=at/vec2(252.,154.);
-      vec2 edge=abs(fract(q)-.5);
-      float inner=min(252.*(.5-edge.x),154.*(.5-edge.y));
-      float t=textureLod(grain,(floor(q)+.5)/256.,0.).r;
-      vec3 crop=t<.21?mix(vec3(.386,.27,.15),vec3(.74,.54,.27),t*4.76):
-        mix(vec3(.226,.344,.115),vec3(.83,.695,.329),(t-.21)*1.27);
-      float row=sin((t<.48?u.x:u.y)*2.)*(1.-smoothstep(.55,2.4,pixel));
-      crop*=1.+.046*row+.24*fleck;
-      crop=mix(vec3(.148,.231,.105),crop,smoothstep(.6-aa,3.2+aa,inner));
+      // Survey blocks bend gently with the land. Split each into holdings,
+      // then divide each holding into its own strips or broad parcels.
+      vec2 fieldPos=u+1000.*vec2(mod(phase,32.),floor(phase/32.));
+      vec2 at=fieldPos+195.*(vec2(noise(fieldPos/910.),noise(fieldPos/1150.+61.))-.5);
+      vec2 span=vec2(920.,770.), block=floor(at/span);
+      vec2 xy=fract(at/span), split=.28+.44*scatter(block).xy;
+      vec2 side=step(split,xy), size=mix(split,1.-split,side);
+      vec2 id=block*2.+side;
+      vec4 plan=scatter(id+181.);
+      vec2 n=1.+floor(plan.xy*vec2(3.9,2.4));
+      if(plan.z<.24)n=vec2(1.,4.+floor(plan.w*4.));
+      vec2 q=(xy-side*split)*n/size;
+      vec2 edge=(.5-abs(fract(q)-.5))*span*size/n;
+      float inner=min(edge.x,edge.y);
+      vec4 field=scatter(id*9.+floor(q));
+      float t=field.x;
+      vec3 crop=t<.21?mix(vec3(.363,.259,.16),vec3(.69,.535,.315),t*4.76):
+        mix(vec3(.194,.315,.112),vec3(.81,.698,.361),(t-.21)*1.27);
+      float row=plan.z<.5?u.y:u.x;
+      float orchard=step(.93,field.z);
+      float bands=cos(row*mix(1.7,.74,orchard))*(1.-smoothstep(.7,3.+orchard*4.,pixel));
+      crop*=1.+(.05+.13*orchard)*bands+.26*fleck;
+      vec3 hedge=plan.w<.18?vec3(.61,.514,.345):vec3(.138,.213,.094);
+      crop=mix(hedge,crop,smoothstep(.15-aa,1.+field.y*3.+aa,inner));
       c=mix(c,crop*light,smoothstep(.18,.58,useMask.x)*.97);
     }
     if(useMask.y>.03){
@@ -558,7 +585,6 @@ uniform vec3 ramp[20];
 uniform int stops;
 uniform bool discrete;
 uniform bool cellCentered;
-in vec3 pos;
 out vec4 color;
 // A steep local crease can break up a rock face, but cannot turn
 // a level bench into exposed bedrock. Use the same rule to the horizon.
@@ -732,7 +758,7 @@ void main(){
     return;
   }
   float distanceToEye=length(pos-eye);
-  vec4 plot=textureLod(districtMap,uv(pos.xz),0.);
+  vec4 plot=uintBitsToFloat(texelFetch(districtMap,districtCell(),0));
   vec2 lotOffset=mod(pos.xz+12.,24.)-12.;
   float contact=1.-smoothstep(8.,24.,distanceToEye);
   vec3 beachSlope=vec3(0.);

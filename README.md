@@ -29,13 +29,13 @@ For a separate geology lab with time stages and plate motion, open `dist/Planet.
 
 ## Follow a shipment
 
-On seed **458**, open **M → Explore → Largest city**. Select **Trade** and expand **Local history and economy**. The gold line follows coal from Zetulo to Himeles. Follow it back to the mine, or choose **Fly here** to start 3.1 km south of the city, heading toward the port.
+On seed **458**, open **M → Explore → Largest city**. Select **Trade** and expand **Local history and economy**. The gold line follows steel from Vizus to Himeles. Follow it back to the mill, or choose **Fly here** to start 5.2 km south of the city center, heading toward the port.
 
-![A bush plane approaching Himeles across farmland on seed 458](docs/himeles.jpg)
+![A bush plane over the outskirts of Himeles on seed 458](docs/himeles.jpg)
 
 Try **Explore → Airport hub**. Center either strip and choose **Take off left** or **Take off right**. **Set waypoint** also remembers which runway you picked.
 
-Choose **M → History** to center the globe on the first human origin. Press play or drag the slider through 200 generations. Switch between **Migration**, **Cultures**, **Countries**, **Trade**, **Fertility** and **Minerals** to compare the same generation. **Today** returns to the final generation. **Aviation** and flight always use the present day.
+Choose **M → History** to center the globe on the first human origin. Press play or drag the slider through 280 generations. Compare generation 200 with today to see the growth of the big industrial cities. Switch between **Migration**, **Cultures**, **Countries**, **Trade**, **Fertility** and **Minerals** to compare the same generation. **Today** returns to the final generation. **Aviation** and flight always use the present day.
 
 The same slider is available under **Civilisation** in `dist/Planet.html`.
 

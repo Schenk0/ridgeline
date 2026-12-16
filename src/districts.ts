@@ -1,22 +1,67 @@
 import { fieldMargin, localPoint, type Airport } from './airports.ts'
 import { convergence, project, type Atlas } from './chart.ts'
 import { planetSample } from './planetTerrain.ts'
-import { civilisation } from './civilisation.ts'
+import { civilisation, townRadius } from './civilisation.ts'
 import { clamp, hash, noise, smooth, tau } from './noise.ts'
 import { cell, ground, N, pageIndex, tile, type Page, type World } from './terrain.ts'
+import { roads, separation, type Point } from './roads.ts'
 
-type Point = { x: number; z: number }
-type Line = Point & { dx: number; dz: number; rail: boolean }
+const farmRadius = 60
+
+type Holding = Point & {
+  radius: number
+  extent: number
+  harvest: number
+  c: number
+  s: number
+  phase: number
+}
+
+// The same local growing conditions govern the crop mask and the farm yards.
+// Large cities have a fringe of undeveloped land before the working fields.
+function cultivation(p: Holding, u: number, v: number, wet: number, temp: number) {
+  const d = Math.hypot(u, v)
+  const soil =
+    0.66 * p.harvest + 0.32 * wet + 0.52 * noise(u, v, 1470, p.phase) + 0.26 * noise(v, u, 480, p.phase)
+  const fringe = smooth(450, 1750, p.radius) * (480 + 430 * noise(u, v, 990, p.phase))
+  return (
+    smooth(0.41, 0.64, soil) *
+    smooth(0.14, 0.34, temp) *
+    smooth(p.radius * 0.74 + fringe, p.radius + fringe + 160, d) *
+    (1 - smooth(0.61, 1, d / p.extent))
+  )
+}
+
+// Weighted distance gives a major town more room without claiming
+// a nearby village's central streets.
+function nearest<T extends Holding>(plots: T[], x: number, z: number) {
+  let best = Infinity,
+    second = Infinity,
+    plot: T | undefined
+  for (const p of plots) {
+    const d = (p.x - x) ** 2 + (p.z - z) ** 2
+    if (d >= p.extent ** 2) continue
+    const score = d / (p.radius * (1 - smooth(0.65, 1, d / p.extent ** 2)))
+    if (score < best) {
+      second = best
+      best = score
+      plot = p
+    } else second = Math.min(second, score)
+  }
+  // Leave a narrow strip of grass where different survey grids meet.
+  const margin = plot ? (Math.sqrt(second) - Math.sqrt(best)) * Math.sqrt(plot.radius) : 0
+  return { plot, margin }
+}
 
 export function districts(atlas: Atlas, fields: Airport[]) {
   const { planet, frame } = atlas
   const { grid, seed } = planet
-  const { towns, routes, fertility } = civilisation(planet)
+  const { towns, fertility } = civilisation(planet)
   const point = (i: number) => project(frame, [grid.x[i], grid.y[i], grid.z[i]])
   const places = towns.map((t) => {
     const { x, z } = point(t.cell)
     const angle = (tau * hash(t.cell, 3, seed)) / 4294967296 - convergence(frame, x, z)
-    const radius = Math.min(2900, 100 + 5.2 * Math.sqrt(t.population))
+    const radius = townRadius(t.population)
     const harvest = fertility[t.cell]
     return {
       x,
@@ -27,37 +72,11 @@ export function districts(atlas: Atlas, fields: Airport[]) {
       town: t,
       harvest,
       radius,
-      extent: radius + 2900 * Math.sqrt(harvest),
+      phase: hash(t.cell, 12, seed),
+      extent: radius + 6500 * Math.sqrt(harvest),
     }
   })
-  const lines: Line[] = []
-  function line(a: Point, b: Point, rail = false) {
-    const dx = b.x - a.x,
-      dz = b.z - a.z
-    if (dx * dx + dz * dz > 1) lines.push({ x: a.x, z: a.z, dx, dz, rail })
-  }
-  // Several routes may share a segment in opposite directions. Keep one
-  // orientation so the service road stays on one side of the tracks.
-  const segments = new Map<number, Line>()
-  for (const route of routes) {
-    if (route.sea) continue
-    // Do not join routes across the far side of the azimuthal chart.
-    const path = route.path.map(point)
-    for (let k = 1; k < path.length; k++) {
-      const a = path[k - 1],
-        b = path[k]
-      if (Math.hypot(a.x - b.x, a.z - b.z) >= 50000) continue
-      const i = route.path[k - 1], j = route.path[k]
-      const key = Math.min(i, j) * grid.x.length + Math.max(i, j)
-      const shared = segments.get(key)
-      if (shared) shared.rail ||= !!route.rail
-      else {
-        const segment = { ...a, dx: b.x - a.x, dz: b.z - a.z, rail: !!route.rail }
-        segments.set(key, segment)
-        lines.push(segment)
-      }
-    }
-  }
+  const { lines, line, paths, verges } = roads(atlas)
   for (const a of fields) {
     const city = places.find((p) => p.town.cell === a.town)
     if (!city || Math.hypot(city.x - a.x, city.z - a.z) > 50000) continue
@@ -191,24 +210,64 @@ export function districts(atlas: Atlas, fields: Airport[]) {
       }
     }
   }
-  // Shared links keep their tracks when the road network branches.
-  lines.sort((a, b) => Number(a.rail) - Number(b.rail))
+  // Test roadside sites once per chart, so drives and lots can cross page edges.
+  const local = places.filter((p) => Math.hypot(p.x, p.z) < 62000)
+  for (const { start, end, key } of verges) {
+    if (Math.hypot(start.x, start.z) > 52000) continue
+    const length = Math.hypot(end.x - start.x, end.z - start.z)
+    const side = key & 2 ? 1 : -1
+    const c = (side * (end.x - start.x)) / length,
+      s = (side * (end.z - start.z)) / length
+    const setback = 76 + ((key >> 2) & 255)
+    const x = start.x - s * setback,
+      z = start.z + c * setback
+    const { plot: p, margin } = nearest(local, x, z)
+    if (!p || margin < 120 || Math.hypot(p.x - x, p.z - z) < p.radius * 1.25 + 110) continue
+    const q = sample(x, z)
+    const u = (x - p.x) * p.c + (z - p.z) * p.s,
+      v = (z - p.z) * p.c - (x - p.x) * p.s
+    if (q.h < q.water + 4 || cultivation(p, u, v, q.wet, q.temp) < 0.42) continue
+    if (
+      fields.some((b) => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.halfLength + 1400) ** 2) ||
+      works.some((b) => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.radius + 150) ** 2) ||
+      lines.some((l) => Math.abs(l.x - x) < 155 && Math.abs(l.z - z) < 155 && separation(l, x, z) < 55 ** 2)
+    )
+      continue
+    let clear = true
+    for (const [a, b] of [
+      [-35, -35],
+      [35, 35],
+      [-35, 35],
+      [35, -35],
+      [(s * setback) / 2, (-c * setback) / 2],
+    ]) {
+      const probe = sample(x + a, z + b)
+      if (probe.h < probe.water + 2 || Math.abs(probe.h - q.h) > 5) clear = false
+    }
+    if (!clear) continue
+    const build = site(x, z, c, s, farmRadius)
+    line(start, { x, z }, false, true)
+    const mirror = key & 1024 ? 1 : -1
+    build(-19 * mirror, -13, 6, 9, 5 + (key >>> 30), (key >>> 16) / 65536)
+    build(19 * mirror, 5, 9, 12 + ((key >> 11) & 3), 9, 0.92)
+    if (key & 8192) build(-15 * mirror, 18, 11, 6, 6, 3.3)
+    if (key & 16384) for (const a of [12, 22]) build(a * mirror, -22, 4, 4, 15, 3.85)
+  }
+  // One integer texture. Its top half holds the lot coordinates as floats.
+  // The lower half stores up to four complete road segments per sample.
+  const pixels = new Uint32Array(8 * N * N)
   return {
     works,
     places,
     lines,
+    paths,
     // Keep nearest street coordinates separate from the filtered land cover.
     // The local axes can change abruptly between neighboring villages.
-    layout: new Float32Array(4 * N * N),
+    pixels,
+    layout: new Float32Array(pixels.buffer, 0, 4 * N * N),
+    pavement: pixels.subarray(4 * N * N),
     blocks: new Array<Float32Array | undefined>((N / tile) ** 2),
   }
-}
-
-function separation(l: Line, x: number, z: number) {
-  const u = x - l.x,
-    v = z - l.z
-  const t = clamp((l.dx * u + l.dz * v) / (l.dx ** 2 + l.dz ** 2))
-  return (l.dx * t - u) ** 2 + (l.dz * t - v) ** 2
 }
 
 // Houses share a 96 m street grid with the ground shader. The eight values
@@ -233,7 +292,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     seed,
     landUse,
   } = w
-  const { layout } = city
+  const { layout, pavement } = city
   const houses: number[] = []
   const works = city.works.filter(
     (p) => Math.max(Math.abs(p.x - midX), Math.abs(p.z - midZ)) < span / 2 + p.radius + 32,
@@ -252,21 +311,40 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       (across > -205 && across < (airport.parallel ?? 0) + 205 && Math.abs(aft) < airport.halfLength + 1900)
     )
   }
-  // Weighted distance gives a major town more room, without claiming
-  // a nearby village's central streets.
-  function nearest(x: number, z: number) {
-    let best = Infinity,
-      plot: (typeof plots)[number] | undefined
-    for (const p of plots) {
-      const d = (p.x - x) ** 2 + (p.z - z) ** 2
-      if (d >= p.extent ** 2) continue
-      const score = d / p.radius
-      if (score < best) {
-        best = score
-        plot = p
+  // Cover a segment's entire footprint in every tile it touches. Endpoints
+  // are rounded in chart space, so both sides of a cell edge agree exactly.
+  const roadDistance = new Float32Array(tile * tile).fill(Infinity)
+  const kinds = new Uint8Array(tile * tile)
+  const scores = new Float32Array(4 * tile * tile)
+  for (const l of roads) {
+    const x0 = Math.max(0, Math.ceil((Math.min(l.x, l.x + l.dx) - west - 30) / cell))
+    const z0 = Math.max(0, Math.ceil((Math.min(l.z, l.z + l.dz) - north - 30) / cell))
+    const x1 = Math.min(tile - 1, Math.floor((Math.max(l.x, l.x + l.dx) - west + 30) / cell))
+    const z1 = Math.min(tile - 1, Math.floor((Math.max(l.z, l.z + l.dz) - north + 30) / cell))
+    for (let j = z0; j <= z1; j++)
+      for (let i = x0; i <= x1; i++) {
+        const x = west + i * cell,
+          z = north + j * cell,
+          n = j * tile + i
+        const d = separation(l, x, z)
+        roadDistance[n] = Math.min(roadDistance[n], d)
+        if (d > 26 ** 2) continue
+        const k = ((page.x * tile + i) & (N - 1)) + ((page.z * tile + j) & (N - 1)) * N
+        let slot = kinds[n] < 1 ? 0 : kinds[n] < 4 ? 1 : kinds[n] < 16 ? 2 : 3
+        // At a crowded junction retain the four closest approaches.
+        if (kinds[n] >= 64) {
+          for (let r = 0; r < 3; r++) if (scores[4 * n + r] > scores[4 * n + slot]) slot = r
+          if (d >= scores[4 * n + slot]) continue
+          kinds[n] &= ~(3 << (slot * 2))
+        }
+        scores[4 * n + slot] = d
+        kinds[n] |= (l.rail ? 2 : l.track ? 3 : 1) << (slot * 2)
+        pavement[4 * k + slot] =
+          (Math.round(l.x) - x + 128) |
+          ((Math.round(l.z) - z + 128) << 8) |
+          ((Math.round(l.x + l.dx) - x + 128) << 16) |
+          ((Math.round(l.z + l.dz) - z + 128) << 24)
       }
-    }
-    return plot
   }
   for (let j = 0; j < tile; j++) {
     if (j % 16 === 0) yield
@@ -276,24 +354,16 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       const k = ((page.x * tile + i) & (N - 1)) + ((page.z * tile + j) & (N - 1)) * N
       const t = k * 4
       landUse[t + 1] = landUse[t + 2] = landUse[t + 3] = 0
-      layout[t] = layout[t + 1] = layout[t + 2] = layout[t + 3] = 0
-      let nearestRoad = 40 ** 2
-      for (const l of roads) {
-        const d = separation(l, x, z)
-        if (d > nearestRoad) continue
-        nearestRoad = d
-        const norm = Math.hypot(l.dx, l.dz)
-        const normal = Math.atan2(l.dx, -l.dz)
-        const offset = ((z - l.z) * l.dx - (x - l.x) * l.dz) / norm
-        // Pack a signed distance within 64 m and normal angle. The sign
-        // identifies a rail corridor. Reconstruct the line at pixel scale.
-        layout[t + 3] = (l.rail ? -1 : 1) * (128 * (1 + Math.round((normal + Math.PI) * 1024)) + 64 + offset)
-      }
-      if (nearestRoad < 29 ** 2) maps.suitability[k] = 0
+      layout[t] = layout[t + 1] = layout[t + 2] = 0
+      layout[t + 3] = kinds[j * tile + i]
+      if (roadDistance[j * tile + i] < 29 ** 2) maps.suitability[k] = 0
       for (const b of works) {
         const d2 = (b.x - x) ** 2 + (b.z - z) ** 2
         if (d2 < (b.radius + 16) ** 2) {
           maps.suitability[k] = 0
+          // The high two bytes locate a farmyard relative to this sample.
+          if (b.radius === farmRadius)
+            layout[t + 3] += ((Math.round(b.x) - x + 128) << 8) | ((Math.round(b.z) - z + 128) << 16)
           if (b.mine) {
             const u = (x - b.x) * b.c + (z - b.z) * b.s
             const v = (z - b.z) * b.c - (x - b.x) * b.s
@@ -305,7 +375,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
           }
         }
       }
-      const p = nearest(x, z)
+      const { plot: p, margin } = nearest(plots, x, z)
       if (!p) continue
       const dx = x - p.x,
         dz = z - p.z
@@ -313,7 +383,9 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         v = dz * p.c - dx * p.s
       layout[t] = u
       layout[t + 1] = v
-      layout[t + 2] = p.angle
+      // The local angle lies between -pi and 3pi. Store the field pattern
+      // alongside it so adjacent streets and fields can blend on one sample.
+      layout[t + 2] = p.angle + 16 * (p.phase & 1023)
       if (!w.dryFooting[k]) continue
       const idx = (j + halo) * width + i + halo
       const slope =
@@ -322,9 +394,9 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       const dist = Math.hypot(dx, dz) * (1 + 0.26 * noise(u, v, 410, seed))
       const urban = 1 - smooth(0.68, 1, dist / p.radius)
       const farm =
-        smooth(0.2, 0.65, p.harvest) *
-        (1 - smooth(0.07, 0.19, slope)) *
-        (1 - smooth(0.54, 1, dist / p.extent))
+        cultivation(p, u, v, w.climate[t + 1] / 255, w.climate[t] / 255) *
+        (1 - smooth(0.045, 0.15, slope)) *
+        smooth(20, 92, margin)
       landUse[t + 1] = 255 * farm
       landUse[t + 2] = 255 * urban
       if (urban > 0.2 || farm > 0.38) maps.suitability[k] = 0
@@ -348,7 +420,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
           z = p.z + s * u + c * v
         if (x < west || x >= west + span || z < north || z >= north + span) continue
         const r = Math.hypot(u, v) / radius
-        if (r > 1.25 || nearest(x, z) !== p || reserved(x, z)) continue
+        if (r > 1.25 || nearest(plots, x, z).plot !== p || reserved(x, z)) continue
         if (works.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < b.radius ** 2)) continue
         const shape = r * (1 + 0.26 * noise(u, v, 410, seed))
         if (shape > 0.97) continue
@@ -377,7 +449,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         const quarter = noise(u, v, 210, seed)
         const industry =
           (town.port || town.mine || town.industry > 0) && u > 0.28 * radius && v > 0 && quarter > -0.1
-        const tier = smooth(6000, 180000, town.population)
+        const tier = smooth(6000, 180000, town.population) + 0.43 * smooth(180000, 900000, town.population)
         const variation = ((key >> 8) & 255) / 255
         const high = dense * tier * clamp(0.82 + quarter)
         const tower = high > 0.38 && variation > 0.78

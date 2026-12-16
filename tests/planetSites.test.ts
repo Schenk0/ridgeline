@@ -2,7 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { approachStart, fieldMargin, gradeSite, localPoint, runwayPair } from '../src/airports.ts'
 import { hitsBuilding } from '../src/airportBuildings.ts'
-import { civilisation } from '../src/civilisation.ts'
+import { civilisation, generations, industry } from '../src/civilisation.ts'
+import { countries, migration, readSociety } from '../src/societyMap.ts'
 import { hitsHouse, stride } from '../src/districts.ts'
 import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
 import { departure, Flight, input } from '../src/flight.ts'
@@ -14,7 +15,7 @@ import { planetSample } from '../src/planetTerrain.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
-import { cell, createWorld, frozenWater, generatePage, ground, pages, tile } from '../src/terrain.ts'
+import { cell, N, createWorld, frozenWater, generatePage, ground, pages, tile } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
 
@@ -202,6 +203,49 @@ test('all aircraft can take off and land on the graded planetary runway', () => 
     const { across, aft } = localPoint(site, approach.x, approach.z)
     assert.ok(Math.abs(across) < site.halfWidth && Math.abs(aft) < site.halfLength)
   }
+})
+
+test('modern surveys complete the map without backdating remote claims or founding towns', () => {
+  const p = world, s = civilisation(p)
+  for (let i = 0; i < p.height.length; i++) {
+    if (p.height[i] <= 0 || p.lakeDepth[i]) continue
+    assert.ok(s.arrival[i] && s.arrival[i] <= generations)
+    assert.ok(s.owner[i] >= 0 && s.culture[i])
+  }
+  const i = s.surveyed.findIndex((g, i) => g > industry && s.arrival[i] === g)
+  assert.ok(i >= 0)
+  const g = s.surveyed[i]
+  assert.equal(readSociety(p, migration, i, g - 1).title, 'Unreached')
+  assert.equal(readSociety(p, migration, i, g).title, 'Surveyed')
+  assert.equal(readSociety(p, countries, i, g - 1).title, 'Unclaimed land')
+  assert.equal(readSociety(p, countries, i).title, s.countries[s.owner[i]].name)
+  assert.ok(!s.towns.some(t => t.cell === i))
+})
+
+test('a rural bend draws both connected approaches and its farm lane reaches the yard', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  const { lines, works, layout, pavement } = w.districts!
+  const drive = lines.find(l => l.track && Math.hypot(l.x,l.z) < 10000 &&
+    works.some(b => Math.hypot(l.x+l.dx-b.x, l.z+l.dz-b.z) < 1))
+  assert.ok(drive)
+  const bend = lines.find((l,k) => {
+    const next = lines[k+1]
+    return next && !l.track && !l.rail && !next.rail && !next.track &&
+      Math.hypot(l.x-drive.x,l.z-drive.z) < 600 &&
+      Math.hypot(l.x+l.dx-next.x, l.z+l.dz-next.z) < 1 &&
+      Math.abs(l.dx*next.dz-l.dz*next.dx) > 40
+  })
+  assert.ok(bend)
+  const col = Math.round((bend.x+bend.dx)/cell), row = Math.round((bend.z+bend.dz)/cell)
+  generatePage(w, { x: Math.floor(col/tile), z: Math.floor(row/tile) })
+  const k = 4*((col & (N-1)) + (row & (N-1))*N)
+  const joint = (Math.round(bend.x+bend.dx)-col*cell+128) | ((Math.round(bend.z+bend.dz)-row*cell+128)<<8)
+  const asphalt = pavement.slice(k,k+4).filter((_,j) => ((layout[k+3] >> (2*j)) & 3) === 1)
+  assert.ok(asphalt.some(line => (line >>> 16) === joint))
+  assert.ok(asphalt.some(line => (line & 65535) === joint))
 })
 
 test('city collision follows a lot across a rotated terrain chart and clears a reused page', () => {

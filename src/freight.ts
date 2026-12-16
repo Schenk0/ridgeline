@@ -8,10 +8,13 @@ import { common } from './shaders.ts'
 // Use the same cargo, timing and distance along a route in every chart.
 // Only project legs within reach of this chart. A convoy can straddle a
 // corner, so place each wagon independently by distance from the origin.
-function schedule({ planet, frame }: Atlas) {
+function schedule({ planet, frame }: Atlas, paths: NonNullable<World['districts']>['paths']) {
   const { grid, seed } = planet
   const lines = []
-  for (const { path, traffic, sea, rail, cargo, net } of civilisation(planet).routes) {
+  for (const route of civilisation(planet).routes) {
+    const { path, traffic, sea, rail, cargo, net } = route
+    const road = paths.get(route)
+    if (!sea && !road) continue
     if (!traffic) continue
     const leg = []
     let total = 0
@@ -20,10 +23,15 @@ function schedule({ planet, frame }: Atlas) {
       const start = total
       total += reachLength(grid, i, j) * 1000
       if (frame[6]*grid.x[i] + frame[7]*grid.y[i] + frame[8]*grid.z[i] < .97) continue
-      const a = project(frame, [grid.x[i],grid.y[i],grid.z[i]])
-      const b = project(frame, [grid.x[j],grid.y[j],grid.z[j]])
-      const dx = b.x-a.x, dz = b.z-a.z, length = Math.hypot(dx,dz)
-      leg.push({ ...a, start, end: total, dx: dx/length, dz: dz/length, length })
+      const points = sea ? [project(frame, [grid.x[i],grid.y[i],grid.z[i]]),
+        project(frame, [grid.x[j],grid.y[j],grid.z[j]])] : road?.get(k)
+      if (!points) continue
+      const step = (total-start)/(points.length-1)
+      for (let n = 1; n < points.length; n++) {
+        const a = points[n-1], b = points[n]
+        const dx = b.x-a.x, dz = b.z-a.z, length = Math.hypot(dx,dz)
+        leg.push({ ...a, start: start+(n-1)*step, end: start+n*step, dx: dx/length, dz: dz/length, length })
+      }
     }
     if (!leg.length) continue
     const key = hash(path[0], path[path.length-1], seed)
@@ -78,10 +86,10 @@ export function freight(gl: WebGL2RenderingContext) {
   const boxes: number[] = []
   let chart: Atlas | undefined, lines: ReturnType<typeof schedule> = []
   return (world: World, time: number, x: number, z: number) => {
-    if (!world.atlas) return
+    if (!world.atlas || !world.districts) return
     if (chart !== world.atlas) {
       chart = world.atlas
-      lines = schedule(chart)
+      lines = schedule(chart, world.districts.paths)
     }
     boxes.length = 0
     for (const l of lines) {

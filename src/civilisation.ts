@@ -1,14 +1,20 @@
 import type { Planet } from './geology.ts'
-import { agriculture, generations, industry, migrate, resources, sailing, frontier, type Culture } from './migration.ts'
-import { clamp, hash } from './noise.ts'
+import { agriculture, generations, industry, mechanisation, migrate, resources, sailing, frontier, type Culture } from './migration.ts'
+import { clamp, hash, smooth } from './noise.ts'
 import { connect, type Network } from './routes.ts'
 import { reachLength } from './sphere.ts'
 import { commerce } from './trade.ts'
 
-export const statehood = 160, independence = 190
+export const statehood = 160, independence = 240
 export const minerals = ['None', 'Iron ore', 'Coal', 'Copper']
 export const goods = ['Grain', 'Iron ore', 'Coal', 'Copper', 'Steel', 'Timber']
-export { generations, agriculture, sailing, industry }
+export { generations, agriculture, sailing, industry, mechanisation }
+// Big cities grow denser as well as wider.
+export function townRadius(population: number) {
+  const scale = Math.sqrt(population)
+  return Math.min(4100, 100 + 5.2 * scale, 1800 + 2.1 * scale)
+}
+
 export type Town = {
   cell: number
   name: string
@@ -56,9 +62,10 @@ export type Society = {
   fertility: Float32Array // 0..1
   mineral: Uint8Array
   grade: Float32Array // 0..1
-  arrival: Uint16Array // first contact 1..200, zero for unreached
+  arrival: Uint16Array // first contact generation, zero for unreached
   culture: Uint16Array // one-based, zero for unreached
   cultures: Culture[] // use cultures[id-1]
+  surveyed: Uint16Array // date a remote territory was charted from a regional centre
   owner: Int32Array // country index, -1 if unclaimed
   market: Int32Array // nearest town index by transport cost, -1 if none
 }
@@ -172,14 +179,55 @@ function states(p: Planet, towns: Town[], links: Network, people: People) {
   function independence() {
     // Revisit distant holdings after the first rail boom. A new capital
     // must support its own administration. Keep established capitals.
+    candidates.sort((a,b) => towns[b].population - towns[a].population)
     for (const a of candidates) {
-      if (distance[a] <= 48 || towns[a].population < 1800) continue
-      power[a] = 1 + Math.log1p(towns[a].population / 900)
+      const t = towns[a]
+      if (t.capital || t.population < 250) continue
+      // A distant trading post may draw support from a whole region.
+      // Consider current population, including towns founded after statehood.
+      const regional = countries.every(c => reachLength(p.grid, t.cell, towns[c.capital].cell) > 78)
+      if (!regional && (distance[a] <= 48 || t.population < 1800)) continue
+      power[a] = 1 + Math.log1p(t.population / 900)
       capital(a)
       expand()
     }
   }
   return { countries, independence }
+}
+
+// Expeditions can cross deep water and map uninhabitable land. Let nearby
+// markets compete for outlying territory without creating settlements or
+// backdating the trade network. Surveying does not replace older cultures.
+function survey(p: Planet, towns: Town[], market: Int32Array, people: People) {
+  const { grid, height, lakeDepth } = p
+  const { arrival, culture } = people
+  const surveyed = new Uint16Array(height.length)
+  const { offer, take, distance } = frontier(height.length)
+  const source = new Int32Array(height.length)
+  for (const [i,t] of towns.entries()) {
+    source[t.cell] = i
+    offer(t.cell, Math.max(0, t.founded - industry) * 20)
+  }
+  for (let i = take(); i >= 0; i = take()) {
+    if (height[i] > 0 && !lakeDepth[i] && market[i] < 0) {
+      const base = towns[source[i]].cell
+      const g = Math.min(generations, industry + Math.ceil(distance[i] / 20))
+      market[i] = source[i]
+      surveyed[i] = g
+      if (!arrival[i] || arrival[i] > g) {
+        arrival[i] = g
+        culture[i] = culture[base]
+      }
+    }
+    for (let d = 0; d < 8; d++) {
+      const j = grid.neighbors[8*i+d]
+      if (distance[j] <= distance[i]) continue
+      const climb = Math.abs(Math.max(0,height[j]) - Math.max(0,height[i]))
+      const km = reachLength(grid,i,j)
+      if (offer(j, distance[i] + km + 0.003 * climb)) source[j] = source[i]
+    }
+  }
+  return surveyed
 }
 
 function simulate(p: Planet): Society {
@@ -206,10 +254,11 @@ function simulate(p: Planet): Society {
   const farming = towns.map(t => Math.max(agriculture, t.founded) + Math.round(12 * (1 - fertility[t.cell])))
   const limits = new Float64Array(towns.length)
   for (let g = 0; g <= generations; g++) {
+    const productivity = smooth(mechanisation, mechanisation + 40, g)
     if (g === statehood) politics = states(p, towns, links, people)
     if (g === independence) politics?.independence()
     if (g >= 80 && (g % 10 === 0 || g === industry)) {
-      const shipments = exchange(g)
+      const shipments = exchange(g, productivity)
       ledger = { shipments, mines: new Set(), mills: new Set() }
       for (const t of towns) {
         if (t.mine) ledger.mines.add(t.cell)
@@ -225,7 +274,8 @@ function simulate(p: Planet): Society {
       if (g === t.founded) t.population = 35 + Math.round(75 * land.habitat[t.cell])
       const farm = farms[i]
       const surplus = g >= farming[i] ? farm.food : 0
-      const services = t.traffic * (t.port ? 37 : 19) + t.industry * 165
+      // Processing and distribution jobs follow freight and steel production.
+      const services = (t.traffic * (t.port ? 37 : 19) + t.industry * 165) * (1 + productivity)
       const administration = t.capital ? Math.min(12500, 4 * (surplus + services)) : 0
       const shortage = need[i] ? clamp(1 - deliveries[i] / need[i]) : 0
       limits[i] = 90 + farm.wild + surplus + (services + administration) * (1 - 0.8 * shortage)
@@ -260,6 +310,7 @@ function simulate(p: Planet): Society {
   }
   const { shipments } = ledger
   const countries = politics!.countries
+  const surveyed = survey(p, towns, market, people)
   const owner = Int32Array.from(market, a => a < 0 ? -1 : towns[a].country)
   for (const t of towns) {
     const country = countries[t.country]
@@ -273,5 +324,5 @@ function simulate(p: Planet): Society {
       countries[b].imports += volume
     }
   }
-  return { towns, routes, countries, shipments, economy, fertility, mineral, grade, arrival, origins, culture, cultures, owner, market }
+  return { towns, routes, countries, shipments, economy, fertility, mineral, grade, arrival, origins, culture, cultures, surveyed, owner, market }
 }

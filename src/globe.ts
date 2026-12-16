@@ -420,7 +420,7 @@ export function globe(canvas: HTMLCanvasElement) {
                 data[k] = society.grade[i]
                 data[k+1] = society.fertility[i]
                 data[k+2] = town ? town.firstCountry + 1 : 0
-                data[k+3] = town?.founded ?? 0
+                data[k+3] = Math.max(society.surveyed[j], town?.founded ?? 0)
               }
             } else {
               data[k] = world.ancient[i]

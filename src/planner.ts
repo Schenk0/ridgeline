@@ -1,5 +1,5 @@
 import { coordinates, course, direction, frameAt, radiusM } from './chart.ts'
-import { civilisation, generations, statehood } from './civilisation.ts'
+import { civilisation, generations, statehood, townRadius } from './civilisation.ts'
 import type { Planet } from './geology.ts'
 import { globe, layerKeys, orientation, unproject } from './globe.ts'
 import { landmarks, names } from './landmarks.ts'
@@ -403,15 +403,17 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     history.pause()
     panel.close()
     pointers.clear()
+    const town = action === 'fly' && human() && civilisation(view.planet).towns.find(t => t.cell === cell)
     if (runway && (action === 'takeoff' || action === 'waypoint')) {
       const unit = secondary && runway.parallel
         ? direction(frameAt(runway.unit, runway.trueHeading), runway.parallel, 0)
         : runway.unit
       choose(action, unit, runway, secondary)
-    } else if (action === 'fly' && human() && civilisation(view.planet).towns.some(t => t.cell === cell)) {
+    } else if (town) {
       // Give the pilot a view of the destination before crossing the town centre.
       const { x, y, z } = view.planet.grid
-      choose(action, direction(frameAt([x[cell], y[cell], z[cell]]), 0, 3100))
+      const approach = Math.max(3100, townRadius(town.population) + 1100)
+      choose(action, direction(frameAt([x[cell], y[cell], z[cell]]), 0, approach))
     } else choose(action, focus)
   }
   panel.oncancel = (e) => { e.preventDefault(); close() }
