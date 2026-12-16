@@ -10,11 +10,15 @@ function kb(bytes) {
   return `${(bytes / 1000).toFixed(3)} KB`
 }
 
+function budget(bytes, maxBytes) {
+  return bytes <= maxBytes ? `${kb(maxBytes - bytes)} remaining` : `${kb(bytes - maxBytes)} over limit`
+}
+
 function sizeRow(label, base, current) {
   const delta = current - base
   const sign = delta > 0 ? '+' : ''
   const percent = 100 * delta / base
-  const digits = delta && Math.abs(percent) < 0.01 ? 4 : 2
+  const digits = delta && (Math.abs(percent) < 0.01 || Math.abs(percent - 10) < 0.01) ? 5 : 2
   const [before, after, change] = [base, current, delta].map(n => n.toLocaleString('en-US'))
   return `| ${label} | ${before} | ${after} | ${sign}${change} | ${sign}${percent.toFixed(digits)}% |`
 }
@@ -123,10 +127,12 @@ if (benchmark) {
   await writeStandalone('dist/Benchmark.html', html)
   process.exit(0)
 }
-const { RIDGELINE_BASE_HTML, GITHUB_STEP_SUMMARY, GITHUB_OUTPUT } = process.env
-if (RIDGELINE_BASE_HTML && GITHUB_STEP_SUMMARY) {
+const { RIDGELINE_BASE_HTML, RIDGELINE_SIZE_OVERRIDE, GITHUB_STEP_SUMMARY, GITHUB_OUTPUT } = process.env
+if (RIDGELINE_BASE_HTML) {
   const base = await readFile(RIDGELINE_BASE_HTML)
-  const budget = bytes <= limit ? `${kb(limit - bytes)} remaining` : `${kb(bytes - limit)} over limit`
+  const maxBytes = base.length + Math.floor(base.length / 10)
+  const override = RIDGELINE_SIZE_OVERRIDE === 'true'
+  const growthLimit = `10% PR growth limit (${maxBytes.toLocaleString('en-US')} bytes)`
   const summary = [
     '### Standalone HTML size',
     '',
@@ -135,12 +141,17 @@ if (RIDGELINE_BASE_HTML && GITHUB_STEP_SUMMARY) {
     sizeRow('HTML', base.length, bytes),
     sizeRow('Gzip', gzipSync(base).length, gzipSync(html).length),
     '',
-    `**${budget}** · ${limit / 1000} KB uncompressed limit. Gzip is informational.`,
+    `**${budget(bytes, maxBytes)}** · ${growthLimit}.${override ? ' Waived by `size-override`.' : ''}`,
+    '',
+    `**${budget(bytes, limit)}** · ${limit / 1000} KB uncompressed limit. Gzip is informational.`,
     '',
   ].join('\n')
-  await appendFile(GITHUB_STEP_SUMMARY, summary)
+  if (GITHUB_STEP_SUMMARY) await appendFile(GITHUB_STEP_SUMMARY, summary)
   if (GITHUB_OUTPUT) await appendFile(GITHUB_OUTPUT, `size_report<<EOF\n${summary}EOF\n`)
-  console.log(`::notice title=Standalone HTML::${kb(base.length)} → ${kb(bytes)} (${budget})`)
+  console.log(`::notice title=Standalone HTML::${kb(base.length)} → ${kb(bytes)} (${budget(bytes, limit)})`)
+  if (bytes > maxBytes && !override && bytes <= limit) {
+    throw Error(`Exceeded the ${growthLimit} by ${kb(bytes - maxBytes)}. Reduce the file or apply the size-override label for a major overhaul.`)
+  }
 }
 
 await mkdir('dist', { recursive: true })

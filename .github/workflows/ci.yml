@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+# Label changes can supersede a size check on the same commit.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}-${{ github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -11,9 +17,21 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       size_report: ${{ steps.build.outputs.size_report }}
     steps:
+      # A manual rerun can replay an event from before the label changed.
+      - name: Read the current size override
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          override=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq 'any(.labels[]; .name == "size-override")')
+          echo "RIDGELINE_SIZE_OVERRIDE=$override" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Include the PR merge commit's parents for the size comparison.
