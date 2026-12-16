@@ -576,9 +576,11 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
   if(plot.z < -10.){
     float angle=plot.z+16.,a=cos(angle),b=sin(angle);
     vec2 at=plot.xy+mat2(a,-b,b,a)*offset;
-    float lane=1.-smoothstep(5.,7.,abs(at.x+29.));
+    float lane=1.-smoothstep(5.,7.,min(abs(at.x+29.),abs(at.y)));
     float seam=step(.93,fract(at.y/22.));
     vec3 pavement=mix(vec3(.46,.456,.42),vec3(.255,.26,.26),lane);
+    if(abs(at.x+29.)<.25 && fract(at.y*.08)<.6 || abs(abs(at.x+29.)-6.)<.36 || abs(at.x-9.)<.55)
+      pavement=vec3(.94,.74,.28);
     return corridor(light*pavement*(1.-.06*seam+.22*fleck),plot,offset,pixel,light);
   }else if(max(useMask.x,useMask.y)>.03){
     float phase=floor((plot.z+4.)/16.), angle=plot.z-phase*16.;
@@ -651,6 +653,18 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
         if(yard.w==7.){
           float line=min(min(abs(yard.z-1.),x),abs(length(vec2(x,(y-.5)*16.))-2.8));
           c=light*mix(vec3(.81,.8,.69),vec3(.55,.264,.14),smoothstep(.09,.12+aa,line));
+        }
+        if(yard.w==9.){
+          c=light*vec3(.416,.412,.397)*(.95+.22*fleck);
+          if(kind==3.){
+            float bay=abs(lot.y)-lot.w;
+            if(bay>0. && bay<7. && abs(lot.x)<lot.z && (abs(bay-6.5)<.28 || abs(fract(lot.x/5.)-.5)<.055))
+              c=light*vec3(.91,.725,.341);
+          }
+        }
+        if(yard.w==10.){
+          float line=min(abs(mod(x+2.5,5.)-2.5),yard.z);
+          c=light*mix(vec3(.908,.849,.639),vec3(.279,.301,.311),smoothstep(.15,.26+aa,line));
         }
       }
     }
@@ -2261,6 +2275,7 @@ void main(){
     v=1.;
   }
   bool turn=pitch>0. && fract(style)<.37;
+  if(style==4.75 && abs(corner.x)>.5)corner.y*=.54;
   float top=building.z+pitch*(1.-abs(corner.x))*(turn?lot.w:lot.z);
   if(turn){corner=vec2(-corner.y,corner.x);n.xz=vec2(-n.z,n.x);}
   mat2 axis=mat2(building.xy,-building.y,building.x);
@@ -2271,14 +2286,14 @@ void main(){
   if(style>=9.)h=top-(style==11.?7.:1.4)*(1.-v);
   if(style>=13.){
     bool canopy=style>=17.&&style<18.||style>=19.&&style<20.;
-    h=mix(canopy?top-.42:style>=21.?top-3.:-2.,top,v);
+    h=mix(canopy?top-.42:style==21.?top-3.:-2.,top,v);
     if(style>=18.&&style<20.)corner*=inversesqrt(1.+.45*min(abs(corner.x),abs(corner.y)));
   }
   vec2 p=root+axis*(corner*lot.zw);
   float base=style>=13.?height(style<14.?p:root):style>=5.?0.:height(root);
   where=vec3(p.x,base+h,p.y);
   local=vec3(((face<2)!=turn?corner.y*lot.w:corner.x*lot.z), h,float(face>=6));
-  if(face>=6 && style<2.)local.xy=corner*lot.zw;
+  if(face>=6 && (style<2. || style>=3.&&style<4.))local.xy=corner*lot.zw;
   if(style>4.3 && style<5. && face>=6)local.xy=corner*lot.zw;
   if(style>=9. && face>=6)local.xy=vec2(corner.y*lot.w,lot.w);
   if(style>=13.)local=vec3(corner.xy,face>=6?1.:0.);
@@ -2324,6 +2339,18 @@ void main(){
     }
     c*=.77+.23*smoothstep(-1.,3.,local.y);
   }
+  if(style>=3. && style<4.){
+    vec3 paint=t<.28?vec3(.55,.243,.152):t<.62?vec3(.216,.344,.403):vec3(.479,.473,.411);
+    if(local.z>.5){
+      c=mix(paint,vec3(.84,.823,.77),.26+.35*fract(t*6.));
+      if(abs(fract(local.x/6.)-.5)<.155 && abs(local.y)<6.8)c=vec3(.244,.355,.388);
+      c*=1.+.08*close*cos(local.y*8.);
+    }else{
+      c=mix(paint,vec3(.79,.764,.673),step(5.5,local.y)*.65);
+      if(local.y<4.6 && abs(fract(local.x/5.)-.5)>.15)c=vec3(.209,.211,.192);
+      if(local.y>6. && local.y<7.5)c=vec3(.139,.199,.221);
+    }
+  }
   if(style>=4.)c=mix(vec3(.52,.384,.264),vec3(.777,.657,.511),local.z);
   if(style>4.3 && style<4.7){
     vec3 paint=t<.4?vec3(.83,.34,.19):t<.5?vec3(.18,.58,.55):t<.6?vec3(.97,.68,.26):vec3(.67,.29,.21);
@@ -2341,7 +2368,13 @@ void main(){
     if(style>4.95 && local.z>.5 && r.x<6. && r.y<7. && (r.x>3. || r.y<1.5))c=vec3(.12,.35,.72);
   }
   if(style>=5.)c=vec3(.47,.481,.467);
-  if(style>=6.)c=t<.3?vec3(.62,.226,.11):t<.6?vec3(.188,.317,.4):vec3(.879,.67,.242);
+  if(style>=6. || style>4.24 && style<4.3){
+    float tone=style<5.?(t-.25)*25.:t;
+    c=tone<.2?vec3(.713,.218,.094):tone<.46?vec3(.195,.347,.44):tone<.7?vec3(.828,.62,.208):vec3(.31,.49,.43);
+    if(local.z<.5)c*=.72+.28*step(.08,fract(local.y/3.));
+  }
+  if(style==4.75)c=local.z>.5 && length(local.xy)<3. || local.z<.5 && fract(local.y/9.)<.18?
+    vec3(.693,.216,.127):vec3(.859,.862,.81);
   if(style>=7.)c=vec3(.991,.577,.071);
   if(style>=9.){
     c=vec3(.57,.54,.49);
@@ -2366,6 +2399,10 @@ void main(){
     }
     if(style>=18.&&style<19.)c=length(local.xy)<.77?vec3(.178,.549,.625):vec3(.82,.764,.65);
     if(style>=20.)c=style>=21.?vec3(.42,.295,.235):vec3(.51,.349,.23);
+    if(style>=22.){
+      c=t<.21?vec3(.67,.221,.109):t<.48?vec3(.19,.328,.443):vec3(.86,.85,.77);
+      if(style>=23.&&local.z<.5)c=vec3(.142,.193,.209);
+    }
   }
   color=vec4(fog(c*light,where)+lamp*vec3(.97,.64,.29)*(1.-smoothstep(-.11,.03,sun.y)),1.);
 }`

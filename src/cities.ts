@@ -3,6 +3,9 @@ import { contains, zones, type Zone } from './cityPlan.ts'
 import { civilisation, generations, minerals, type Town } from './civilisation.ts'
 import {
   crossing,
+  loading,
+  parking,
+  trailer,
   garden,
   patio,
   play,
@@ -274,6 +277,9 @@ function roof(style: number, height: number) {
   if (mode === heights)
     return heightColors[height < 10 ? 0 : height < 20 ? 1 : height < 40 ? 2 : height < 80 ? 3 : 4]
   if (mode === ground) return '#b7b9ac8a'
+  if (style === 4.75) return '#e7e4d7'
+  if (style > 4.24 && style < 4.3)
+    return ['#ca613d', '#799fbb', '#f9b644', '#669e88'][Math.round((style - 4.25) * 100)]
   if (style > 4.3 && style < 4.7)
     return ['#ef8b5a', '#53c7bf', '#ffd16b', '#d76b52'][Math.round((style - 4.35) * 10)]
   if (style >= 4.9) return '#ff6673'
@@ -295,6 +301,8 @@ const surfaceNames = [
   'Patio',
   'Play court',
   'Crossing',
+  'Loading yard',
+  'Lorry bays',
 ]
 function landscaping(lots: Float32Array[], visible: (x: number, z: number, margin?: number) => boolean) {
   function circle(x: number, z: number, r: number, color: string) {
@@ -307,11 +315,30 @@ function landscaping(lots: Float32Array[], visible: (x: number, z: number, margi
     const [p, q, , r] = points
     if (material === crossing || !visible(p.x, p.z, 250)) continue
     path(points)
-    ctx.fillStyle = ['', '#5c784a', '#958d7e', '#cbbda3', '#799751', '#86a457', '#80a155', '#ad6647'][
-      material
-    ]
+    ctx.fillStyle = [
+      '',
+      '#5c784a',
+      '#958d7e',
+      '#cbbda3',
+      '#799751',
+      '#86a457',
+      '#80a155',
+      '#ad6647',
+      '',
+      '#696968',
+      '#51575b',
+    ][material]
     ctx.fill()
-    if (material < garden || scale < 0.55) continue
+    if (material === parking) {
+      ctx.save()
+      ctx.translate(p.x, p.z)
+      ctx.rotate(Math.atan2(q.z - p.z, q.x - p.x))
+      ctx.fillStyle = '#efe4b9'
+      for (let x = 0; x <= 20; x += 5) ctx.fillRect(x, 0, 0.35, 18)
+      ctx.restore()
+      continue
+    }
+    if (material < garden || material === loading || scale < 0.55) continue
     ctx.save()
     ctx.translate(p.x, p.z)
     ctx.rotate(Math.atan2(q.z - p.z, q.x - p.x))
@@ -359,7 +386,7 @@ function landscaping(lots: Float32Array[], visible: (x: number, z: number, margi
         const x = arr[j],
           z = arr[j + 1],
           style = arr[j + 7]
-        if (!visible(x, z) || style >= counter) continue
+        if (!visible(x, z) || (style >= counter && style < trailer)) continue
         const a = arr[j + 2],
           b = arr[j + 3]
         ctx.save()
@@ -378,8 +405,10 @@ function landscaping(lots: Float32Array[], visible: (x: number, z: number, margi
                   : style === fountain
                     ? '#589caa'
                     : ['#e87248', '#58a18e', '#eeb951', '#6e93bf'][Math.round((style % 1) * 4)]
+        if (style >= trailer)
+          ctx.fillStyle = ['#b54725', '#356682', '#dfdcd0', '#dfdcd0'][Math.round((style % 1) * 4)]
         ctx.fillRect(-a, -b, 2 * a, 2 * b)
-        if (style >= stall) {
+        if (style >= stall && style < counter) {
           ctx.strokeStyle = '#f5ecd0'
           ctx.lineWidth = 0.44
           ctx.strokeRect(-a, -b, 2 * a, 2 * b)
@@ -442,7 +471,6 @@ function draw() {
     }
     ctx.globalAlpha = 1
 
-    if (!focus && scale > 0.18) landscaping(lots, visible)
     ctx.fillStyle = focus === 'Waterfront' ? '#59bcb3' : '#907f69'
     for (const plan of view.w.districts.plans.values())
       for (const f of plan.fronts) {
@@ -453,6 +481,7 @@ function draw() {
         ctx.fillRect(-f.half - 3, 0, f.half * 2 + 6, 39)
         ctx.restore()
       }
+    if (!focus && scale > 0.18) landscaping(lots, visible)
     layer(view.waterLayer)
   }
   for (const port of view.w.districts.works) {
@@ -461,10 +490,11 @@ function draw() {
     ctx.translate(port.x, port.z)
     ctx.rotate(Math.atan2(port.s, port.c))
     ctx.fillStyle = '#817e70'
-    const yard = port.yard
+    const yard = port.yard + 24
     ctx.fillRect(-yard, -port.quay, yard + 24, 2 * port.quay)
     ctx.fillStyle = '#444b4c'
     ctx.fillRect(-35, -port.quay, 12, 2 * port.quay)
+    ctx.fillRect(-yard, -6, yard - 35, 12)
     ctx.restore()
   }
   for (const a of airports) {
@@ -565,6 +595,18 @@ function draw() {
           focus && mode === districts && style < 5 && !(focus === 'Waterfront' && style > 4.3 && style < 4.7)
             ? 0.23
             : 1
+        if (style === 4.75) {
+          ctx.beginPath()
+          ctx.arc(0, 0, a, 0, 2 * Math.PI)
+          ctx.fill()
+          if (pass) {
+            ctx.fillStyle = '#b75838'
+            ctx.beginPath()
+            ctx.arc(0, 0, 2.7, 0, 2 * Math.PI)
+            ctx.fill()
+          }
+          continue
+        }
         ctx.fillRect(-a, -b, 2 * a, 2 * b)
         if (pass && style === 11) {
           ctx.fillStyle = '#896747'
@@ -578,7 +620,9 @@ function draw() {
           if (style > 4.3 && style < 4.7) {
             ctx.fillStyle = '#fff0cc'
             for (let u = -a; u < a; u += 4) ctx.fillRect(u, -b, 2, 3)
-          } else if (style > 1) ctx.fillRect(-a / 2, -b / 2, a * 0.8, b * 0.7)
+          } else if (style >= 3 && style < 4) {
+            for (let u = -a + 2; u < a; u += 6) ctx.fillRect(u, 1 - b, 2, 2 * b - 3)
+          } else if (style > 1 && style < 3) ctx.fillRect(-a / 2, -b / 2, a * 0.8, b * 0.7)
         }
       }
   ctx.globalAlpha = 1
@@ -683,7 +727,13 @@ function inspect(u: number, v: number) {
         if (Math.abs(dx * c + dz * s) <= arr[j + 2] && Math.abs(dz * c - dx * s) <= arr[j + 3]) {
           const kind =
             structures[Math.floor(style)] ??
-            (style > 4.3 && style < 4.7 ? 'Waterfront shop' : (b?.zone ?? 'Building'))
+            (style === 4.75
+              ? 'Storage tank'
+              : style > 4.24 && style < 4.3
+                ? 'Cargo containers'
+                : style > 4.3 && style < 4.7
+                  ? 'Waterfront shop'
+                  : (b?.zone ?? 'Building'))
           el('readout').textContent =
             style >= 5
               ? kind + ' · ' + Math.round(arr[j + 6]) + ' m elevation'

@@ -51,7 +51,11 @@ Zoom into **Districts** to follow pavements through gaps between buildings to pa
 
 ![Flight above Meha on seed 458 showing hedged gardens, a sports court and market stalls](docs/courtyards.jpg)
 
-Select **Waterfront** to follow the [promenade](src/waterfront.ts) along a coast, river or lake. Paths connect it to local streets. Larger populations and denser neighbourhoods support more shops. Public piers need open water, and cliffs or inaccessible banks can interrupt the walk. Sea freight and industry determine the scale of the port. Ships use the channel between the piers. The layout reflects the existing economy. Shops do not generate additional trade.
+Select **Waterfront** to follow the [promenade](src/waterfront.ts) along a coast, river or lake. Paths connect it to local streets. Larger populations and denser neighbourhoods support more shops. Broad banks can fit a second row of buildings behind the shops. Narrow strips get planting and seats. Public piers need open water, and cliffs or inaccessible banks can interrupt the walk.
+
+On seed **458**, open `/cities.html?city=401319` to see Fefape’s harbour. Sea freight and industry determine the scale of the port. Ships use the channel between the piers. Spare land beside warehouses can hold storage tanks, container stacks or marked lorry bays. Parked lorries are scenery. The layout reflects the existing economy and creates no additional trade.
+
+![Fefape on seed 458 with loading yards beside the promenade and a cargo terminal](docs/loading-yard.jpg)
 
 The [city planner](src/cityPlan.ts) joins local streets to the regional freight network, follows gentle slopes and reserves space for ports, airfields and existing works. The [street mesh](src/cityMesh.ts) pairs neighbouring triangles, divides each face into four-sided blocks and nudges shared corners toward right angles. The planner routes avenues across the resulting neighbourhoods. Wave function collapse selects the smaller streets, keeping exits consistent at both ends. Regional roads meet the first nearby junction on the approach. Trucks can follow existing streets to an avenue, and trains stop at the edge of town. A second pass assigns districts, starting with the blocks that have the fewest options. Population, freight, industrial activity, road access and water affect the choices. Neighbors rule out incompatible uses. Flight and the overhead map share the resulting streets, building footprints, terraces and bridge decks. Counts describe planned blocks. Individual lots can stay vacant where the ground is too steep or wet.
 

@@ -1,7 +1,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { cityPlan, contains, lots, overlaps, type Plot } from '../src/cityPlan.ts'
-import { landscape, garden, patio, crossing, path, play, type Home } from '../src/neighbourhood.ts'
+import {
+  landscape,
+  garden,
+  patio,
+  crossing,
+  path,
+  play,
+  loading,
+  corners,
+  type Home,
+} from '../src/neighbourhood.ts'
 
 const site = {
   x: 0,
@@ -64,6 +74,45 @@ test('districts are reproducible, with transition blocks and an avenue hospital'
   }
 })
 
+test('industrial yards fit storage in the gaps behind the loading bays', () => {
+  let stacks = 0,
+    tanks = 0
+  for (const b of survey().blocks.filter((b) => b.zone === 'Industry')) {
+    const plots: Home[] = []
+    lots(b, site.town.population, (x, z, a, d, c, s, _, style) => {
+      const slot = { x, z, a, d, c, s, style }
+      if (style >= 4) {
+        assert.ok(corners(slot).every((p) => contains(b, p.x, p.z)))
+        assert.ok(plots.every((p) => !overlaps(p, slot)))
+        assert.ok(
+          plots.some(
+            (p) =>
+              p.style < 4 &&
+              p.c === c &&
+              p.s === s &&
+              Math.abs((z - p.z) * c - (x - p.x) * s - p.d - 14) < 1e-6 &&
+              Math.abs((x - p.x) * c + (z - p.z) * s) <= 8.01,
+          ),
+        )
+        if (style === 4.75) tanks++
+        else stacks++
+      }
+      plots.push(slot)
+    })
+    const surfaces: number[] = []
+    landscape(
+      b,
+      plots,
+      () => true,
+      (_, m) => surfaces.push(m),
+      () => {},
+      () => {},
+    )
+    assert.ok(surfaces.includes(loading))
+  }
+  assert.ok(stacks && tanks)
+})
+
 test('gentle slopes get stepped building pads, leaving steep terrain clear', () => {
   const { blocks } = cityPlan(
     site,
@@ -106,6 +155,14 @@ test('shoreline development follows a sloping bank and grows with the town', () 
   }
   const { fronts, junctions } = plan(350000)
   const shops = fronts.filter((f) => f.shop)
+  const terraces = fronts.flatMap((f) => (f.terrace ? [f.terrace] : []))
+  assert.ok(terraces.length)
+  for (const p of terraces) {
+    assert.ok(bank(p.x, p.z).h > 35)
+    for (const q of [...terraces, ...shops.map((f) => f.shop!)]) {
+      if (p !== q) assert.ok(Math.hypot(p.x - q.x, p.z - q.z) >= 22)
+    }
+  }
   assert.ok(shops.length > plan(500).fronts.filter((f) => f.shop).length)
   assert.ok(fronts.some((f) => f.access))
   assert.ok(fronts.some((f) => f.pier))
