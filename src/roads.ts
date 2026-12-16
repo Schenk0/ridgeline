@@ -7,7 +7,15 @@ import { planetSample } from './planetTerrain.ts'
 
 export type Point = { x: number; z: number }
 type Station = Point & { y: number }
-export type Line = Point & { dx: number; dz: number; y: number; dy: number; rail: boolean; track: boolean }
+export type Line = Point & {
+  dx: number
+  dz: number
+  y: number
+  dy: number
+  rail: boolean
+  track: boolean
+  street?: 'local' | 'avenue'
+}
 type Survey = (x: number, z: number) => { h: number; water: number; reserved?: boolean }
 
 // A* on a strip aligned with the two intersections. The queue contains
@@ -132,15 +140,23 @@ export function roads(atlas: Atlas, fields: Airport[]) {
     return found
   }
   const verges: { start: Point; end: Point; key: number }[] = []
-  function line(a: Point, b: Point, rail = false, track = false, y = NaN, end = NaN) {
+  function line(
+    a: Point,
+    b: Point,
+    rail = false,
+    track = false,
+    y = NaN,
+    end = NaN,
+    street?: Line['street'],
+  ) {
     const dx = b.x - a.x,
       dz = b.z - a.z
     if (Math.max(Math.abs(dx), Math.abs(dz)) > 96) {
       const mid = { x: a.x + dx / 2, z: a.z + dz / 2 }
-      line(a, mid, rail, track, y, (y + end) / 2)
-      line(mid, b, rail, track, (y + end) / 2, end)
+      line(a, mid, rail, track, y, (y + end) / 2, street)
+      line(mid, b, rail, track, (y + end) / 2, end, street)
     } else if (dx * dx + dz * dz > 1) {
-      const segment = { x: a.x, z: a.z, dx, dz, y, dy: end - y, rail, track }
+      const segment = { x: a.x, z: a.z, dx, dz, y, dy: end - y, rail, track, street }
       lines.push(segment)
       const key = sector(a.x) * 65536 + sector(a.z)
       const bucket = sectors.get(key)
@@ -174,12 +190,12 @@ export function roads(atlas: Atlas, fields: Airport[]) {
     if (key !== undefined) currentSurveys.set(key, stations)
     return stations.map((p) => ({ ...world(p.x, p.z), y: p.y }))
   }
-  function pave(points: Station[]) {
+  function pave(points: Station[], street?: Line['street']) {
     for (let n = 1; n < points.length; n++)
-      line(points[n - 1], points[n], false, false, points[n - 1].y, points[n].y)
+      line(points[n - 1], points[n], false, false, points[n - 1].y, points[n].y, street)
   }
-  function access(from: Point, to: Point) {
-    pave(survey(atlas, from, to))
+  function access(from: Point, to: Point, street?: Line['street']) {
+    pave(survey(atlas, from, to), street)
   }
   function connect(i: number, j: number) {
     if (!nodes.has(i)) nodes.set(i, new Set())
@@ -282,7 +298,7 @@ export function roads(atlas: Atlas, fields: Airport[]) {
         i = next
       }
     }
-  sections.forEach(pave)
+  for (const section of sections) pave(section)
   // Place rails on one side of the road for the length of a train route.
   // Share the offset endpoint where two consecutive legs meet.
   const paths = new Map<Route, Map<number, Point[]>>()

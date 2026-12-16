@@ -1,3 +1,4 @@
+import { deckHeight } from './districts.ts'
 import { project, type Atlas } from './chart.ts'
 import { civilisation } from './civilisation.ts'
 import { hash } from './noise.ts'
@@ -90,6 +91,9 @@ export function freight(gl: WebGL2RenderingContext) {
     gl.vertexAttribDivisor(i, 1)
   }
   gl.bindVertexArray(null)
+  function roadHeight(world: World, x: number, z: number) {
+    return deckHeight(world, x, z) ?? surface(world, x, z)
+  }
   const boxes: number[] = []
   let chart: Atlas | undefined, lines: ReturnType<typeof schedule> = []
   return (world: World, time: number, x: number, z: number) => {
@@ -114,8 +118,8 @@ export function freight(gl: WebGL2RenderingContext) {
           const a = l.x + dx*along - dz*lane, b = l.z + dz*along + dx*lane
           if ((a-x)**2 + (b-z)**2 > reach**2) continue
           if (sea && (ground(world,a,b) > -3 || sample(world.water,a,b) > 0)) continue
-          const y = sea ? 0 : surface(world,a,b)
-          const slope = sea ? 0 : (surface(world,a+dx*5,b+dz*5)-surface(world,a-dx*5,b-dz*5))/10
+          const y = sea ? 0 : roadHeight(world,a,b)
+          const slope = sea ? 0 : (roadHeight(world,a+dx*5,b+dz*5)-roadHeight(world,a-dx*5,b-dz*5))/10
           if (Math.abs(slope) > .3) continue
           function box(shift: number, floor: number, len: number, width: number, h: number, color: number) {
             const u = shift*sign
