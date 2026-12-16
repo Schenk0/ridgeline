@@ -111,9 +111,11 @@ function build(site: Airport) {
         for (const gate of gates) {
           box(x + 17, h, gate, 22, 1.8, 39, 0x94a7ac, 2)
           for (const start of [x - 27, back]) {
-            box(start, 3, gate, 27, 4, 6, 0xcac9c2)
-            box(start, 4, gate, 27, 2, 6.1, 0x375364, 2)
-            box(start < x ? start : start + 21, 0, gate, 6, 7, 6, trim)
+            // Stack the layers to avoid overlapping faces at the support and window ends.
+            box(start < x ? start : start + 21, 0, gate, 6, 3, 6, trim)
+            box(start, 3, gate, 27, 1, 6, 0xcac9c2)
+            box(start, 4, gate, 27, 2, 6, 0x375364, 2)
+            box(start, 6, gate, 27, 1, 6, 0xcac9c2)
           }
         }
       }
