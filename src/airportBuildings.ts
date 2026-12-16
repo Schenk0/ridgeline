@@ -3,14 +3,21 @@ import type { Airport } from './airports.ts'
 import { random } from './noise.ts'
 import { curvatureGLSL } from './shaders.ts'
 
-// The same floor plan drives the scenery and collision probes. Keep all
-// buildings on the back of the apron, with doors facing the taxiway.
+const gates = [-100, -50, 0, 50, 100]
+
+// Hubs share a midfield concourse. Smaller fields have a single row of
+// buildings behind the apron. The collision probes use the same floor plan.
 function layout(site: Airport) {
   const rand = random(site.code ^ 0x1435)
   const bays = 3 + Number(site.halfLength > 740) + Number(rand() > 0.53) + Number(site.halfLength > 1080)
   const office = Math.floor(bays / 2)
   const tower = site.halfLength > 920 || rand() < 0.21
   const trim = [0x526c79, 0x546560, 0x86493c, 0x444f57][Math.floor(rand() * 4)]
+  if (site.parallel) {
+    const hangars = [-245, -178, 178, 245].map(z =>
+      ({ x: 162, z, depth: 44, width: 58, height: 14, cab: 0, admin: false, trim }))
+    return [...hangars, { x: 182, z: 0, depth: 56, width: 256, height: 14, cab: 25, admin: true, trim }]
+  }
   return Array.from({ length: bays }, (_, i) => {
     const admin = i === office
     const z = (i - (bays - 1) / 2) * (322 / bays) + (rand() - 0.5) * 5
@@ -24,7 +31,11 @@ function layout(site: Airport) {
 }
 
 export function hitsBuilding(site: Airport, across: number, aft: number, agl: number) {
-  if (agl > 30 || across < 155 || across > 201 || Math.abs(aft) > 166) return false
+  if (agl > 30 || across < 155 || across > 265 || Math.abs(aft) > 274) return false
+  if (site.parallel && agl < 7 && gates.some(z => Math.abs(aft - z) < 3)) {
+    const x = Math.abs(across - 210)
+    if (x > 49 || agl > 3) return true
+  }
   for (const b of layout(site)) {
     const x = across - b.x,
       z = Math.abs(aft - b.z)
@@ -99,6 +110,18 @@ function build(site: Airport) {
     if (admin) {
       box(x - 0.2, 1, z, depth + 0.4, 3.3, width + 0.4, 0x314955, 2)
       box(x - 1, h - 0.7, z, depth + 2, 0.95, width + 2, trim)
+      if (site.parallel) {
+        box(x - 0.2, 5, z, depth + 0.4, 7, width + 0.4, 0x325464, 2)
+        // Raised skylights and paired passenger bridges on the apron.
+        for (const gate of gates) {
+          box(x + 17, h, gate, 22, 1.8, 39, 0x94a7ac, 2)
+          for (const start of [x - 27, back]) {
+            box(start, 3, gate, 27, 4, 6, 0xcac9c2)
+            box(start, 4, gate, 27, 2, 6.1, 0x375364, 2)
+            box(start < x ? start : start + 21, 0, gate, 6, 7, 6, trim)
+          }
+        }
+      }
       if (cab) {
         box(x + 5, h, z, 8, cab - h, 8, 0xd7d5c8)
         box(x + 3, cab - 0.8, z, 12, 1.1, 12, trim)
@@ -135,15 +158,17 @@ function build(site: Airport) {
 
   // Opposite faces of each threshold lamp show green on approach, red on rollout.
   const steps = Math.round(site.halfLength / 30)
-  for (const side of [-1, 1]) {
-    const x = side * (site.halfWidth + 2)
-    for (let i = 0; i <= steps; i++) {
-      const z = ((2 * i) / steps - 1) * site.halfLength
-      box(x - 0.1, -0.1, z, 0.2, 0.47, 0.2, 0xe9a12a)
-      vertex(lamps, [x, 0.4, z], 0xfff3c7, 4)
+  for (const center of site.parallel ? [0, site.parallel] : [0]) {
+    for (const side of [-1, 1]) {
+      const x = center + side * (site.halfWidth + 2)
+      for (let i = 0; i <= steps; i++) {
+        const z = ((2 * i) / steps - 1) * site.halfLength
+        box(x - 0.1, -0.1, z, 0.2, 0.47, 0.2, 0xe9a12a)
+        vertex(lamps, [x, 0.4, z], 0xfff3c7, 4)
+      }
+      for (let j = -4; j <= 4; j++)
+        vertex(lamps, [center + (site.halfWidth * j) / 4.5, 0.15, side * site.halfLength], 0x4eff99, 5)
     }
-    for (let j = -4; j <= 4; j++)
-      vertex(lamps, [(site.halfWidth * j) / 4.5, 0.15, side * site.halfLength], 0x4eff99, 5)
   }
   const data = new Float32Array(mesh.length + lamps.length)
   data.set(mesh)

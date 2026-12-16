@@ -1,6 +1,8 @@
+import { freight, vehicleVert, vehicleFrag } from './freight.ts'
 import { runwayNumber } from './airports.ts'
 import { airportBuildings } from './airportBuildings.ts'
 import { direction, radiusM, transport, type Atlas } from './chart.ts'
+import { stride } from './districts.ts'
 import { planetFields } from './planetTerrain.ts'
 import { makeStone, resolution } from './material.ts'
 import { FlightCamera, pilotSeat, type CameraMode } from './camera.ts'
@@ -206,6 +208,39 @@ export function renderer(gl: WebGL2RenderingContext) {
     cells: gl.getUniformLocation(land.p, 'cellCentered'),
   }
   const fir = program(shader.firVert, shader.firFrag)
+  const houses = program(shader.houseVert, shader.houseFrag)
+  const vehicles = program(vehicleVert, vehicleFrag)
+  const drawFreight = freight(gl)
+  const plots = gl.createVertexArray()
+  const lots = gl.createBuffer()
+  gl.bindVertexArray(plots)
+  gl.bindBuffer(gl.ARRAY_BUFFER, lots)
+  for (let k = 0; k < 2; k++) {
+    gl.enableVertexAttribArray(k)
+    gl.vertexAttribPointer(k, 4, gl.FLOAT, false, 4 * stride, 16 * k)
+    gl.vertexAttribDivisor(k, 1)
+  }
+  gl.bindVertexArray(null)
+  let changed = true, count = 0
+  function drawDistricts(world: World) {
+    if (!world.districts) return
+    if (changed) {
+      const blocks = world.districts.blocks
+      const instances = new Float32Array(blocks.reduce((sum, b) => sum + (b?.length ?? 0), 0))
+      let offset = 0
+      for (const b of blocks) {
+        if (!b) continue
+        instances.set(b, offset)
+        offset += b.length
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, lots)
+      gl.bufferData(gl.ARRAY_BUFFER, instances, gl.DYNAMIC_DRAW)
+      count = offset / stride
+      changed = false
+    }
+    gl.bindVertexArray(plots)
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 48, count)
+  }
   const rocks = program(shader.rockVert, shader.rockFrag)
   const cover = program(shader.groundCoverVert, shader.groundCoverFrag)
   const blast = program(shader.blastVert, shader.blastFrag)
@@ -234,7 +269,7 @@ export function renderer(gl: WebGL2RenderingContext) {
           a.halfWidth,
           a.halfLength,
           runwayNumber(a),
-          runwayNumber(a, true),
+          a.parallel ?? 0,
         ],
         8 * slot,
       )
@@ -527,6 +562,9 @@ export function renderer(gl: WebGL2RenderingContext) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, null)
   texture(7)
   texture(8)
+  texture(16, gl.NEAREST)
+  gl.useProgram(land.p)
+  gl.uniform1i(gl.getUniformLocation(land.p, 'districtMap'), 16)
   texture(11)
   texture(12)
   texture(14)
@@ -741,7 +779,7 @@ export function renderer(gl: WebGL2RenderingContext) {
     }
   }
   let layerPixels: Uint8Array | undefined
-  function patch(unit: number, data: Uint8Array, area: Region, n: number, format: number, factor = 1) {
+  function patch(unit: number, data: Uint8Array | Float32Array, area: Region, n: number, format: number, factor = 1) {
     const x = area.x * factor,
       z = area.z * factor
     gl.activeTexture(gl.TEXTURE0 + unit)
@@ -754,7 +792,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       area.width * factor,
       area.height * factor,
       format,
-      gl.UNSIGNED_BYTE,
+      data instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE,
       data,
       (x + z * n) * (format === gl.RGBA ? 4 : format === gl.RG ? 2 : 1),
     )
@@ -819,7 +857,10 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.activeTexture(gl.TEXTURE11)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.geography)
       gl.activeTexture(gl.TEXTURE8)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, N, N, 0, gl.RED, gl.UNSIGNED_BYTE, world.maps.flow)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.landUse)
+      gl.activeTexture(gl.TEXTURE16)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, N, N, 0, gl.RGBA, gl.FLOAT, world.districts?.layout ?? null)
+      changed = true
       forest = world.forest
       peakBlock = lastBlock = lastNear = -1
       gl.activeTexture(gl.TEXTURE3)
@@ -838,7 +879,9 @@ export function renderer(gl: WebGL2RenderingContext) {
     page(world: World, area: Region) {
       patch(14, world.hydrology, area, N, gl.RG)
       patch(11, world.geography, area, N, gl.RGBA)
-      patch(8, world.maps.flow, area, N, gl.RED)
+      patch(8, world.landUse, area, N, gl.RGBA)
+      if (world.districts) patch(16, world.districts.layout, area, N, gl.RGBA)
+      changed = true
       patch(3, world.climate, area, N, gl.RGBA)
       patch(5, world.shade, area, shadeSize, gl.RED, 4)
       shadowMips(world.shade, area)
@@ -1031,6 +1074,10 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.viewport(0, 0, w, h)
       landscape(false)
       drawAirports(sites, originX, originZ, vp, eye)
+      use(houses)
+      drawDistricts(world)
+      use(vehicles)
+      drawFreight(world, time, x, z)
       if (eye[1] < 4900) {
         use(fir)
         drawTrees(world, distance, false, treeRange)

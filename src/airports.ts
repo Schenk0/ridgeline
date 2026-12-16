@@ -12,6 +12,8 @@ export type Airport = {
   halfLength: number
   code: number
   name: string
+  town?: number // cell of the settlement served
+  parallel?: number // second runway, metres to the right of the primary
 }
 
 type Survey = (
@@ -30,10 +32,12 @@ type Survey = (
 export const sectorSize = 7680
 export const sectorOffset = 4608
 export const sector = (x: number) => Math.floor((x + sectorOffset) / sectorSize)
-export const runwayNumber = (a: Airport, reverse = false) =>
+type Runway = Pick<Airport, 'heading' | 'trueHeading' | 'parallel'>
+export const runwayNumber = (a: Runway, reverse = false) =>
   (Math.round(((a.trueHeading ?? a.heading) * 36) / tau) + (reverse ? 18 : 0)) % 36 || 36
-export const runwayPair = (a: Airport) =>
-  [runwayNumber(a), runwayNumber(a, true)].map((n) => String(n).padStart(2, '0')).join('/')
+export const runwayPair = (a: Runway, secondary = false) =>
+  [runwayNumber(a), runwayNumber(a, true)].map((n, i) =>
+    String(n).padStart(2, '0') + (a.parallel ? (Boolean(i) === secondary ? 'L' : 'R') : '')).join('/')
 
 export function localPoint(a: Airport, x: number, z: number) {
   const dx = x - a.x,
@@ -47,11 +51,20 @@ export function approachStart(a: Airport) {
   return { x: a.x - d * a.sin, z: a.z + d * a.cos, y: a.y, heading: a.heading }
 }
 
+// Parallel fields mirror their taxiways about the midfield terminal.
+export function runwayOffset(a: Airport, across: number) {
+  return a.parallel && across > a.parallel / 2 ? a.parallel - across : across
+}
+
 // Signed distance to the runway reservation and the adjoining apron.
 // The graded overrun is narrower than the clearing on final approach.
 export function fieldMargin(a: Airport, across: number, aft: number) {
+  across = runwayOffset(a, across)
+  // Keep the entire infield free of buildings and trees, including the
+  // access road between the two taxiways.
+  if (a.parallel) return Math.max(-across - 90, Math.abs(aft) - a.halfLength - 75)
   return Math.min(
-    Math.max(Math.abs(across) - 70, Math.abs(aft) - a.halfLength - 75),
+    Math.max(Math.abs(across) - 90, Math.abs(aft) - a.halfLength - 75),
     Math.max(Math.abs(across - 117) - 105, Math.abs(aft) - 190),
   )
 }
@@ -63,12 +76,13 @@ function outside(dx: number, dz: number) {
 // Round off the shoulders. Beyond the runway ends, cut only terrain
 // rising into the glide path and leave lower valleys and rivers alone.
 export function gradeSite(a: Airport, x: number, z: number, h: number, water: number) {
-  const { across, aft } = localPoint(a, x, z)
+  const point = localPoint(a, x, z)
+  const across = runwayOffset(a, point.across), aft = point.aft
   const dx = Math.abs(across),
     dz = Math.abs(aft) - a.halfLength
   const shoulder = Math.min(
     outside(dx - 64, dz - 35),
-    outside(Math.abs(across - 117) - 102, Math.abs(aft) - 188),
+    outside(Math.abs(across - 117) - 102, Math.abs(aft) - (a.parallel ? 348 : 188)),
   )
   const runway = 1 - smooth(40, 213, shoulder)
   const approach = 1 - smooth(36, 184, outside(dx - 18, dz - finalDistance))

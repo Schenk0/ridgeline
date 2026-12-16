@@ -13,7 +13,7 @@ export function wheelZoom(e: WheelEvent, height: number) {
 
 const degrees = (radians: number) =>
   String(((Math.round((radians * 360) / tau) % 360) + 360) % 360).padStart(3, '0') + '°'
-export type Waypoint = { x: number; z: number; airport?: Airport; unit?: number[] }
+export type Waypoint = { x: number; z: number; airport?: Pick<Airport, 'name' | 'heading' | 'trueHeading' | 'parallel'>; secondary?: boolean; unit?: number[] }
 
 export function navigation(
   f: Pick<Flight, 'x' | 'z' | 'originX' | 'originZ' | 'heading'>,
@@ -35,7 +35,7 @@ export function navigation(
     label: (a?.name ?? 'Waypoint') + ' · ' + (arrived ? '' : degrees(bearing + north) + ' · ') + range,
     runways:
       a && distance <= 10000
-        ? 'RWY ' + runwayPair(a) + ' · ' + degrees(a.trueHeading ?? a.heading) + ' / ' + degrees((a.trueHeading ?? a.heading) + Math.PI)
+        ? 'RWY ' + runwayPair(a, target.secondary) + ' · ' + degrees(a.trueHeading ?? a.heading) + ' / ' + degrees((a.trueHeading ?? a.heading) + Math.PI)
         : '',
   }
 }

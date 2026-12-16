@@ -1,5 +1,6 @@
 import { airportName, sectorSize, type Airport } from './airports.ts'
-import { convergence, direction, frameAt, project, radiusM, type Atlas } from './chart.ts'
+import { convergence, direction, frameAt, project, type Atlas } from './chart.ts'
+import { civilisation } from './civilisation.ts'
 import type { Start } from './flight.ts'
 import { rock, type Planet, type Vector } from './geology.ts'
 import { skyline } from './landmarks.ts'
@@ -24,51 +25,105 @@ export function airfields(planet: Planet) {
   const cached = fields.get(planet)
   if (cached) return cached
   const { grid, height, lakeDepth, flow, seed, relief, bedrock } = planet
-  const candidates: number[] = []
+  const { towns, owner, routes } = civilisation(planet)
+  // Avoid running an existing freight corridor or a town through the apron.
+  const occupied = new Uint8Array(height.length)
+  for (const t of towns) occupied[t.cell] = 1
+  for (const route of routes) if (!route.sea) for (const i of route.path) occupied[i] = 1
+  // Approximate airport demand in equivalent residents. Civic and
+  // industrial traffic can support a larger field than residents alone.
+  const demand = towns.map(t => ({
+    town: t,
+    weight: t.population * (t.port ? 1.2 : 1) + (t.capital ? 30000 : 0) +
+      (t.industry ? 10000 : 0) + (t.mine ? 4000 : 0),
+  })).filter(d => d.town.population && d.weight >= 1200).sort((a, b) => b.weight - a.weight)
+  const result: Field[] = []
+  const names = new Set<string>()
+  const pads: number[] = []
+  const served = (i: number, km: number) => pads.some(j => reachLength(grid, i, j) < km)
   const unsuitable = (i: number) =>
     height[i] < 15 || lakeDepth[i] || flow[i] >= Math.max(28, 6 * grid.area[i]) ||
     bedrock[i] === rock.limestone || bedrock[i] === rock.volcanic
-  sites: for (let i = 0; i < height.length; i++) {
-    if (height[i] < 30 || height[i] > 1050 || Math.abs(grid.y[i]) > 0.82 || relief[i] > 180 || unsuitable(i)) continue
+
+  function survey(i: number, halfLength: number, hub: boolean, town?: number) {
+    if (served(i, 11)) return false
+    const unit = center(planet, i)
+    const y = Math.round(height[i])
+    let code = hash(i, 0, seed ^ 0x5bc1)
+    const rng = random(code)
+    // Start near the prevailing east-west winds. Turn along the local
+    // terrain if the preferred axis would cut a hillside or cross water.
+    const preferred = Math.PI / 2 + Math.PI * Math.round(rng()) + (rng() - 0.5) * 1.2
+    for (const turn of [0, 0.64, -0.64, Math.PI / 2]) {
+      const trueHeading = (preferred + turn) % tau
+      const frame = frameAt(unit, trueHeading)
+      function clear(across: number) {
+        for (const sign of [-1, 1]) {
+          for (let d = 0; d < halfLength + 2400; d += 350) {
+            const j = cellAt(grid.size, ...direction(frame, across, sign * d))
+            if (d < halfLength + 450) {
+              if (town !== undefined && (occupied[j] || owner[j] !== owner[i])) return false
+              if (unsuitable(j) || Math.abs(height[j] - y) > 30) return false
+              for (let k = 0; k < 8; k++) if (unsuitable(grid.neighbors[8 * j + k])) return false
+            }
+            if (height[j] + lakeDepth[j] > y + 15 + Math.max(0, d - halfLength - 500) * 0.04) return false
+          }
+        }
+        return true
+      }
+      if (!clear(0)) continue
+      const parallel = hub && clear(420) ? 420 : undefined
+      while (names.has(airportName(code))) code++
+      const name = airportName(code)
+      names.add(name)
+      const halfWidth = halfLength >= 1100 ? 25 : halfLength >= 800 ? 22 : 17
+      result.push({ unit, y, trueHeading, halfLength, halfWidth, code, name, town, parallel })
+      pads.push(i)
+      return true
+    }
+    return false
+  }
+
+  function buildable(i: number) {
+    if (height[i] < 30 || height[i] > 1050 || Math.abs(grid.y[i]) > 0.82 || relief[i] > 180 || unsuitable(i)) return false
     for (let k = 0; k < 8; k++) {
       const j = grid.neighbors[8 * i + k]
-      if (unsuitable(j) || Math.abs(height[i] - height[j]) > 18 * reachLength(grid, i, j)) continue sites
+      if (unsuitable(j) || Math.abs(height[i] - height[j]) > 18 * reachLength(grid, i, j)) return false
     }
-    candidates.push(i)
+    return true
   }
-  const key = (i: number) => hash(i, 0, seed ^ 0x5bc1)
-  candidates.sort((a, b) => key(a) - key(b))
-  const result: Field[] = []
-  const names = new Set<string>()
-  // A chord test also enforces separation across the edges of cube faces.
-  // Leave room for both runway ends, aprons and the final approach.
-  const excluded = (11000 / radiusM) ** 2
-  fields: for (const i of candidates) {
-    const unit = center(planet, i)
-    for (const { unit: p } of result) {
-      if ((unit[0] - p[0]) ** 2 + (unit[1] - p[1]) ** 2 + (unit[2] - p[2]) ** 2 < excluded) continue fields
-    }
-    let code = key(i)
-    const rng = random(code)
-    const halfLength = result.length ? 600 + 100 * Math.floor(rng() * 8) : 1200
-    const trueHeading = rng() * tau
-    const frame = frameAt(unit, trueHeading)
-    const y = Math.round(height[i])
-    for (const sign of [-1, 1]) {
-      for (let d = 0; d < halfLength + 2400; d += 350) {
-        const j = cell(planet, frame, sign * d)
-        if (d < halfLength + 450) {
-          if (unsuitable(j) || Math.abs(height[j] - y) > 30) continue fields
-          for (let k = 0; k < 8; k++) if (unsuitable(grid.neighbors[8 * j + k])) continue fields
-        }
-        if (height[j] + lakeDepth[j] > y + 15 + Math.max(0, d - halfLength - 500) * 0.04) continue fields
+
+  // Large cities invest first. Follow connected dry land, staying inside
+  // the country, and look for a flat site outside the urban core.
+  const visited = new Uint8Array(height.length)
+  for (const { town, weight } of demand) {
+    const source = town.cell
+    if (served(source, weight < 6000 ? 20 : 11)) continue
+    const hub = weight >= 60000
+    // Reserve at least one long runway for the fastest aircraft.
+    const halfLength = hub ? 1400 : weight >= 24000 || !result.length ? 1200 : weight >= 6000 ? 900 : 600
+    const outskirts = 1.7 + Math.min(4, Math.sqrt(town.population) / 100)
+    const queue = [source]
+    visited[source] = 1
+    const candidates: { i: number, cost: number }[] = []
+    for (const cell of queue) {
+      for (let k = 0; k < 4; k++) {
+        const i = grid.neighbors[8 * cell + k]
+        if (visited[i] || height[i] <= 0 || lakeDepth[i] || owner[i] !== town.country) continue
+        const km = reachLength(grid, source, i)
+        if (km > outskirts + (halfLength >= 1100 ? 14 : 6)) continue
+        visited[i] = 1
+        queue.push(i)
+        if (km >= outskirts && buildable(i)) candidates.push({ i, cost: km + relief[i] * 0.04 })
       }
     }
-    while (names.has(airportName(code))) code++
-    const name = airportName(code)
-    names.add(name)
-    const halfWidth = halfLength >= 1100 ? 25 : halfLength >= 800 ? 22 : 17
-    result.push({ unit, y, trueHeading, halfLength, halfWidth, code, name })
+    for (const i of queue) visited[i] = 0
+    candidates.sort((a, b) => a.cost - b.cost)
+    for (const { i } of candidates) if (survey(i, halfLength, hub, source)) break
+  }
+  // Even an unsettled or very coarse test planet needs a safe flight start.
+  if (!result.length) {
+    for (let i = 0; i < height.length; i++) if (buildable(i) && survey(i, 1200, false)) break
   }
   if (!result.length) throw new Error('No dry airfields on this planet')
   fields.set(planet, result)

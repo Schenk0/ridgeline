@@ -1,4 +1,4 @@
-import { airportNetwork, fieldMargin, gradeSite, localPoint, type Airport } from './airports.ts'
+import { airportNetwork, fieldMargin, gradeSite, localPoint, runwayOffset, type Airport } from './airports.ts'
 import { direction, type Atlas } from './chart.ts'
 import {
   drylandStage,
@@ -11,6 +11,7 @@ import {
   waterSupply,
   type Air,
 } from './climate.ts'
+import { districts, develop } from './districts.ts'
 import { iceCover } from './ice.ts'
 import { regionalErosion } from './erosion.ts'
 import { clamp, gx, gz, hash, mix, noise, random, smooth } from './noise.ts'
@@ -41,16 +42,17 @@ export function createWorld(seed: number, drops = 220000, atlas?: Atlas) {
   if (atlas) return createPlanetWorld(atlas, drops)
   const region = planarRegion(seed)
   return {
-    ...buffers(seed, drops), ...region, atlas: undefined,
+    ...buffers(seed, drops), ...region, atlas: undefined, districts: undefined,
     geology: regionalErosion(seed, cell * 4, tile, region.shape),
   }
 }
 
 export function createPlanetWorld(atlas: Atlas, drops: number) {
+  const airports = planetAirports(atlas)
   return {
     ...buffers(atlas.planet.seed, drops), atlas, geology: undefined,
     shape: (x: number, z: number) => planetSample(atlas, x, z),
-    airports: planetAirports(atlas),
+    airports, districts: districts(atlas, airports.nearby(0, 0, Infinity)),
   }
 }
 
@@ -91,6 +93,7 @@ function buffers(seed: number, drops: number) {
     initial: h.slice(),
     maps,
     climate: new Uint8Array(4 * N * N),
+    landUse: new Uint8Array(N * N * 4),
     forest: [] as Float32Array[],
     shade: new Uint8Array((4 * N) ** 2),
     pixels: new Uint8Array(N * N * 4),
@@ -524,6 +527,7 @@ export function* pageRows(w: World, page: Page) {
         255 * clamp(climate[k * 4 + 1] / 255 + retention * (1 - climate[k * 4 + 2] / 255))
 
       maps.flow[k] = 255 * runoff
+      w.landUse[4 * k] = maps.flow[k]
       // Long channels follow the regional fall line. Rain cuts finer
       // tributaries into their sides, leaving ribs between them.
       const strength = smooth(45, 490, base[i]) * smooth(0.12, 0.78, slope)
@@ -539,7 +543,7 @@ export function* pageRows(w: World, page: Page) {
         const pastEnd = Math.abs(aft) - airport.halfLength
         clear =
           fieldMargin(airport, across, aft) < 23 ||
-          (Math.abs(across) < 68 && pastEnd < 820 && base[i] + 33 > airport.y + 0.035 * pastEnd)
+          (Math.abs(runwayOffset(airport, across)) < 68 && pastEnd < 820 && base[i] + 33 > airport.y + 0.035 * pastEnd)
       }
       w.dryFooting[k] = Number(
         !clear &&
@@ -585,6 +589,7 @@ export function* pageRows(w: World, page: Page) {
       maps.suitability[k] = growth && Math.round(255 * growth * rootSupport(base, i, rock))
     }
   }
+  if (w.atlas) yield* develop(w, page, airport, width, halo)
   yield
 }
 

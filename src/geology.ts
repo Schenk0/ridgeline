@@ -26,7 +26,7 @@ function platesFor(seed: number, fragments?: number) {
 }
 
 // Sample the same lattice in 3D across face edges and poles.
-function noise3(x: number, y: number, z: number, frequency: number, seed: number) {
+export function noise3(x: number, y: number, z: number, frequency: number, seed: number) {
   x *= frequency
   y *= frequency
   z *= frequency

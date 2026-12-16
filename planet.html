@@ -33,7 +33,7 @@
       <div id="tools">
         <label id="find">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg>
-          <select id="features" aria-label="Explore a geological feature">
+          <select id="features" aria-label="Explore the planet">
             <option value="">Explore</option>
           </select>
           <svg viewBox="0 0 24 24"><path d="m6 10 6 6 6-6"/></svg>
@@ -67,6 +67,10 @@
       <noscript>Enable JavaScript and WebGL 2 to inspect this 320 km radius globe.</noscript>
     </main>
     <aside>
+      <nav id="atlas" aria-label="Atlas">
+        <button id="land" aria-pressed="true">Geography</button>
+        <button id="people" aria-pressed="false">Civilisation</button>
+      </nav>
       <section id="layers" aria-label="Map layers">
         <button aria-pressed="true">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m4 8 6 1 1 4-3 1 2 6m5-16-2 5 5 2 2-1m-2 8-3-3 1-2 5 1"/></svg>
@@ -112,6 +116,16 @@
           <svg viewBox="0 0 24 24"><path d="M12 2C10 6 5 10 5 14a7 7 0 0 0 14 0c0-4-5-8-7-12ZM8 14a4 4 0 0 0 4 4"/></svg>
           <span>Moisture</span><kbd>M</kbd>
         </button>
+      </section>
+      <section id="society" hidden aria-label="Civilisation layers"></section>
+      <section id="history" hidden>
+        <label for="generation">Migration <output id="epoch" for="generation"></output></label>
+        <div>
+          <button id="play" aria-label="Play migration" title="Play migration">
+            <svg viewBox="0 0 24 24"><path d="M6 4l13 8L6 20z"/></svg>
+          </button>
+          <input type="range" min="0" id="generation" aria-label="Migration generation" />
+        </div>
       </section>
       <section id="switches">
         <label><input id="faults" type="checkbox" />Plate boundaries</label>

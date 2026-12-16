@@ -27,6 +27,16 @@ Try **M → Explore → Frozen lake → Fly here** to practice an ice landing. P
 
 For a separate geology lab with time stages and plate motion, open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. It uses the same planet for the same seed. [Read about its controls, model and sources](docs/planet.md).
 
+## Follow a shipment
+
+On seed **458**, open **M → Explore → Largest city**. Select **Trade** and expand **Local history and economy**. The gold line follows coal from Zetulo to Himeles. Follow it back to the mine, or choose **Fly here** to start 3.1 km south of the city, heading toward the port.
+
+![A bush plane approaching Himeles across farmland on seed 458](docs/himeles.jpg)
+
+Try **Explore → Airport hub**. Center either strip and choose **Take off left** or **Take off right**. **Set waypoint** also remembers which runway you picked.
+
+In `dist/Planet.html`, choose **Civilisation → Migration** and press play. Drag the slider to see which islands people reached, then switch to **Cultures** to trace the ancestry of a settlement. The other layers show the final generation.
+
 ## First flight
 
 You start on the runway in an F-22 Raptor. Hold **Shift** to add power. At about 270 km/h, hold **S** to lift the nose. Press **G** to retract the gear once airborne.
