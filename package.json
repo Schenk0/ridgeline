@@ -4,7 +4,7 @@
   "packageManager": "pnpm@11.1.1",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "dev": "vite src --host 127.0.0.1",
     "fps": "node scripts/fps.ts",
     "build": "tsc --noEmit && node build.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.ts"

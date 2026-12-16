@@ -56,6 +56,12 @@ jobs:
       - name: Build and check standalone HTML size
         id: build
         run: pnpm build
+      - name: Check the committed game matches the build
+        run: |
+          git show HEAD:Ridgeline.html | cmp - dist/Ridgeline.html || {
+            echo "::error::Run pnpm build and commit the updated Ridgeline.html."
+            exit 1
+          }
       - run: pnpm test
       - name: Save the standalone game
         if: github.event_name == 'push' && github.repository == 'Schenk0/ridgeline'
