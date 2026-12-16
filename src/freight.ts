@@ -26,11 +26,18 @@ function schedule({ planet, frame }: Atlas, paths: NonNullable<World['districts'
       const points = sea ? [project(frame, [grid.x[i],grid.y[i],grid.z[i]]),
         project(frame, [grid.x[j],grid.y[j],grid.z[j]])] : road?.get(k)
       if (!points) continue
-      const step = (total-start)/(points.length-1)
+      // Survey points cluster in tight bends. Allocate time by road length
+      // so the spacing between train cars stays consistent through a curve.
+      let lengthSum = 0, at = start
+      for (let n = 1; n < points.length; n++)
+        lengthSum += Math.hypot(points[n].x-points[n-1].x, points[n].z-points[n-1].z)
       for (let n = 1; n < points.length; n++) {
         const a = points[n-1], b = points[n]
         const dx = b.x-a.x, dz = b.z-a.z, length = Math.hypot(dx,dz)
-        leg.push({ ...a, start: start+(n-1)*step, end: start+n*step, dx: dx/length, dz: dz/length, length })
+        if (!length) continue
+        const end = at + (total-start)*length/lengthSum
+        leg.push({ ...a, start: at, end, dx: dx/length, dz: dz/length, length })
+        at = end
       }
     }
     if (!leg.length) continue

@@ -12,6 +12,7 @@ import { contact, generatePlanet, rock } from '../src/geology.ts'
 import { iceCover } from '../src/ice.ts'
 import { ice, lake, landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
 import { planetSample } from '../src/planetTerrain.ts'
+import { alignment } from '../src/roads.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
@@ -222,19 +223,45 @@ test('modern surveys complete the map without backdating remote claims or foundi
   assert.ok(!s.towns.some(t => t.cell === i))
 })
 
+test('road surveys go around a steep hill while keeping both junctions fixed', () => {
+  const start = { x: 0, z: 0 }, end = { x: 3600, z: 0 }
+  const route = alignment(start, end, (x,z) => ({
+    water: 0, h: 30 + 220 * Math.exp(-((x - 1800) ** 2 + z ** 2) / 250000),
+  }))
+  assert.equal(route[0].x, start.x)
+  assert.equal(route[0].z, start.z)
+  assert.equal(route.at(-1)!.x, end.x)
+  assert.equal(route.at(-1)!.z, end.z)
+  assert.ok(Math.max(...route.map(p => Math.abs(p.z))) > 500)
+  assert.ok(Math.max(...route.map(p => p.y)) < 60)
+})
+
+test('port earthworks reclaim the apron and dredge the water outside the quay', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  const port = w.districts!.works.find(b => b.quay && Math.hypot(b.x,b.z)<1500)
+  assert.ok(port)
+  const { x, z, c, s } = port
+  generatePage(w, { x: Math.floor(x/(tile*cell)), z: Math.floor(z/(tile*cell)) })
+  for (const u of [-72, -24, 0]) assert.ok(Math.abs(ground(w,x+u*c,z+u*s)-3) < .25)
+  assert.ok(ground(w,x+120*c,z+120*s) <= -8)
+})
+
 test('a rural bend draws both connected approaches and its farm lane reaches the yard', () => {
   const { grid, seed } = world
   const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
   const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
   const w = createWorld(seed, 0, { planet: world, frame })
   const { lines, works, layout, pavement } = w.districts!
-  const drive = lines.find(l => l.track && Math.hypot(l.x,l.z) < 10000 &&
+  const drives = lines.filter(l => l.track && Math.hypot(l.x,l.z) < 10000 &&
     works.some(b => Math.hypot(l.x+l.dx-b.x, l.z+l.dz-b.z) < 1))
-  assert.ok(drive)
+  assert.ok(drives.length)
   const bend = lines.find((l,k) => {
     const next = lines[k+1]
     return next && !l.track && !l.rail && !next.rail && !next.track &&
-      Math.hypot(l.x-drive.x,l.z-drive.z) < 600 &&
+      drives.some(d => Math.hypot(l.x-d.x,l.z-d.z) < 600) &&
       Math.hypot(l.x+l.dx-next.x, l.z+l.dz-next.z) < 1 &&
       Math.abs(l.dx*next.dz-l.dz*next.dx) > 40
   })

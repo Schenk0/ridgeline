@@ -457,6 +457,14 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
   return mix(c,light*ballast,1.-smoothstep(3.1-aa,3.1+aa,d.y));
 }
 vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float light,float fleck){
+  if(plot.z < -10.){
+    float angle=plot.z+16.,a=cos(angle),b=sin(angle);
+    vec2 at=plot.xy+mat2(a,-b,b,a)*offset;
+    float lane=1.-smoothstep(5.,7.,abs(at.x+29.));
+    float seam=step(.93,fract(at.y/22.));
+    vec3 pavement=mix(vec3(.46,.456,.42),vec3(.255,.26,.26),lane);
+    return corridor(light*pavement*(1.-.06*seam+.22*fleck),plot,offset,pixel,light);
+  }
   if(max(useMask.x,useMask.y)>.03){
     float phase=floor((plot.z+4.)/16.), angle=plot.z-phase*16.;
     float a=cos(angle), b=sin(angle);

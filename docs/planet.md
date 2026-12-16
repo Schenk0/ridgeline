@@ -129,7 +129,15 @@ From generation 175, survey parties can cross deep water and map remote territor
 
 Between generations 200 and 240, mechanization gradually increases the potential grain harvest at connected markets to 3.5 times its original level. Local labor still limits the harvest. Jobs in distribution and processing double for the same volume of freight and steel. Shortages slow growth in cities that cannot import enough food.
 
-In flight, [roads](../src/roads.ts) share junctions and follow smoother paths between market cells. The local survey compares alternative bends to avoid steep or wet ground. Trucks and trains use the same curves. The map simplifies routes at regional scale.
+In flight, a [road survey](../src/roads.ts) finds a path between towns and junctions. An A* search compares distance, grade, water crossings and runway clearances. The search can turn back along a hillside. It runs in sections of up to four regional links on a grid with at most 155 m between samples along an axis. Those tuning limits bound the work as the flight chart moves. A steep climb can still win where all the alternatives cost more.
+
+![The road around a hillside southeast of Susifan on seed 458](hill-road.jpg)
+
+The survey rounds the bends and smooths the elevation profile. Crews cut through rises and raise embankments, blending the shoulders back into the hillside. Water crossings keep the waterway open. Trucks and trains follow the surveyed curves. The map shows the regional routes.
+
+[City earthworks](../src/districts.ts) level each 96 m street block around the height of its center. Platforms step up the slope in 3 m increments with up to 8 m of cut or fill. These estimates let a hillside keep its overall shape. Intercity road grades take precedence over the blocks. At a port, a reclaimed apron meets a concrete quay. The basin beyond it is dredged to at least 8 m below sea level between the piers. The surrounding coast remains natural.
+
+![The cargo quay, cranes and warehouses at Himeles on seed 458](harbour.jpg)
 
 ![Farmsteads and woodland west of Himeles on seed 458](farms.jpg)
 
