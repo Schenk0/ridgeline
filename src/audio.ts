@@ -161,7 +161,7 @@ export function soundscape(
       fade = off && f.impact?.effect === 'explosion' ? 0.003 : 0.045
       const ground = f.status === 'landed'
       const jet = f.kind !== 'cub'
-      const deep = f.kind === 'blackbird'
+      const deep = f.kind === 'blackbird' || f.kind === 'spirit'
       const power = f.power
       const speed = off ? 0 : f.speed
       const moving = f.gearExtension > 0 && f.gearExtension < 1

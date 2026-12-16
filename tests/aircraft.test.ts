@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { mat3, vec3 } from 'gl-matrix'
 import { aircraft, cockpit } from '../src/aircraft.ts'
 
-for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+for (const kind of ['cub', 'raptor', 'blackbird', 'spirit'] as const) {
   test(`${kind} encloses the pilot below and behind while leaving the windshield clear`, () => {
     const mesh = new Float32Array(cockpit(kind))
     // The eye is at the origin. A ray hits a triangle if its direction is a

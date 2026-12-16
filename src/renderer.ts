@@ -334,10 +334,12 @@ export function renderer(gl: WebGL2RenderingContext) {
       drawCockpit: geometry(new Float32Array(cockpit(kind)), 3),
     }
   }
+  const jetId = { cub: 0, raptor: 1, blackbird: 2, spirit: 3 }
   const planes = {
     cub: airframe('cub'),
     raptor: airframe('raptor'),
     blackbird: airframe('blackbird'),
+    spirit: airframe('spirit'),
   }
   // Share the two hexagonal rings and cap across all faces of a rock.
   const rockMesh = gl.createVertexArray()
@@ -952,7 +954,7 @@ export function renderer(gl: WebGL2RenderingContext) {
     ) {
       const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight
       const speed = Math.min(1, f.speed / f.profile.top)
-      const jet = f.kind !== 'cub'
+      const jet = jetId[f.kind]
       const fov = Math.max(0.94 + speed * (jet ? 0.32 : 0.12), 2 * Math.atan(0.65 / aspect))
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
       const crash = f.impact
@@ -1004,7 +1006,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniform1i(program.shadows, 5)
         if (program.fields) gl.uniform4fv(program.fields, fields)
         gl.uniform1f(program.power, f.power)
-        gl.uniform1f(program.jet, jet ? (f.kind === 'raptor' ? 1 : 1.55) : 0)
+        gl.uniform1f(program.jet, jet)
         const center = crash ?? f
         gl.uniform4f(program.aircraftPos, center.x, center.y, center.z, f.heading)
       }
@@ -1100,12 +1102,14 @@ export function renderer(gl: WebGL2RenderingContext) {
         height = gl.drawingBufferHeight
       function effects() {
         if (jet && !crash) {
-          use(exhaust)
-          gl.uniformMatrix4fv(exhaust.model, false, model)
           gl.enable(gl.BLEND)
-          gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
           gl.depthMask(false)
-          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, 2)
+          if (f.kind !== 'spirit') {
+            use(exhaust)
+            gl.uniformMatrix4fv(exhaust.model, false, model)
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, 2)
+          }
           if (trails.count > 1) {
             use(vapor)
             gl.uniform4fv(trailPoints, trails.points, 0, trails.count * 12)

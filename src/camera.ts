@@ -6,11 +6,12 @@ const ahead = [0, 0, -1] as const
 const above = [0, 1, 0] as const
 const rest = 1.1
 const closest = 0.65
-const chaseAngle = (9 * Math.PI) / 180
+const degree = Math.PI / 180
 
 export const pilotSeat = {
   cub: [0, 0.65, -0.5],
   raptor: [0, 1.15, -5.7],
+  spirit: [0, 1.76, -6.68],
   blackbird: [0, 1.1, -12.7],
 } as const
 
@@ -76,7 +77,7 @@ export class FlightCamera {
 
   private get pitch() {
     // Limit the combined pitch so looking around in a dive can't flip the horizon.
-    return this.mode === 'horizon' ? clamp(this.slope - chaseAngle + this.lookPitch, -1.52, 1.52) : this.lookPitch
+    return this.mode === 'horizon' ? clamp(this.slope - 9 * degree + this.lookPitch, -1.52, 1.52) : this.lookPitch
   }
 
   // Follow the flight path in world space so the aircraft can roll independently.
@@ -186,6 +187,8 @@ export class FlightCamera {
     } else {
       const arm = closest * f.profile.chase * (0.95 + 0.08 * clamp(f.speed / f.profile.top))
       quat.rotateY(view, view, -this.yaw)
+      // Look down a little more to show the flying wing's outline.
+      const chaseAngle = (f.kind === 'spirit' ? 14 : 9) * degree
       quat.rotateX(view, view, this.pitch - (mode === 'chase' ? chaseAngle : 0))
       vec3.transformQuat(eye, [0, 0, arm * Math.hypot(1, jet ? 0.39 : 0.3)], view)
     }

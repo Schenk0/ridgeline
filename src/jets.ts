@@ -1,4 +1,5 @@
 import { Airframe, circle, section, type V } from './airframe.ts'
+import { smooth } from './noise.ts'
 
 const shadow: V = [0.034, 0.039, 0.049]
 const graphite: V = [0.155, 0.173, 0.194]
@@ -9,6 +10,7 @@ const sides = [-1, 1]
 const blackbirdHeight = (x: number) => 0.031 - (x - 1) * 0.012
 const raptorHeight = (x: number) => 0.177 - 0.0065 * x * x
 export const wingtips = {
+  spirit: { x: 26.2, y: 0, z: 6.6 },
   blackbird: { x: 8.462, y: blackbirdHeight(8.462), z: 10.768 },
   raptor: { x: 6.796, y: raptorHeight(6.796), z: 3.736 },
 }
@@ -516,4 +518,121 @@ export function raptor(mesh: Airframe) {
       { surface: 'rudder', spans: [[1, 5]] },
     )
   }
+}
+
+// Sculpt the cockpit and belly into the wing so the light rolls continuously
+// over the shoulders, including when viewed almost edge-on from behind.
+export function spirit(mesh: Airframe) {
+  const skin: V = [0.19, 0.21, 0.237]
+  const edge: V = [0.16, 0.18, 0.207]
+  const seam: V = [0.068, 0.075, 0.092]
+  const tip = wingtips.spirit
+
+  // Each cross section runs from the leading edge to the hinge and back.
+  // Stop short of the trailing edge even on the fixed panels at the tips.
+  function wing(x: number, aft: number, h: number, flap: number) {
+    const front = 0.655 * Math.abs(x) - 10.6
+    const hinge = aft - flap
+    const crown = 1 - smooth(0.35, 2.92, Math.abs(x))
+    const belly = 1 - smooth(1.25, 4.1, Math.abs(x))
+    const ring = [
+      [0, 0], [0.022, 0.16], [0.06, 0.24], [0.1, 0.3],
+      [0.14, 0.35], [0.18, 0.39], [0.22, 0.42], [0.26, 0.45],
+      [0.32, 0.48], [0.41, 0.5], [0.56, 0.49], [0.72, 0.41],
+      [0.87, 0.32], [1, 0.21], [1, -0.15], [0.78, -0.23],
+      [0.5, -0.32], [0.26, -0.34], [0.1, -0.26], [0.022, -0.12],
+    ].map(([t, height]): V => {
+      const z = front + (hinge - front) * t
+      const rise = 1.52 * crown * smooth(-9.8, -6.8, z) * (1 - smooth(-6.3, 7.6, z))
+      const keel = 0.55 * belly * smooth(-10.6, -6, z) * (1 - smooth(-1, 7, z))
+      return [x, h * height + (height > 0 ? rise : -keel) * smooth(0, 0.09, t), z]
+    })
+    return { ring, hinge, aft, h, x }
+  }
+  const rings: V[][] = []
+  for (const s of sides) {
+    const center = [
+      wing(0, 8.05, 2, 1.76),
+      ...[0.45, 0.9, 1.25, 1.6, 2, 2.45, 2.95, 3.5, 4].map((x) =>
+        wing(s * x, 8.05 - 0.65 * x, 2 - 0.04 * x, 1.76 - 0.18 * x),
+      ),
+      wing(s * 5.4, 6.36, 1.73, 1.25),
+      wing(s * 6.8, 7.27, 1.5, 1.45),
+      wing(s * 7.2, 7.01, 1.42, 1.4),
+    ]
+    const root = center.at(-1)!
+    const bend = wing(s * 13.1, 3.175, 0.89, 1.4)
+    const split = wing(s * 17.1, 5.775, 0.72, 1.4)
+    const end = wing(s * 22.2, 9.09, 0.56, 1.4)
+    const cap = wing(s * tip.x, tip.z, 0.075, 0.02)
+    // Share the centerline normals across the two halves.
+    const half = [...center, bend, split, end, cap].map((p) => p.ring)
+    rings.push(...(s < 0 ? half.reverse() : half.slice(1)))
+
+    type Panel = typeof root
+    function trailing(p: Panel, leaf = 0): V[] {
+      const { x, h, hinge, aft } = p
+      const top = leaf < 0 ? 0 : 1
+      const bottom = leaf > 0 ? 0 : 1
+      return [
+        [x, top * p.ring[13][1], hinge],
+        [x, top * h * 0.045, aft],
+        [x, -bottom * h * 0.045, aft],
+        [x, bottom * p.ring[14][1], hinge],
+      ]
+    }
+    mesh.loft(center.map((p) => trailing(p)), skin)
+    mesh.loft([trailing(end), trailing(cap)], edge)
+
+    // The two leaves of each drag rudder pivot in opposite directions.
+    function flap(a: Panel, b: Panel, leaf: -1 | 0 | 1) {
+      const elevon = s < 0 ? 'left' : 'right'
+      const brake = s < 0 ? 'leftBrake' : 'rightBrake'
+      const sign = leaf < 0 ? s : -s
+      const axis: V = [sign * (b.x - a.x), 0, sign * (b.hinge - a.hinge)]
+      const part = mesh.hinge(leaf ? brake : elevon, [a.x, 0, a.hinge], axis)
+      part.loft(
+        [trailing(a, leaf), trailing(b, leaf)],
+        (_, j) => (j === 1 || j === 3 ? seam : skin),
+        seam,
+        seam,
+      )
+    }
+    flap(root, bend, 0)
+    flap(bend, split, 0)
+    flap(split, end, 1)
+    flap(split, end, -1)
+
+    // Sweep the intake lip into a shallow double scallop. The aft opening
+    // narrows toward the notch between the two inner points.
+    mesh.loft(
+      [
+        // z, half width, crown, base, scallop
+        [-4.47, 1.31, 1.47, 0.67, 0.41],
+        [-4.35, 1.39, 1.55, 0.6, 0.41],
+        [-3.6, 1.61, 1.69, 0.54, 0.13],
+        [-2.48, 1.98, 1.75, 0.62, 0],
+        [-0.5, 2.15, 1.7, 0.53, 0],
+        [1.73, 2.08, 1.51, 0.44, 0],
+        [2.83, 1.66, 1.28, 0.19, 0],
+        [3.55, 1.43, 1.15, 0.15, -0.77],
+      ].map(([z, w, top, y, depth]) =>
+        section(z, [
+          [0.03, top - 0.027],
+          [0.37 * w, top],
+          [0.59 * w, top - 0.1],
+          [0.76 * w, top - 0.34],
+          [w, y],
+        ]).map(([x, h]): V => {
+          const u = Math.abs(x) / w
+          const rake = depth < 0 ? u : Math.abs(2 * u - 1)
+          return [s * 4 + x, h, z + depth * rake]
+        }),
+      ),
+      (i) => (i === 0 ? edge : skin),
+      shadow,
+      shadow,
+    )
+  }
+  mesh.loft(rings, (_, j) => (j === 13 ? seam : j === 0 || j === 19 ? edge : skin))
 }

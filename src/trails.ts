@@ -25,7 +25,7 @@ export class WingtipTrails {
     const lift = f.loads.lift
     const load = vec3.dot(lift, f.up) / gravity
     // A raised aileron unloads its wing. Approximate the imbalance from
-    // differential deflection so the Blackbird's shared pitch input cancels.
+    // differential deflection so shared pitch input cancels.
     const differential = 2.2 * (f.surfaces.right - f.surfaces.left)
     const flow = f.status === 'flying'
       ? smooth(0.8, 1.2, f.speed / f.profile.stall) * (1 - f.stallWarning)

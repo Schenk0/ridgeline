@@ -54,7 +54,7 @@ To start in the air, open **Flight settings**, choose **Bush plane** and **Alpin
 | Full throttle / cut throttle | Z / X |
 | Air and wheel brakes | Hold B or Num 0 |
 | Toggle jet landing gear | G |
-| Restart in a bush plane, SR-71 Blackbird or F-22 Raptor | 1, 2 or 3 |
+| Restart in a bush plane, SR-71 Blackbird, F-22 Raptor or B-2 Spirit | 1, 2, 3 or 4 |
 | 3D map | M |
 | Cycle through chase, horizon, tail, pilot and cinematic views | V |
 | Look around, zoom in chase, horizon and tail views | Move the mouse, scroll |

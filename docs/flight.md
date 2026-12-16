@@ -4,7 +4,7 @@ A pull on the stick raises the elevator or the corresponding trailing edges. The
 
 ## Manual handling
 
-Tap **W** or **S** to make a small correction. Hold to keep rotating. Releasing the key damps rotation while the flight path catches up. The nose can keep moving briefly, especially on the Blackbird. Releasing the roll control lets the plane settle into its bank. The rudder points the nose into a turn, then the fin lines it up with the new direction of travel.
+Tap **W** or **S** to make a small correction. Hold to keep rotating. Releasing the key damps rotation while the flight path catches up. The nose can keep moving briefly, especially on the Blackbird. Releasing the roll control lets the plane settle into its bank. The rudder points the nose into a turn, then the nose settles into the new direction of travel.
 
 ### Calibration
 
@@ -17,8 +17,8 @@ The [flight tests](../tests/simulation.test.ts) compare angle changes at 500 and
 ### Airspeed and control authority
 
 - The same control model runs during taxi, takeoff, flight and landing. Low-speed trim fades as the wheels take the aircraft's weight.
-- Both jets blend into approach handling as the gear extends. At full extension the target pitch rate is 55% of the normal low-speed value. This tuning gives the Blackbird time to accelerate to about 210 kt during rotation. Pulling early can still bring the tail into the ground.
-- Blackbird runway starts use the nearest strip at least 1,600 m long. This simulation estimate allows for the 115 m starting offset and a delayed pull at higher elevations. Shorter fields remain available for landings. Airport length never changes the forces on the plane.
+- Jets blend into approach handling as the gear extends. At full extension the target pitch rate is 55% of the normal low-speed value. This tuning gives the Blackbird time to accelerate to about 210 kt during rotation. Pulling early can still bring the tail into the ground.
+- Blackbird and Spirit runway starts use the nearest strip at least 1,600 m long. This simulation estimate allows for the 115 m starting offset and a delayed pull at higher elevations. Shorter fields remain available for landings. Airport length never changes the forces on the plane.
 - In manual flight, rate assistance fades in between 1 and 1.2 times the density-adjusted stall speed. A pull toward a stall softens as the wing approaches its critical angle. Pushing out of the stall keeps its authority.
 - Between 1.4 and 2 times stall speed the approach response blends into cruise handling. At cruise the wing develops lift more quickly around the level-flight trim point so the path follows the nose. The Raptor flies faster than the Lazer, so it gets up to 40% more peak lift at cruise to follow the same turns. This is a gameplay estimate. The stall angle and flow separation curve stay the same.
 
@@ -57,6 +57,7 @@ The simulator uses a fixed mass for each aircraft and still air. The following n
 | Bush plane | The [Piper PA-18-150 Super Cub](https://aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/piper-super-cub) weighs up to 1,750 lb and stalls clean at 41 kt. | 794 kg, 21.1 m/s clean stall, 50 m/s cruise. Propeller thrust falls with airspeed. The tailwheel limits nose-up rotation until liftoff. |
 | SR-71 Blackbird | [NASA's design history](https://ntrs.nasa.gov/api/citations/20090007797/downloads/20090007797.pdf) gives about 210 kt for takeoff and 155 kt for landing. Its [fact sheet](https://www.nasa.gov/wp-content/uploads/2021/09/495839main_fs-030_sr-71.pdf) describes the contribution of the inlets at high speed. | 43,000 kg with a light fuel load. Start rotating at 96 m/s and approach at 82 m/s. Inboard and outboard elevons share pitch and roll. Both fins pivot for yaw. |
 | F-22 Raptor | [Joint Base Elmendorf-Richardson](https://www.jber.jb.mil/Portals/144/Info/AlaskanAirspaceInfo/PDF/AKAirpaceInfo-JBER-Midair-Collision-Avoidance-MACA-Pamphlet-2016.pdf) lists 150 to 170 KIAS on approach. [Lockheed Martin](https://www.lmco.eu/content/dam/lockheed-martin/aero/documents/f22/FG19-Product%20Card%20F-22.pdf) gives a wing area of 78 m². | 26,300 kg, 82 m/s approach (159 kt). More thrust per kilogram and a higher critical angle support tighter turns. The stabilators pivot as a whole. |
+| [B-2 Spirit](b2-spirit.jpg) | The [overhead photo](https://commons.wikimedia.org/wiki/File:B2PlanView.jpg), [rear view](https://commons.wikimedia.org/wiki/File:B-2_rear_view.jpg) and [oblique view](https://commons.wikimedia.org/wiki/File:RAF_F-35B_integration_flying_training_with_USAF_B-2_30092019_-_4.jpg) guided the silhouette, raised center section and markings. | The Spirit uses estimated handling with a slower roll than the Blackbird. Elevons share pitch and roll. The split outer panels open on one side for yaw and on both sides for braking. |
 
 The jet masses, stall references, critical angles, drag, damping and control effectiveness are estimates for gameplay. The jets start at low-altitude cruise speeds. The camera's speed scale does not impose a speed limit. The model omits fuel burn, wind, detailed supersonic engine behavior, thrust vectoring and aircraft-specific flight computers.
 

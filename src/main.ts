@@ -661,7 +661,8 @@ window.addEventListener('keydown', (e) => {
     case 'Digit1':
     case 'Digit2':
     case 'Digit3':
-      kind = e.code === 'Digit1' ? 'cub' : e.code === 'Digit2' ? 'blackbird' : 'raptor'
+    case 'Digit4':
+      kind = ({ Digit1: 'cub', Digit2: 'blackbird', Digit3: 'raptor', Digit4: 'spirit' } as const)[e.code]
       fly(startPoint)
       break
     case 'KeyO':

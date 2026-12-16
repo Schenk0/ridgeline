@@ -1,7 +1,7 @@
 import { wheels } from './landing.ts'
 import { profiles, type Kind } from './aerodynamics.ts'
 import { Airframe, section, circle, type V } from './airframe.ts'
-import { blackbird, raptor } from './jets.ts'
+import { blackbird, raptor, spirit } from './jets.ts'
 
 const gold: V = [1.08, 0.68, 0.065]
 const amber: V = [0.92, 0.46, 0.025]
@@ -21,6 +21,7 @@ export function aircraft(kind: Kind) {
   const mesh = new Airframe()
   if (kind === 'cub') cub(mesh)
   else if (kind === 'raptor') raptor(mesh)
+  else if (kind === 'spirit') spirit(mesh)
   else blackbird(mesh)
   landingGear(mesh, kind)
   const firstBlade = mesh.vertices.length / 9
@@ -69,7 +70,11 @@ function landingGear(mesh: Airframe, kind: Kind) {
       mesh.tube([x * 0.86, -0.12, z + 0.94], axle, 0.052, steel)
       mesh.tube([x * 0.6, -0.26, z - 0.62], axle, 0.04, navy)
       if (kind === 'raptor') wheel(...axle, radius, 0.125)
-      else for (const offset of [-0.32, 0, 0.32]) wheel(x + offset, axle[1], z, radius, 0.14)
+      else if (kind === 'spirit') {
+        mesh.tube([x, axle[1], z - 0.54], [x, axle[1], z + 0.54], 0.11, steel)
+        for (const side of sides)
+          for (const end of sides) wheel(x + side * 0.24, axle[1], z + end * 0.54, radius, 0.17)
+      } else for (const offset of [-0.32, 0, 0.32]) wheel(x + offset, axle[1], z, radius, 0.14)
     }
   }
   if (fixed) {
@@ -79,7 +84,7 @@ function landingGear(mesh: Airframe, kind: Kind) {
     const y = 0.29 - profiles[kind].gear
     mesh.tube([0, 0, -third + 0.24], [0, y, -third], 0.078, steel)
     mesh.tube([0, -0.4, -third + 0.93], [0, y + 0.22, -third], 0.045, steel)
-    if (kind === 'blackbird') for (const s of sides) wheel(s * 0.122, y, -third, 0.29, 0.094)
+    if (kind !== 'raptor') for (const s of sides) wheel(s * 0.122, y, -third, 0.29, 0.094)
     else wheel(0, y, -third, 0.29, 0.094)
     // Negative red marks the vertices retracted by the flight shader.
     for (let i = first + 6; i < mesh.vertices.length; i += 9) mesh.vertices[i] *= -1

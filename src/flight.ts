@@ -39,8 +39,8 @@ const command = (v: number) => v * (0.65 + 0.35 * v * v)
 
 export type Start = 'runway' | 'valley' | 'approach' | 'forest' | 'desert' | 'grassland' | 'globe'
 
-// Allow room for the Blackbird's takeoff roll and a delayed pull at high fields.
-export const minimumRunway = (kind: Kind) => kind === 'blackbird' ? 1600 : 0
+// Allow room for the heavier jets' takeoff rolls and a delayed pull at high fields.
+export const minimumRunway = (kind: Kind) => (kind === 'blackbird' || kind === 'spirit' ? 1600 : 0)
 
 // Scout a start before choosing the local pages to load.
 export function departure(world: World, start: Start, kind: Kind) {
@@ -260,7 +260,7 @@ export class Flight {
         )
       this.speed = Math.max(p.stall * 1.6, p.cruise * 0.68)
     } else {
-      this.y = kind === 'blackbird' ? 2520 : kind === 'raptor' ? 1510 : site.y
+      this.y = kind === 'cub' ? site.y : kind === 'blackbird' ? 2520 : 1510
       const ahead = kind === 'cub' ? clamp(this.speed * 4.7, 220, 530) : clamp(this.speed * 5, 220, 4200)
       this.heading = Math.atan2(river(this.z - ahead, world.seed) - this.x, ahead)
     }
