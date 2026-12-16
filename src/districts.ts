@@ -511,46 +511,47 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   const street = new Uint8Array(tile * tile)
   const kinds = new Uint16Array(tile * tile)
   const scores = new Float32Array(4 * tile * tile)
-  // Sample the original bed through the page halo. Emit each short span
-  // only on the page owning its midpoint, without filling the water below.
+  // Use the page halo so both sides of a page boundary sample the same joint.
+  function profile(x: number, z: number) {
+    const u = (x - west) / cell, v = (z - north) / cell
+    const k = Math.floor(u) + halo + (Math.floor(v) + halo) * width
+    const at = (data: Float32Array) =>
+      mix(
+        mix(data[k], data[k + 1], u - Math.floor(u)),
+        mix(data[k + width], data[k + width + 1], u - Math.floor(u)),
+        v - Math.floor(v),
+      )
+    const bed = at(base), water = at(datum)
+    return { wet: bed <= water, top: mix(water + 2.5, bed, smooth(0, 1.5, bed - water)) }
+  }
   for (const l of roads) {
     const length = Math.hypot(l.dx, l.dz)
     const count = Math.ceil(length / 14)
-    if (!l.track && l.street !== 'walk')
+    if (!l.track && l.street !== 'walk') {
+      const dx = l.dx / count, dz = l.dz / count, run = length / count
+      const half = l.rail ? 4 : l.street === 'avenue' ? 9 : l.street ? 4 : 5.5
       for (let i = 0; i < count; i++) {
-        const t = (i + 0.5) / count,
-          x = l.x + t * l.dx,
-          z = l.z + t * l.dz
-        if (x < west || z < north || x >= west + span || z >= north + span) continue
-        // Include a short abutment on either bank, but never span a dry
-        // floodplain just because its water table is close to the surface.
-        let level = -Infinity
-        for (const offset of [-1, 0, 1]) {
-          const u = (x - west + (offset * l.dx) / count) / cell,
-            v = (z - north + (offset * l.dz) / count) / cell
-          const k = Math.floor(u) + halo + (Math.floor(v) + halo) * width
-          const at = (data: Float32Array) =>
-            mix(
-              mix(data[k], data[k + 1], u - Math.floor(u)),
-              mix(data[k + width], data[k + width + 1], u - Math.floor(u)),
-              v - Math.floor(v),
-            )
-          const water = at(datum)
-          if (at(base) <= water) level = Math.max(level, water)
-        }
-        if (!Number.isFinite(level)) continue
-        const half = l.rail ? 4 : l.street === 'avenue' ? 9 : l.street ? 4 : 5.5
+        const x = l.x + (i + 0.5) * dx, z = l.z + (i + 0.5) * dz
+        if (!inside(x, z)) continue
+        // Keep a short abutment on each bank and taper it into the dry road.
+        if (!profile(x, z).wet && !profile(x - dx, z - dz).wet && !profile(x + dx, z + dz).wet)
+          continue
+        const start = profile(l.x + i * dx, l.z + i * dz).top
+        const end = profile(l.x + (i + 1) * dx, l.z + (i + 1) * dz).top
+        // Store the signed incline in the style fraction, keeping the eight-float lot layout.
+        const angle = Math.atan2(end - start, run)
         houses.push(
           x,
           z,
-          length / (2 * count) + 0.45,
+          run / 2 + 0.45,
           half,
           l.dx / length,
           l.dz / length,
-          level + 2.5,
-          l.rail ? 10 : 9,
+          (start + end) / 2,
+          (l.rail ? 10.5 : 9.5) + angle / Math.PI,
         )
       }
+    }
     const x0 = Math.max(0, Math.ceil((Math.min(l.x, l.x + l.dx) - west - 54) / cell))
     const z0 = Math.max(0, Math.ceil((Math.min(l.z, l.z + l.dz) - north - 54) / cell))
     const x1 = Math.min(tile - 1, Math.floor((Math.max(l.x, l.x + l.dx) - west + 54) / cell))
@@ -967,6 +968,11 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   city.blocks[pageIndex(page.x, page.z)] = Float32Array.from(houses)
 }
 
+// Match the inclined top face in houseVert. The local distance is signed.
+export function deckTop(height: number, style: number, along: number) {
+  return height + along * Math.tan((style % 1 - 0.5) * Math.PI)
+}
+
 // Freight follows the same short deck sections as the collision probes.
 export function deckHeight(w: World, x: number, z: number) {
   const side = tile * cell
@@ -979,7 +985,9 @@ export function deckHeight(w: World, x: number, z: number) {
           dz = z - b[n + 1],
           c = b[n + 4],
           s = b[n + 5]
-        if (Math.abs(dx * c + dz * s) <= b[n + 2] && Math.abs(dz * c - dx * s) <= b[n + 3]) return b[n + 6]
+        const along = dx * c + dz * s
+        if (Math.abs(along) <= b[n + 2] && Math.abs(dz * c - dx * s) <= b[n + 3])
+          return deckTop(b[n + 6], b[n + 7], along)
       }
     }
 }
@@ -1000,18 +1008,19 @@ export function hitsHouse(w: World, x: number, z: number, y: number) {
         if (Math.abs(dx) > 18 || Math.abs(dz) > 18) continue
         const c = blocks[n + 4],
           s = blocks[n + 5]
-        const u = Math.abs(dx * c + dz * s),
-          v = Math.abs(dz * c - dx * s)
+        const along = dx * c + dz * s
+        const u = Math.abs(along), v = Math.abs(dz * c - dx * s)
         if (u > blocks[n + 2] || v > blocks[n + 3]) continue
         const style = blocks[n + 7]
+        if (style >= 9) {
+          const top = style < 11 ? deckTop(blocks[n + 6], style, along) : blocks[n + 6]
+          if (y >= top - (style === 11 ? 7 : 1.4) && y <= top) return true
+          continue
+        }
         const pitch =
           (style < 1 ? 0.46 : style < 1.68 ? 0.33 : 0) *
           (style % 1 < 0.37 ? blocks[n + 3] - v : blocks[n + 2] - u)
         const level = blocks[n + 7] >= 5 ? 0 : ground(w, blocks[n], blocks[n + 1])
-        if (blocks[n + 7] >= 9) {
-          if (y >= blocks[n + 6] - (blocks[n + 7] === 11 ? 7 : 1.4) && y <= blocks[n + 6]) return true
-          continue
-        }
         if (blocks[n + 7] >= 8 && y < 30) continue
         if (y <= level + blocks[n + 6] + pitch) return true
       }
