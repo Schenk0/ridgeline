@@ -78,7 +78,7 @@ function survey(town: Town) {
   const w = createPlanetWorld({ planet, frame }, 220000)
   const city = w.districts,
     place = city.places.find((p) => p.town === town)!
-  const plan = city.plan(place)
+  const plan = city.plans.get(i)!
   const radius = place.radius
   const pages = Math.min(7, Math.ceil((radius * 1.35 + 2200) / (cell * tile)))
   const extent = pages * tile * cell
@@ -89,7 +89,7 @@ function survey(town: Town) {
   )
   const blocks = city.places
     .filter((p) => Math.max(Math.abs(p.x), Math.abs(p.z)) < extent + p.radius)
-    .flatMap((p) => city.plan(p).blocks)
+    .flatMap((p) => city.plans.get(p.town.cell)?.blocks ?? [])
   const lines = city.nearby(0, 0, extent * 1.42)
   const marks: (Point & { name: string })[] = works.map((b) => ({
     x: b.x,
@@ -120,6 +120,11 @@ function survey(town: Town) {
   const size = (terrain.width = terrain.height = pages * tile * 4)
   const context = terrain.getContext('2d')!,
     data = context.createImageData(size, size)
+  // Cover district fills with the finished shoreline, including river
+  // channels that cut through only part of a waterfront block.
+  const waterLayer = document.createElement('canvas')
+  waterLayer.width = waterLayer.height = size
+  const wet = context.createImageData(size, size)
   const step = cell / 2
   for (let j = 0; j < size; j++)
     for (let k = 0; k < size; k++) {
@@ -138,10 +143,13 @@ function survey(town: Town) {
         depth > 0
           ? [12 + 10 * shoal, 42 + 38 * shoal, 58 + 43 * shoal]
           : [47 + shade + field * 5, 62 + shade, 55 + shade - field * 8]
-      data.data.set([...rgb, 255], 4 * (j * size + k))
+      const offset = 4 * (j * size + k)
+      data.data.set([...rgb, 255], offset)
+      if (depth > 0) wet.data.set([...rgb, 255], offset)
     }
   context.putImageData(data, 0, 0)
-  return { w, terrain, extent, radius, plan, marks, lots, lines, blocks, airports }
+  waterLayer.getContext('2d')!.putImageData(wet, 0, 0)
+  return { w, terrain, waterLayer, extent, radius, plan, marks, lots, lines, blocks, airports }
 }
 
 function details(t: Town) {
@@ -201,15 +209,15 @@ function legend() {
   if (mode === streets) {
     for (const [, meters, color, label] of strokes) swatch(color, label + ' · ' + meters + ' m')
     swatch('#ffede0', 'Bridge')
-    const nodes = new Set(view.plan.streets.flatMap((l) => [l.a, l.b]))
+    const nodes = view.plan.junctions
     const counts = [...nodes].map((j) => j.links.length)
     for (const [degree, label] of [
-      [4, 'Crossroads'],
-      [3, 'T-junctions'],
+      [4, 'Four or more exits'],
+      [3, 'Three exits'],
       [1, 'Dead ends'],
     ] as const) {
       const row = document.createElement('div')
-      row.innerHTML = `${label}<b>${number(counts.filter((n) => n === degree).length)}</b>`
+      row.innerHTML = `${label}<b>${number(counts.filter((n) => Math.min(n, 4) === degree).length)}</b>`
       key.append(row)
     }
   }
@@ -259,14 +267,16 @@ function draw() {
   cz = clamp(cz, -rz, rz)
   const left = cx - width / (2 * scale),
     top = cz - height / (2 * scale)
-  const visible = (x: number, z: number, margin = 110) =>
+  const visible = (x: number, z: number, margin = 135) =>
     x >= left - margin &&
     x <= left + width / scale + margin &&
     z >= top - margin &&
     z <= top + height / scale + margin
   ctx.setTransform(ratio * scale, 0, 0, ratio * scale, -left * ratio * scale, -top * ratio * scale)
-  ctx.drawImage(terrain, -extent - cell / 4, -extent - cell / 4, 2 * extent, 2 * extent)
-  if (mode === districts)
+  const layer = (image: HTMLCanvasElement) =>
+    ctx.drawImage(image, -extent - cell / 4, -extent - cell / 4, 2 * extent, 2 * extent)
+  layer(terrain)
+  if (mode === districts) {
     for (const b of blocks) {
       if (!visible(b.x, b.z)) continue
       path(b.corners)
@@ -280,7 +290,9 @@ function draw() {
           : 0.33
       ctx.fill()
     }
-  ctx.globalAlpha = 1
+    ctx.globalAlpha = 1
+    layer(view.waterLayer)
+  }
   for (const a of airports) {
     ctx.save()
     ctx.translate(a.x, a.z)
@@ -429,7 +441,7 @@ function zoom(factor: number, x = canvas.clientWidth / 2, y = canvas.clientHeigh
 function inspect(u: number, v: number) {
   const x = cx + (u - canvas.clientWidth / 2) / scale,
     z = cz + (v - canvas.clientHeight / 2) / scale
-  const b = view.blocks.find((b) => Math.abs(b.x - x) < 110 && Math.abs(b.z - z) < 110 && contains(b, x, z))
+  const b = view.blocks.find((b) => Math.abs(b.x - x) < 135 && Math.abs(b.z - z) < 135 && contains(b, x, z))
   const h = sample(view.w.h, x, z),
     water = sample(view.w.water, x, z)
   if (mode !== streets && input('buildings').checked) {
@@ -529,4 +541,4 @@ el('go').onclick = () => {
 input('seed').onkeydown = (e) => {
   if (e.key === 'Enter') el('go').click()
 }
-load(458)
+load(458, Number(new URLSearchParams(location.search).get('city') ?? NaN))

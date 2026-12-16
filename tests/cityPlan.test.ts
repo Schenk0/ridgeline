@@ -22,15 +22,13 @@ const survey = () =>
 
 test('avenues cross to dry banks, and every block fronts the connected network', () => {
   const { streets, blocks } = survey()
-  const hub = streets.flatMap((l) => [l.a, l.b]).find((a) => a.x === 0 && a.z === 0)
-  assert.ok(hub)
-  const reached = new Set([hub])
+  const reached = new Set([streets[0].a])
   for (const a of reached)
     for (const l of a.links) {
       reached.add(l.a)
       reached.add(l.b)
     }
-  assert.ok(streets.some((l) => l.avenue && l.a.x <= 380 && l.b.x >= 490))
+  assert.ok(streets.some((l) => l.avenue && Math.min(l.a.x, l.b.x) <= 380 && Math.max(l.a.x, l.b.x) >= 490))
   assert.ok(streets.some((l) => !l.avenue))
   for (const a of reached) assert.ok(river(a.x).h > 0)
   for (const b of blocks) {
@@ -40,7 +38,10 @@ test('avenues cross to dry banks, and every block fronts the connected network',
       ),
     )
     assert.ok(river(b.x).h > 0)
-    lots(b, site.town.population, (x, z) => assert.ok(contains(b, x, z)))
+    lots(b, site.town.population, (x, z, a, d, c, s) => {
+      for (const i of [-1, 1])
+        for (const j of [-1, 1]) assert.ok(contains(b, x + i * c * a - j * s * d, z + i * s * a + j * c * d))
+    })
   }
 })
 
@@ -77,15 +78,17 @@ test('gentle slopes get stepped building pads, leaving steep terrain clear', () 
   }
 })
 
-test('street tiles agree on every exit and form straight runs, T junctions and crossroads', () => {
+test('street tiles agree on every exit and form locally aligned irregular blocks', () => {
   const { streets } = survey()
   const junctions = new Set(streets.flatMap((l) => [l.a, l.b]))
   const degrees = new Set([...junctions].map((j) => j.links.length))
   assert.ok(degrees.has(2) && degrees.has(3) && degrees.has(4))
   for (const l of streets) {
     assert.ok(l.a.links.includes(l) && l.b.links.includes(l))
-    assert.ok(l.a.x === l.b.x || l.a.z === l.b.z)
+    assert.ok(l.length > 30)
   }
+  const bearings = new Set(streets.map(({ a, b }) => Math.round(Math.atan2(a.z - b.z, a.x - b.x) * 12)))
+  assert.ok(bearings.size > 20)
   const signature = (edges: typeof streets) => edges.map((l) => [l.a.x, l.a.z, l.b.x, l.b.z])
   assert.deepEqual(signature(streets), signature(survey().streets))
 })

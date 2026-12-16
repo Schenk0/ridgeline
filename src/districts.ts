@@ -77,7 +77,9 @@ export function districts(atlas: Atlas, fields: Airport[]) {
       extent: radius + 6500 * Math.sqrt(harvest),
     }
   })
-  const { lines, line, access, paths, verges, nearby } = roads(atlas, fields)
+  const { lines, line, access, finish, nearby } = roads(atlas, fields)
+  const drives: { from: Point; city: (typeof places)[number] }[] = []
+  const terminals: [Point, Point][] = []
   for (const a of fields) {
     const city = places.find((p) => p.town.cell === a.town)
     if (!city || Math.hypot(city.x - a.x, city.z - a.z) > 50000) continue
@@ -92,10 +94,9 @@ export function districts(atlas: Atlas, fields: Airport[]) {
       const v = (a.halfLength + 320) * (aft > 0 ? 1 : -1)
       const exit = drive(245, v)
       const corner = drive(across < 110 ? -220 : (a.parallel ?? 0) + 220, v)
-      line(gate, exit)
-      line(exit, corner)
-      access(corner, city)
-    } else access(gate, city)
+      terminals.push([gate, exit], [exit, corner])
+      drives.push({ from: corner, city })
+    } else drives.push({ from: gate, city })
   }
   // Follow each port's adjacent sea cells down to the actual high-resolution
   // shoreline. Offset the wharf to leave the centre of the shipping lane open.
@@ -140,7 +141,7 @@ export function districts(atlas: Atlas, fields: Airport[]) {
             const big = town.traffic > 120
             const quay = big ? (town.population > 50000 ? 440 : 240) : 100
             const berth = site(x, z, c, s, Math.hypot(quay + 70, 300), false, quay)
-            access(p, { x: x - c * 29, z: z - s * 29 })
+            drives.push({ city: p, from: { x: x - c * 29, z: z - s * 29 } })
             for (let v = -quay + 10; v < quay; v += 20) {
               berth(26, v, 14, 10.05, 3, 5)
               if (big && Math.abs(v) > 40) {
@@ -215,7 +216,7 @@ export function districts(atlas: Atlas, fields: Airport[]) {
       if (!chosen) continue
       const { x, z, c, s } = chosen
       const build = site(x, z, c, s, radius, mine)
-      access(p, { x: x - c * radius * 0.72, z: z - s * radius * 0.72 })
+      drives.push({ city: p, from: { x: x - c * radius * 0.72, z: z - s * radius * 0.72 } })
       if (mine) {
         for (let j = -2; j <= 2; j++) build(-125, j * 25, 11, 10, 10 + Math.abs(j), 3.7)
         for (const v of [-24, 24]) build(-101, v, 4, 4, 36, 4.8)
@@ -231,8 +232,36 @@ export function districts(atlas: Atlas, fields: Airport[]) {
       }
     }
   }
-  // Test roadside sites once per chart, so drives and lots can cross page edges.
+  // Reserve the works first. Fit every town in the chart against the
+  // same surveys before replacing regional approaches with street entries.
   const local = places.filter((p) => Math.hypot(p.x, p.z) < 62000)
+  const plans = new Map<number, ReturnType<typeof cityPlan>>()
+  for (const p of local) {
+    const reach = 1.5 * p.radius + 320
+    const sites = works.filter((b) => Math.hypot(b.x - p.x, b.z - p.z) < reach + b.radius)
+    const strips = fields.filter((a) => Math.hypot(a.x - p.x, a.z - p.z) < reach + a.halfLength + 1900)
+    const adjacent = places.filter((b) => Math.hypot(b.x - p.x, b.z - p.z) < reach + b.extent)
+    function blocked(x: number, z: number) {
+      return (
+        nearest(adjacent, x, z).plot !== p ||
+        strips.some((a) => reserved(a, x, z)) ||
+        sites.some((b) => occupies(b, x, z))
+      )
+    }
+    const result = cityPlan(p, sample, blocked, (x, z) => {
+      let d = Infinity
+      for (const l of nearby(x, z, 190)) d = Math.min(d, separation(l, x, z))
+      return Math.sqrt(d)
+    })
+    plans.set(p.town.cell, result)
+  }
+  const entrances = new Map([...plans].map(([cell, plan]) => [cell, plan.junctions]))
+  const { paths, verges } = finish(entrances)
+  for (const [a, b] of terminals) line(a, b)
+  for (const { from, city } of drives) access(from, city, entrances.get(city.town.cell) ?? [])
+  for (const result of plans.values())
+    for (const { a, b, avenue } of result.streets)
+      line(a, b, false, false, a.h, b.h, avenue ? 'avenue' : 'local')
   for (const { start, end, key } of verges) {
     if (Math.hypot(start.x, start.z) > 52000) continue
     const length = Math.hypot(end.x - start.x, end.z - start.z)
@@ -274,36 +303,6 @@ export function districts(atlas: Atlas, fields: Airport[]) {
     if (key & 8192) build(-15 * mirror, 18, 11, 6, 6, 3.3)
     if (key & 16384) for (const a of [12, 22]) build(a * mirror, -22, 4, 4, 15, 3.85)
   }
-  // Streets are materialised on first approach. Query only the regional
-  // survey for zoning so loading a neighbouring town first changes nothing.
-  const plans = new Map<number, ReturnType<typeof cityPlan>>()
-  function plan(p: (typeof places)[number]) {
-    const saved = plans.get(p.town.cell)
-    if (saved) return saved
-    const reach = 1.5 * p.radius + 320
-    const sites = works.filter((b) => Math.hypot(b.x - p.x, b.z - p.z) < reach + b.radius)
-    const strips = fields.filter((a) => Math.hypot(a.x - p.x, a.z - p.z) < reach + a.halfLength + 1900)
-    const adjacent = places.filter((b) => Math.hypot(b.x - p.x, b.z - p.z) < reach + b.extent)
-    function blocked(x: number, z: number) {
-      return (
-        nearest(adjacent, x, z).plot !== p ||
-        strips.some((a) => reserved(a, x, z)) ||
-        sites.some((b) => occupies(b, x, z))
-      )
-    }
-    const result = cityPlan(p, sample, blocked, (x, z) => {
-      let d = Infinity
-      for (const l of nearby(x, z, 190)) if (!l.street && !l.track) d = Math.min(d, separation(l, x, z))
-      return Math.sqrt(d)
-    })
-    // A wet or steep regional junction can push the first usable block
-    // off centre. Survey a connector to it with the same airport exclusions.
-    if (result.hub && Math.hypot(result.hub.x - p.x, result.hub.z - p.z) > 1) access(p, result.hub, 'avenue')
-    for (const { a, b, avenue } of result.streets)
-      line(a, b, false, false, a.h, b.h, avenue ? 'avenue' : 'local')
-    plans.set(p.town.cell, result)
-    return result
-  }
   function occupies(b: (typeof works)[number], x: number, z: number) {
     const dx = x - b.x,
       dz = z - b.z
@@ -316,7 +315,7 @@ export function districts(atlas: Atlas, fields: Airport[]) {
   return {
     works,
     places,
-    plan,
+    plans,
     occupies,
     lines,
     nearby,
@@ -356,8 +355,8 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   const parcels: Block[] = []
   for (const p of plots) {
     if (Math.hypot(p.x - midX, p.z - midZ) > p.radius * 1.35 + span * 0.71 + 240) continue
-    for (const b of city.plan(p).blocks)
-      if (Math.max(Math.abs(b.x - midX), Math.abs(b.z - midZ)) < span / 2 + 110) parcels.push(b)
+    for (const b of city.plans.get(p.town.cell)?.blocks ?? [])
+      if (Math.max(Math.abs(b.x - midX), Math.abs(b.z - midZ)) < span / 2 + 135) parcels.push(b)
     yield
   }
   const roads = city.nearby(midX, midZ, span * 0.71 + 60)
@@ -578,7 +577,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     if (index % 32 === 0) yield
     const p = nearest(plots, block.x, block.z).plot
     if (!p) continue
-    const streets = city.nearby(block.x, block.z, 135)
+    const streets = city.nearby(block.x, block.z, 160)
     lots(block, p.town.population, (x, z, a, b, c, s, h, style) => {
       if (x < west || x >= west + span || z < north || z >= north + span) return
       if (

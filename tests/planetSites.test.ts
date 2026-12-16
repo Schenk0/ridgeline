@@ -236,6 +236,31 @@ test('road surveys go around a steep hill while keeping both junctions fixed', (
   assert.ok(Math.max(...route.map(p => p.y)) < 60)
 })
 
+test('Meha receives its land routes at separate street junctions and keeps the quay drive local', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.find(t => t.name === 'Meha')!.cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const city = createWorld(seed, 0, { planet: world, frame }).districts!
+  const { junctions } = city.plans.get(i)!
+  const gates = new Set()
+  for (const [route, legs] of city.paths) {
+    const start = route.path[0] === i
+    if (!start && route.path.at(-1) !== i) continue
+    const points = [...legs.values()].flat()
+    const terminal = start ? points[0] : points.at(-1)!
+    // Rails run eleven metres beside the paved approach.
+    const gate = junctions.find(a => Math.hypot(a.x-terminal.x, a.z-terminal.z) < (route.rail ? 12 : 1))
+    assert.ok(gate && gate.links.some(l => l.avenue))
+    assert.ok(Math.hypot(gate.x, gate.z) > 1500)
+    gates.add(gate)
+  }
+  assert.equal(gates.size, 4)
+  assert.ok(!city.nearby(0, 0, 50).some(l => !l.street))
+  const port = city.works.find(b => b.quay && Math.hypot(b.x,b.z)<500)!
+  const drive = city.nearby(port.x, port.z, 450).filter(l => !l.street && !l.track && !l.rail)
+  assert.ok(drive.some(l => junctions.some(a => Math.hypot(a.x-l.x-l.dx,a.z-l.z-l.dz)<1)))
+})
+
 test('port earthworks reclaim the apron and dredge the water outside the quay', () => {
   const { grid, seed } = world
   const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
@@ -280,8 +305,8 @@ test('freight and contact probes share a raised deck across the river west of Hi
   const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
   const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
   const w = createWorld(seed, 0, { planet: world, frame })
-  generatePage(w, { x: -1, z: 0 })
-  const blocks = w.districts!.blocks[pageIndex(-1, 0)]!
+  generatePage(w, { x: -2, z: 0 })
+  const blocks = w.districts!.blocks[pageIndex(-2, 0)]!
   for (let k = 0; k < blocks.length; k += stride) {
     if (blocks[k + 7] !== 9) continue
     const x = blocks[k], z = blocks[k + 1]

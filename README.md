@@ -41,13 +41,13 @@ The same slider is available under **Civilisation** in `dist/Planet.html`.
 
 ## Inspect a city
 
-Open `dist/Cities.html` after `pnpm build`, or visit `/cities.html` during development. The overhead map opens on the largest city. On seed **458**, follow the avenues from Himeles harbour across the river, or select Susifan to inspect a hillside settlement. Drag to pan, scroll or pinch to zoom, and use the fit button to return to the city.
+Open `dist/Cities.html` after `pnpm build`, or visit `/cities.html` during development. The overhead map opens on the largest city. On seed **458**, follow the avenues from Himeles harbour across the river, inspect the hillside terraces in Susifan or open `/cities.html?city=558365` to see the four approaches to Meha. Drag to pan, scroll or pinch to zoom, and use the fit button to return to the city.
 
-![Himeles on seed 458 with neighbourhoods, the harbour and river crossings](docs/cities.jpg)
+![Meha on seed 458 with irregular blocks, avenues and the harbour](docs/cities.jpg)
 
 Choose a district in the key to highlight its blocks. **Streets** isolates the road network and shows junction counts. **Height** shows the skyline by building height. **Ground** shows the graded terrain. Point at or tap a block to read its planned terrace and the finished elevation. A building shows its height instead. The population graph runs from founding to the present. The map shows present-day development.
 
-The [city planner](src/cityPlan.ts) joins local streets to the regional freight network, follows gentle slopes and reserves space for ports, airfields and existing works. Wave function collapse picks straight sections, turns and intersections on a straight grid with varied block lengths. Each choice constrains adjoining streets so their exits match. A second pass assigns districts, starting with the blocks that have the fewest options. Population, freight, industrial activity, road access and water affect the choices. Neighbors rule out incompatible uses. Flight and the overhead map share the resulting streets, building footprints, terraces and bridge decks. Counts describe planned blocks. Individual lots can stay vacant where the ground is too steep or wet.
+The [city planner](src/cityPlan.ts) joins local streets to the regional freight network, follows gentle slopes and reserves space for ports, airfields and existing works. The [street mesh](src/cityMesh.ts) pairs neighbouring triangles, divides each face into four-sided blocks and nudges shared corners toward right angles. The planner routes avenues across the resulting neighbourhoods. Wave function collapse selects the smaller streets, keeping exits consistent at both ends. Regional roads meet the first nearby junction on the approach. Trucks can follow existing streets to an avenue, and trains stop at the edge of town. A second pass assigns districts, starting with the blocks that have the fewest options. Population, freight, industrial activity, road access and water affect the choices. Neighbors rule out incompatible uses. Flight and the overhead map share the resulting streets, building footprints, terraces and bridge decks. Counts describe planned blocks. Individual lots can stay vacant where the ground is too steep or wet.
 
 ## First flight
 
