@@ -2,6 +2,8 @@
 
 Ridgeline is a browser flight simulator with a procedurally generated world. Follow a river through an alpine valley, practice landing at a mountain airfield, or pause over a ridge to see how rainfall carved the terrain below.
 
+**Fly offline** by opening [Ridgeline.html](Ridgeline.html) in your browser. On GitHub, click **Download raw file** first. The file includes the simulator, shaders and sound. It needs no build, server, map downloads or API keys.
+
 ![A yellow bush plane following a winding river between forested slopes and rocky peaks in Ridgeline](docs/alpine-valley.jpg)
 
 ## Run locally
@@ -15,7 +17,9 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **`dist/Ridgeline.html`** directly in your browser. The file includes the simulator, shaders and sound. It needs no server, map downloads or API keys. A worker unpacks the game module once at startup. The HTML stores the module as printable Windows-1252 characters. Share the file as an attachment to preserve its bytes. If hosting it yourself, use `Content-Type: text/html; charset=windows-1252` or leave the charset to the file’s own declaration.
+Open the local URL printed by Vite. The game and development pages live in `src/`. Run `pnpm build` to refresh both `Ridgeline.html` and `dist/Ridgeline.html`. Commit the root copy whenever it changes. CI checks that it matches the build.
+
+A worker unpacks the game module once at startup. The HTML stores the module as printable Windows-1252 characters. Share the file as an attachment to preserve its bytes. If hosting it yourself, use `Content-Type: text/html; charset=windows-1252` or leave the charset to the file’s own declaration.
 
 ## Explore a tectonic planet
 

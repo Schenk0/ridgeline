@@ -65,9 +65,9 @@ async function pack(template, script, css, license) {
   `, { minify: true, target: 'es2022' })
   const shell = (template.slice(0, start) + template.slice(end))
     .replace('UTF-8', 'windows-1252')
-    .replace('<link rel="stylesheet" href="/src/style.css" />',
+    .replace('<link rel="stylesheet" href="/style.css" />',
       '<style id="boot">body{background:#101618;color:white;text-align:center;padding-top:35vh;font:15px Arial}</style>')
-    .replace('<script type="module" src="/src/main.ts"></script>', () =>
+    .replace('<script type="module" src="/main.ts"></script>', () =>
       `<script type="application/octet-stream" id="payload">${packed.toString('latin1')}</script>
        <script type="module">/* gl-matrix\n${license} */${loader.code}</script>`)
   return Buffer.from(shell.replace('…', '...'), 'latin1')
@@ -76,7 +76,7 @@ async function pack(template, script, css, license) {
 const benchmark = process.argv.includes('--benchmark')
 async function standalone(template, entry, stylesheet, { banner, packed, classic } = {}) {
   const bundle = await rolldown({
-    input: entry,
+    input: `src/${entry}`,
     transform: { define: { __BENCHMARK__: String(benchmark) } },
     platform: 'browser',
     plugins: [{
@@ -97,7 +97,7 @@ async function standalone(template, entry, stylesheet, { banner, packed, classic
     throw Error('Benchmark controller included in the published game')
   }
   if (/<\/script/i.test(script)) throw Error('Unexpected closing script tag')
-  const { code: css } = await transform(await readFile(stylesheet, 'utf8'), { loader: 'css', minify: true })
+  const { code: css } = await transform(await readFile(`src/${stylesheet}`, 'utf8'), { loader: 'css', minify: true })
   template = template.replace(/\n\s+/g, '\n')
   if (benchmark) template = template.replace('<head>', '<head><meta name="benchmark">')
   const html = template
@@ -121,9 +121,9 @@ async function writeStandalone(path, html) {
 
 const license = await readFile('node_modules/gl-matrix/LICENSE.md', 'utf8')
 const favicon = await readFile('src/favicon.svg', 'utf8')
-const game = (await readFile('index.html', 'utf8'))
-  .replace('href="/src/favicon.svg"', `href="data:image/svg+xml,${encodeURIComponent(favicon)}"`)
-const html = await standalone(game, 'src/main.ts', 'src/style.css', { banner: license, packed: true })
+const game = (await readFile('src/index.html', 'utf8'))
+  .replace('href="/favicon.svg"', `href="data:image/svg+xml,${encodeURIComponent(favicon)}"`)
+const html = await standalone(game, 'main.ts', 'style.css', { banner: license, packed: true })
 const bytes = Buffer.byteLength(html)
 if (benchmark) {
   await mkdir('dist', { recursive: true })
@@ -159,14 +159,15 @@ if (RIDGELINE_BASE_HTML) {
 
 await mkdir('dist', { recursive: true })
 await writeStandalone('dist/Ridgeline.html', html)
-const planet = await readFile('planet.html', 'utf8')
-await writeStandalone('dist/Planet.html', await standalone(planet, 'src/planet.ts', 'src/planet.css'))
-const cities = await readFile('cities.html', 'utf8')
-await writeStandalone('dist/Cities.html', await standalone(cities, 'src/cities.ts', 'src/cities.css'))
-const boats = await readFile('boats.html', 'utf8')
+await writeFile('Ridgeline.html', html)
+const planet = await readFile('src/planet.html', 'utf8')
+await writeStandalone('dist/Planet.html', await standalone(planet, 'planet.ts', 'planet.css'))
+const cities = await readFile('src/cities.html', 'utf8')
+await writeStandalone('dist/Cities.html', await standalone(cities, 'cities.ts', 'cities.css'))
+const boats = await readFile('src/boats.html', 'utf8')
 // Keep the room usable on hosts that only allow inline classic scripts.
-const room = await standalone(boats, 'src/boatRoom.ts', 'src/boats.css', { banner: license, classic: true })
+const room = await standalone(boats, 'boatRoom.ts', 'boats.css', { banner: license, classic: true })
 await writeStandalone('dist/Boats.html', room)
-const buildings = await readFile('buildings.html', 'utf8')
+const buildings = await readFile('src/buildings.html', 'utf8')
 await writeStandalone('dist/Buildings.html',
-  await standalone(buildings, 'src/buildingRoom.ts', 'src/buildings.css', { banner: license, classic: true }))
+  await standalone(buildings, 'buildingRoom.ts', 'buildings.css', { banner: license, classic: true }))

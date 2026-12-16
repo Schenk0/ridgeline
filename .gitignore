@@ -1,6 +1,5 @@
 node_modules
 dist
-/Ridgeline.html
 .env
 .env.*
 .DS_Store
