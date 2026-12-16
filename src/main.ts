@@ -614,6 +614,7 @@ function openMap() {
   if (busy || panel.open || map.active) return
   release()
   map.open({
+    chart: terrain.districts?.chart,
     sky: skyAt(days),
     planet: atlas.planet,
     minRunway: minimumRunway(kind),

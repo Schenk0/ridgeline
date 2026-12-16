@@ -1,4 +1,5 @@
 import { timeline } from './timeline.ts'
+import { surfacePins } from './surfaceMap.ts'
 import { aviation, countries, destinations, drawSociety, migration, readSociety, societyLayers } from './societyMap.ts'
 import { velocity } from './deformation.ts'
 import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills, dunes, volcano, ice } from './landmarks.ts'
@@ -37,7 +38,7 @@ societyLayers.forEach((name, i) => {
   society.append(button)
 })
 const buttons = [...document.querySelectorAll<HTMLButtonElement>('#layers button, #society button')]
-let hitMarker: ReturnType<typeof drawSociety> | undefined
+let hitMarker: ReturnType<typeof surfacePins> | undefined
 land.onclick = () => choose(0)
 people.onclick = () => choose(countries)
 const faults = document.querySelector<HTMLInputElement>('#faults')!
@@ -437,7 +438,7 @@ function pose(span: number) {
   const angles = viewingAngles(span, in3D(), pitchOffset, heading)
   tilt = angles.tilt
   bearing = angles.bearing
-  marks.hidden = !!tilt
+  marks.hidden = !!tilt && (layer !== 0 || before.checked)
   orbit.hidden = !tilt
   const message = tilt && span <= closest + .1 ? 'Drag to look around  ·  Arrow keys to move'
     : tilt ? 'Drag to move  ·  Shift-drag to look around'
@@ -460,7 +461,8 @@ function draw(moving = false) {
   const point: Vector | undefined = selected < 0 ? undefined : picked ?? [world.grid.x[selected], world.grid.y[selected], world.grid.z[selected]]
   const human = layer >= countries
   const generation = history.value
-  renderer.draw({ frame, scale: scale * ratio, layer: visibleLayer(), displacement, moving, faults: !human && faults.checked,
+  const surface = layer === 0 && !before.checked && !sediment.checked && !arrows.checked
+  const landmarksInView = renderer.draw({ frame, surface, scale: scale * ratio, layer: visibleLayer(), displacement, moving, faults: !human && faults.checked,
     generation,
     stage: before.checked ? Number(stage.value) : 0, grid: !human && grid.checked },
     local ? { span, tilt, bearing, opacity, selected: picked } : undefined)
@@ -473,14 +475,15 @@ function draw(moving = false) {
     scaleBar.style.width = distance / metresPerPixel + 'px'
     scaleBar.textContent = distance < 1000 ? distance + ' m' : distance / 1000 + ' km'
   }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+  ctx.clearRect(0, 0, width, height)
+  hitMarker = surface ? surfacePins(ctx, world, frame, scale, width, height, selected, tilt, bearing, landmarksInView)
+    : human ? drawSociety(ctx, world, frame, scale, width, height, layer, selected, generation) : undefined
   if (tilt) {
     ground.setAttribute('aria-pressed', String(span < closest + 1))
     document.getElementById('north')!.textContent = (Math.round(bearing / rad) % 360 + 360) % 360 + '°'
     return
   }
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-  ctx.clearRect(0, 0, width, height)
-  hitMarker = human ? drawSociety(ctx, world, frame, scale, width, height, layer, selected, generation) : undefined
   if (!human && !before.checked && (sediment.checked || layer === 5 || (layer === 0 && camera.zoom > 2 && opacity < 1))) {
     if (!sediment.checked && layer === 0) ctx.globalAlpha = 1 - opacity
     drawChannels(sediment.checked ? transport : streams, width, height)
@@ -621,10 +624,16 @@ canvas.onpointerup = e => {
   const p = hit ? unproject(frame, hit.x, hit.y) : tilt ? undefined
     : displacement ? renderer.pickGlobe(e.offsetX*ratio, e.offsetY*ratio) : at(e.offsetX, e.offsetY)
   destination = -1
-  const town = layer >= countries && hitMarker?.(e.offsetX, e.offsetY)
+  const town = hitMarker?.(e.offsetX, e.offsetY)
   if (typeof town === 'number') {
     picked = sample = undefined
     inspect(town)
+    return
+  }
+  if (town) {
+    sample = undefined
+    picked = town
+    inspect(cellAt(world.grid.size, ...town))
     return
   }
   sample = hit
@@ -657,9 +666,11 @@ features.onchange = () => {
     picked = sample = undefined
     centerSelection()
     pitchOffset = heading = 0
-    camera.zoom = zoomForSpan(human === migration ? 210000 : human === aviation ? 33000 : 115000)
+    const present = layer === 0 && human !== migration
+    if (present) overhead = true
+    camera.zoom = zoomForSpan(present ? 16000 : human === migration ? 210000 : human === aviation ? 33000 : 115000)
     history.reset()
-    choose(human)
+    choose(present ? 0 : human)
     features.value = ''
     canvas.focus({ preventScroll: true })
     return

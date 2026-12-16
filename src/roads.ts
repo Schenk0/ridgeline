@@ -1,6 +1,6 @@
 import { feed, nearestJunction, type Junction } from './cityPlan.ts'
 import { fieldMargin, localPoint, type Airport } from './airports.ts'
-import { direction, frameAt, project, type Atlas } from './chart.ts'
+import { direction, frameAt, project, radiusM, type Atlas } from './chart.ts'
 import { civilisation, type Route } from './civilisation.ts'
 import { frontier } from './migration.ts'
 import { hash, mix } from './noise.ts'
@@ -115,14 +115,16 @@ const surveys = new WeakMap<Atlas['planet'], Map<number, Station[]>>()
 
 // Build the shared network before surveying. A through road may move away
 // from regional cell centres, while towns and branching junctions stay fixed.
-export function roads(atlas: Atlas, fields: Airport[]) {
+export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
   const { planet, frame } = atlas
   const { grid, seed } = planet
   const edgeKey = (i: number, j: number) => Math.min(i, j) * grid.x.length + Math.max(i, j)
   const { towns, routes } = civilisation(planet)
   const previousSurveys = surveys.get(planet)
   const currentSurveys = new Map<number, Station[]>()
-  surveys.set(planet, currentSurveys)
+  // A small map survey must not evict the flight chart's cached routes.
+  if (!mapRange) surveys.set(planet, currentSurveys)
+  const horizon = mapRange ? Math.cos((mapRange + 6000) / radiusM) : 0.98
   const nodes = new Map<number, Set<number>>()
   const edges = new Map<number, { i: number; j: number; rail: boolean; points: Station[] }>()
   const lines: Line[] = []
@@ -251,7 +253,7 @@ export function roads(atlas: Atlas, fields: Airport[]) {
   function section(cells: number[]) {
     const i = cells[0],
       j = cells[cells.length - 1]
-    if (frame[6] * grid.x[i] + frame[7] * grid.y[i] + frame[8] * grid.z[i] < 0.98) return
+    if (frame[6] * grid.x[i] + frame[7] * grid.y[i] + frame[8] * grid.z[i] < horizon) return
     const legs = cells.slice(1).map((cell, k) => edges.get(edgeKey(cells[k], cell))!)
     // Use a reproducible tangent frame so re-centring the flight chart
     // can't move a road to the other side of a hill.
