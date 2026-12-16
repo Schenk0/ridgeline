@@ -440,7 +440,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     if (e.altKey || e.ctrlKey || e.metaKey) return
     if (e.target === history.slider && (e.code.startsWith('Arrow') || e.code === 'Home' || e.code === 'End')) return
     if (e.target instanceof HTMLSelectElement && e.code.startsWith('Arrow')) return
-    if (e.code === 'KeyM' || e.code === 'KeyC' || e.code === 'KeyN') {
+    if (e.code === 'KeyM') {
       if (!e.repeat) close()
       return
     }

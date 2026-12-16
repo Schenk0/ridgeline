@@ -170,28 +170,9 @@ kbd {
   width: 20px;
   height: 20px;
 }
-#open-map {
-  margin-left: auto;
-  position: relative;
-  padding: 0;
-  border-radius: 50%;
-  background: none;
-  line-height: 0;
-}
-#open-map svg {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  padding: 4px;
-  width: 26px;
-  height: 26px;
-  background: #101619dc;
-  border-radius: 6px;
-}
-#open-map:hover svg {
-  color: var(--sun);
-}
 #map {
+  position: relative;
+  margin-left: auto;
   width: var(--map-size);
   border-radius: 50%;
 }
@@ -594,7 +575,7 @@ progress {
   }
 }
 @media (max-width: 600px) {
-  #open-map {
+  #map {
     bottom: 140px;
   }
 }
