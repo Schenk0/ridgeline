@@ -7,6 +7,11 @@ The uncompressed file must never exceed **500 KB (500,000 bytes)**. A build
 of exactly 500,000 bytes passes. Keep the game self-contained and reduce the
 output if it goes over budget. Gzip size is informational.
 
+Each PR may increase the uncompressed `dist/Ridgeline.html` size by at most
+**10%** over its base. Compare whole bytes before rounding percentages.
+For a major overhaul, Noah can apply the `size-override` PR label to waive
+only the growth limit. Never apply it without explicit approval.
+
 ## Flight performance
 
 Use [`pnpm fps`](README.md#measure-flight-performance) for browser performance comparisons.

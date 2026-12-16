@@ -151,7 +151,9 @@ Compare repeated runs on the same machine with matching Chromium version, render
 
 ## Contributing
 
-Submit all changes through a [pull request](AGENTS.md#pull-request-workflow). CI runs the tests and builds without deployment credentials. The run summary compares standalone HTML and gzip sizes with the PR base in bytes and percent. CI updates one comment per PR with the same comparison, except on fork and Dependabot PRs. The uncompressed file must fit within **500 KB (500,000 bytes)**.
+Submit all changes through a [pull request](AGENTS.md#pull-request-workflow). CI runs the tests and builds without deployment credentials. The run summary compares standalone HTML and gzip sizes with the PR base in bytes and percent. CI updates one comment per PR with the same comparison, except on fork and Dependabot PRs.
+
+The uncompressed `dist/Ridgeline.html` may grow by **at most 10%** over the PR base and must stay within **500 KB (500,000 bytes)**. Gzip is informational. For a major overhaul, a maintainer can add the `size-override` PR label to waive the 10% limit. Adding or removing the label reruns CI. The 500 KB cap always applies.
 
 When the owner merges into `main`, CI publishes the tested HTML to [Ridgeline](https://ridgeline.schenk.technology/) and verifies the live file.
 
