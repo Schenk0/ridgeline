@@ -38,9 +38,8 @@ export type Block = Point & {
   density: number
   level: number
   zone: Zone
-  court?: { angle: number; radius: number; pattern: number }
 }
-export function contains(b: Block, x: number, z: number) {
+export function contains(b: { corners: Point[] }, x: number, z: number) {
   return b.corners.every((a, k) => {
     const d = b.corners[(k + 1) % 4]
     return (d.x - a.x) * (z - a.z) >= (d.z - a.z) * (x - a.x)
@@ -482,6 +481,22 @@ export function cityPlan(
   return { streets: [...streets], blocks, junctions: [...reached], fronts }
 }
 
+export type Plot = Point & { a: number; d: number; c: number; s: number }
+
+// Project both rectangles onto each pair of edges, including skew corners.
+export function overlaps(p: Plot, q: Plot, gap = 0) {
+  const x = p.x - q.x,
+    z = p.z - q.z
+  const u = Math.abs(p.c * q.c + p.s * q.s),
+    v = Math.abs(p.s * q.c - p.c * q.s)
+  return (
+    Math.abs(x * p.c + z * p.s) < p.a + q.a * u + q.d * v + gap &&
+    Math.abs(z * p.c - x * p.s) < p.d + q.d * u + q.a * v + gap &&
+    Math.abs(x * q.c + z * q.s) < q.a + p.a * u + p.d * v + gap &&
+    Math.abs(z * q.c - x * q.s) < q.d + p.d * u + p.a * v + gap
+  )
+}
+
 // Subdivide the street frontage. Perimeter buildings leave a shared
 // courtyard, while mills and the hospital occupy larger parcels.
 export function lots(
@@ -494,13 +509,7 @@ export function lots(
   const mill = zone === 'Industry',
     house = zone === 'Houses',
     towers = zone === 'High-rise'
-  // Inscribe a courtyard along the first frontage. Each new house limits
-  // its size by the clearance on the house's own axes.
-  const angle = Math.atan2(corners[1].z - b.corners[0].z, corners[1].x - b.corners[0].x)
-  const east = Math.cos(angle),
-    south = Math.sin(angle)
-  let space = 24
-  const placed: (Point & { radius: number })[] = []
+  const placed: Plot[] = []
   function fits(x: number, z: number, a: number, d: number, c: number, s: number) {
     for (const side of [-1, 1])
       for (const end of [-1, 1]) {
@@ -510,9 +519,6 @@ export function lots(
   }
   for (const [j, p] of corners.entries()) {
     const q = corners[(j + 1) % 4]
-    const span = Math.hypot(q.x - p.x, q.z - p.z)
-    const inset = ((q.x - p.x) * (b.z - p.z) - (q.z - p.z) * (b.x - p.x)) / span
-    space = Math.min(space, (inset - 10) * Math.SQRT1_2)
     const road = p.links.find((l) => opposite(l, p) === q)
     if (!road) continue
     const c = (q.x - p.x) / road.length,
@@ -529,21 +535,24 @@ export function lots(
     }
     // Lots along this face are already separated by their frontage.
     const otherFaces = placed.length
-    const count = Math.max(1, Math.floor((road.length - 12) / (house ? 20 : mill || towers ? 29 : 24)))
+    const width = house ? 19 : mill || towers ? 29 : 18
+    const count = Math.max(1, Math.floor((road.length - 14) / width))
+    const step = (road.length - 14) / count
     for (let i = 0; i < count; i++) {
       const key = hash(i, j, b.key)
-      if ((key & 255) / 256 > (house ? 0.47 + 0.52 * density : 0.97)) continue
-      const a = (house ? 5 : 8) + ((key >> 8) & 3),
-        d = (house ? 6 : 9) + ((key >> 10) & 3)
-      const u = 6 + ((road.length - 12) * (i + 0.5)) / count,
+      if ((key & 255) / 256 > (house ? 0.59 + 0.4 * density : 0.98)) continue
+      // Retain a passage into the block on one frontage.
+      if (j === (b.key & 3) && count > 2 && i === Math.floor(count / 2)) continue
+      const a = house
+        ? 5 + ((key >> 8) & 3)
+        : Math.min(12, Math.floor((step - 1) / 2) - ((key >> 8) & (mill || towers ? 3 : 1)))
+      const d = (house ? 5 : 8) + ((key >> 10) & 3)
+      const u = 7 + step * (i + 0.5),
         v = d + (road.avenue ? 11 : 6) + (house ? (key >> 12) & 3 : 0)
       const x = p.x + c * u - s * v,
         z = p.z + s * u + c * v
-      const radius = Math.hypot(a, d)
-      if (
-        !fits(x, z, a + 3, d + 3, c, s) ||
-        placed.some((l, k) => k < otherFaces && (l.x - x) ** 2 + (l.z - z) ** 2 < (l.radius + radius) ** 2)
-      )
+      const plot = { x, z, a, d, c, s }
+      if (!fits(x, z, a + 3, d + 3, c, s) || placed.some((l, k) => k < otherFaces && overlaps(l, plot, 1.3)))
         continue
       const variation = (key >>> 16) / 65536
       const tower = towers && variation > 0.32
@@ -555,21 +564,33 @@ export function lots(
             ? 5 + 5 * variation
             : 8 + 9 * density + 12 * variation
       const style = (mill ? 3 : house ? 0 : tower ? 2 : 1) + variation
-      const dx = x - b.x,
-        dz = z - b.z
-      const clearance = Math.max(Math.abs(dx * c + dz * s) - a, Math.abs(dz * c - dx * s) - d)
-      space = Math.min(
-        space,
-        (clearance - 2) / (Math.abs(east * c + south * s) + Math.abs(east * s - south * c)),
-      )
-      placed.push({ x, z, radius })
+      placed.push(plot)
       build(x, z, a, d, c, s, height, style)
     }
   }
-  if (!mill && placed.length) {
-    const plaza = !house && (zone === 'Waterfront' || (b.key & 255) < (towers ? 196 : 112 * density))
-    // Formal beds, a circular walk, allotments, a grove or a paved square.
-    const pattern = plaza ? 4 + ((b.key >> 9) & 1) : (b.key >> 9) & 3
-    return { angle, radius: Math.max(0, Math.floor(space)), pattern }
+
+  if (house || mill || !placed.length) return
+  // On large blocks, line the inside of a missing street edge with a
+  // lower row facing the common court. Leave gaps at both ends for access.
+  for (const [j, p] of corners.entries()) {
+    const q = corners[(j + 1) % 4]
+    if (p.links.some((l) => opposite(l, p) === q)) continue
+    const length = Math.hypot(p.x - q.x, p.z - q.z)
+    const c = (p.x - q.x) / length,
+      s = (p.z - q.z) / length
+    const count = Math.floor((length - 26) / 18)
+    for (let i = 0; i < count; i++) {
+      const n = hash(j, i, b.key + 77)
+      const u = (length * (i + 0.5)) / count,
+        v = 11 + ((n >> 3) & 3)
+      const x = q.x + u * c + s * v,
+        z = q.z + u * s - c * v
+      const a = 6 + (n & 1),
+        d = 6 + ((n >> 1) & 1)
+      const plot = { x, z, a, d, c, s }
+      if (!fits(x, z, a + 3, d + 3, c, s) || placed.some((l) => overlaps(plot, l, 3))) continue
+      placed.push(plot)
+      build(x, z, a, d, c, s, 8 + ((n >> 7) & 7), 1 + (0.67 * (n >>> 10)) / 4194304)
+    }
   }
 }

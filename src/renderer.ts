@@ -22,6 +22,7 @@ import {
   sample,
   size,
   tile,
+  pageIndex,
   wrap,
   type Page,
   type Region,
@@ -229,10 +230,17 @@ export function renderer(gl: WebGL2RenderingContext) {
   }
   gl.bindVertexArray(null)
   let changed = true, count = 0
-  function drawDistricts(world: World) {
+  let detailPage = -1
+  function drawDistricts(world: World, x: number, z: number) {
     if (!world.districts) return
-    if (changed) {
-      const blocks = world.districts.blocks
+    const i = Math.floor(x / (tile * cell)), j = Math.floor(z / (tile * cell))
+    if (changed || detailPage !== pageIndex(i, j)) {
+      // Only upload small garden structures and furniture near the aircraft.
+      detailPage = pageIndex(i, j)
+      const blocks = world.districts.blocks.slice()
+      for (let u = i - 1; u <= i + 1; u++)
+        for (let v = j - 1; v <= j + 1; v++)
+          blocks.push(world.districts.details[pageIndex(u, v)])
       const instances = new Float32Array(blocks.reduce((sum, b) => sum + (b?.length ?? 0), 0))
       let offset = 0
       for (const b of blocks) {
@@ -1120,7 +1128,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       landscape(false)
       drawAirports(sites, originX, originZ, vp, eye, sun)
       use(houses)
-      drawDistricts(world)
+      drawDistricts(world, x, z)
       use(vehicles)
       drawFreight(world, time, x, z)
       if (eye[1] < 4900) {

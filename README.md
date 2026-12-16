@@ -47,9 +47,9 @@ Open `dist/Cities.html` after `pnpm build`, or visit `/cities.html` during devel
 
 Choose a district in the key to highlight its blocks. **Streets** isolates the road network and shows junction counts. **Height** shows the skyline by building height. **Ground** shows the graded terrain. Point at or tap a block to read its planned terrace and the finished elevation. A building shows its height instead. The population graph runs from founding to the present. The map shows present-day development.
 
-Zoom into **Districts** to see front paths, pavements, allotments and shared gardens. Denser blocks can have paved squares with planted beds or fountains. Trees use the same shadows and collisions as other trees in flight. Each [foundation](src/foundations.ts) levels the ground across the building footprint and blends back into the hillside. Neighbouring lots can sit on different steps.
+Zoom into **Districts** to follow pavements through gaps between buildings to parks, sports courts and market squares. The [neighbourhood planner](src/neighbourhood.ts) fits hedged gardens behind houses where there is room. Each [foundation](src/foundations.ts) levels the building footprint and blends back into the hillside. Neighbouring lots can sit on different steps. Trees and buildings have collision in flight. Benches, market stalls and other small details are scenery.
 
-![Flight above Meha on seed 458 showing garden paths and paved squares](docs/courtyards.jpg)
+![Flight above Meha on seed 458 showing hedged gardens, a sports court and market stalls](docs/courtyards.jpg)
 
 Select **Waterfront** to follow the [promenade](src/waterfront.ts) along a coast, river or lake. Paths connect it to local streets. Larger populations and denser neighbourhoods support more shops. Public piers need open water, and cliffs or inaccessible banks can interrupt the walk. Sea freight and industry determine the scale of the port. Ships use the channel between the piers. The layout reflects the existing economy. Shops do not generate additional trade.
 

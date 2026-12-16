@@ -1,6 +1,20 @@
 import { frameAt } from './chart.ts'
 import { contains, zones, type Zone } from './cityPlan.ts'
 import { civilisation, generations, minerals, type Town } from './civilisation.ts'
+import {
+  crossing,
+  garden,
+  patio,
+  play,
+  vegetables,
+  hedge,
+  shed,
+  bench,
+  planter,
+  stall,
+  fountain,
+  counter,
+} from './neighbourhood.ts'
 import { graded } from './foundations.ts'
 import { stride } from './districts.ts'
 import { generatePlanet, type Planet } from './geology.ts'
@@ -83,7 +97,10 @@ function survey(town: Town) {
   const radius = place.radius
   const pages = Math.min(7, Math.ceil((radius * 1.35 + 2200) / (cell * tile)))
   const extent = pages * tile * cell
+  const surfaces: { points: Point[]; material: number }[] = []
+  city.drawSurface = (points, material) => surfaces.push({ points, material })
   for (let j = -pages; j < pages; j++) for (let k = -pages; k < pages; k++) generatePage(w, { x: k, z: j })
+  surfaces.sort((a, b) => a.material - b.material)
   const lots = city.blocks.filter((b) => b !== undefined)
   const works = city.works.filter(
     (b) => Math.hypot(b.x, b.z) < extent && (b.quay || b.mine || b.radius === 76),
@@ -158,7 +175,7 @@ function survey(town: Town) {
     }
   context.putImageData(data, 0, 0)
   waterLayer.getContext('2d')!.putImageData(wet, 0, 0)
-  return { w, terrain, waterLayer, extent, radius, plan, marks, lots, lines, blocks, airports }
+  return { w, surfaces, terrain, waterLayer, extent, radius, plan, marks, lots, lines, blocks, airports }
 }
 
 function details(t: Town) {
@@ -268,74 +285,111 @@ function path(points: Point[]) {
   for (const p of points) ctx.lineTo(p.x, p.z)
   ctx.closePath()
 }
-function landscaping(
-  blocks: NonNullable<typeof view>['blocks'],
-  lots: Float32Array[],
-  visible: (x: number, z: number) => boolean,
-) {
+const surfaceNames = [
+  '',
+  'Lawn',
+  'Paved court',
+  'Walkway',
+  'Back garden',
+  'Kitchen garden',
+  'Patio',
+  'Play court',
+  'Crossing',
+]
+function landscaping(lots: Float32Array[], visible: (x: number, z: number, margin?: number) => boolean) {
   function circle(x: number, z: number, r: number, color: string) {
     ctx.fillStyle = color
     ctx.beginPath()
     ctx.arc(x, z, r, 0, Math.PI * 2)
     ctx.fill()
   }
-  for (const block of blocks) {
-    const { x, z, court } = block
-    if (!court || !visible(x, z)) continue
-    const { angle, radius: r, pattern } = court
-    path(block.corners)
-    ctx.save()
-    ctx.clip()
-    ctx.fillStyle = pattern >= 4 ? '#a4938170' : block.zone === 'Houses' ? '#537840ad' : '#56784273'
+  for (const { points, material } of view.surfaces) {
+    const [p, q, , r] = points
+    if (material === crossing || !visible(p.x, p.z, 250)) continue
+    path(points)
+    ctx.fillStyle = ['', '#5c784a', '#958d7e', '#cbbda3', '#799751', '#86a457', '#80a155', '#ad6647'][
+      material
+    ]
     ctx.fill()
-    ctx.translate(x, z)
-    ctx.rotate(angle)
-    if (r >= 5) {
-      const stone = '#c8b99a'
-      const lawn = block.key & 1 ? '#68934c' : '#598347'
-      ctx.fillStyle = stone
-      if (pattern !== 1 && pattern !== 3) ctx.fillRect(-1.1, -r - 18, 2.2, 2 * r + 36)
-      if (pattern !== 2) ctx.fillRect(-r - 18, -1.1, 2 * r + 36, 2.2)
-      if (pattern === 1) {
-        circle(0, 0, r, stone)
-        circle(0, 0, r - 2, lawn)
-        ctx.fillStyle = stone
-        ctx.fillRect(-r, -1.1, 2 * r, 2.2)
-      } else if (pattern !== 3) {
-        ctx.lineWidth = 2
-        ctx.strokeStyle = stone
-        ctx.strokeRect(1 - r, 1 - r, 2 * r - 2, 2 * r - 2)
-        if (pattern >= 4) {
-          ctx.fillStyle = '#ab8d74'
-          ctx.fillRect(2 - r, 2 - r, r * 2 - 4, r * 2 - 4)
-          if (pattern === 4) {
-            circle(0, 0, r * 0.32, '#e1cfb1')
-            circle(0, 0, r * 0.22, '#60a6ad')
-          } else {
-            ctx.fillStyle = '#ebd6b7'
-            ctx.fillRect(-r * 0.32, -r * 0.32, r * 0.64, r * 0.64)
-            ctx.fillStyle = lawn
-            ctx.fillRect(-r * 0.22, -r * 0.22, r * 0.44, r * 0.44)
-          }
-          for (const i of [-1, 1])
-            for (const j of [-1, 1]) circle(i * r * 0.66, j * r * 0.66, r * 0.16, '#486439')
-        } else if (pattern === 2) {
-          ctx.fillStyle = '#926744'
-          for (const i of [-1, 1]) {
-            ctx.fillRect(i * 1.4, 2 - r, (r - 3.4) * i, 2 * r - 4)
-            ctx.fillStyle = '#779748'
-            for (let j = 3 - r; j < r - 3; j += 4) ctx.fillRect(i * 2, j, i * (r - 5), 2.3)
-            ctx.fillStyle = '#926744'
-          }
-        } else {
-          ctx.fillStyle = lawn
-          for (const i of [-1, 1])
-            for (const j of [-1, 1]) ctx.fillRect(2 * i, 2 * j, (r - 5) * i, (r - 5) * j)
-        }
-      }
+    if (material < garden || scale < 0.55) continue
+    ctx.save()
+    ctx.translate(p.x, p.z)
+    ctx.rotate(Math.atan2(q.z - p.z, q.x - p.x))
+    const w = Math.hypot(q.x - p.x, q.z - p.z),
+      d = Math.hypot(r.x - p.x, r.z - p.z)
+    ctx.fillStyle = '#d2c4a5'
+    ctx.fillRect(w / 2 - 0.85, 0, 1.7, d)
+    if (material === patio) ctx.fillRect(0, 0, w, 0.47 * d)
+    if (material === vegetables) {
+      ctx.fillStyle = '#8c613c'
+      for (let j = 1; j < 5; j++)
+        for (const u of [1, w / 2 + 1.3]) ctx.fillRect(u, (d * j) / 5, w / 2 - 2.3, d / 11)
+    }
+    if (material === play) {
+      ctx.strokeStyle = '#f0d0a6'
+      ctx.lineWidth = 0.25
+      ctx.strokeRect(1, 1, w - 2, d - 2)
+      ctx.beginPath()
+      ctx.arc(w / 2, d / 2, 2.8, 0, Math.PI * 2)
+      ctx.stroke()
     }
     ctx.restore()
   }
+  if (scale > 0.34)
+    for (const arr of lots)
+      for (let j = 0; j < arr.length; j += stride) {
+        const x = arr[j],
+          z = arr[j + 1],
+          style = arr[j + 7]
+        if (style >= 3 || !visible(x, z)) continue
+        const a = arr[j + 2],
+          b = arr[j + 3],
+          c = arr[j + 4],
+          s = arr[j + 5]
+        ctx.save()
+        ctx.transform(c, s, -s, c, x, z)
+        ctx.fillStyle = '#cabda3'
+        ctx.fillRect(-a - 1, -b - 1, 2 * (a + 1), 2 * b + 1)
+        ctx.fillRect(-1, -b - 5.8, 2, 6)
+        ctx.restore()
+      }
+  for (const arr of view.w.districts.details)
+    if (arr)
+      for (let j = 0; j < arr.length; j += stride) {
+        const x = arr[j],
+          z = arr[j + 1],
+          style = arr[j + 7]
+        if (!visible(x, z) || style >= counter) continue
+        const a = arr[j + 2],
+          b = arr[j + 3]
+        ctx.save()
+        ctx.transform(arr[j + 4], arr[j + 5], -arr[j + 5], arr[j + 4], x, z)
+        ctx.fillStyle = '#28342565'
+        ctx.fillRect(0.7 - a, 0.6 - b, 2 * a, 2 * b)
+        ctx.fillStyle =
+          style === hedge
+            ? '#31542e'
+            : style === shed
+              ? '#4a5051'
+              : style === bench
+                ? '#835235'
+                : style === planter
+                  ? '#526e3e'
+                  : style === fountain
+                    ? '#589caa'
+                    : ['#e87248', '#58a18e', '#eeb951', '#6e93bf'][Math.round((style % 1) * 4)]
+        ctx.fillRect(-a, -b, 2 * a, 2 * b)
+        if (style >= stall) {
+          ctx.strokeStyle = '#f5ecd0'
+          ctx.lineWidth = 0.44
+          ctx.strokeRect(-a, -b, 2 * a, 2 * b)
+          if (style !== fountain) {
+            ctx.fillStyle = ctx.strokeStyle
+            for (let k = -a; k < a; k += 0.85) ctx.fillRect(k, -b, 0.36, 2 * b)
+          }
+        }
+        ctx.restore()
+      }
   for (const trees of view.w.districts.gardens)
     if (trees)
       for (let j = 0; j < trees.length; j += 4) {
@@ -347,29 +401,6 @@ function landscaping(
         circle(x, z, r, trees[j + 3] > 1.5 ? '#327045' : '#427338')
         if (scale > 1) circle(x - 0.6, z - 0.6, r * 0.67, '#8fb15188')
       }
-  if (scale < 0.34) return
-  for (const arr of lots)
-    for (let j = 0; j < arr.length; j += stride) {
-      const x = arr[j],
-        z = arr[j + 1],
-        style = arr[j + 7]
-      if (style >= 3 || !visible(x, z)) continue
-      const a = arr[j + 2],
-        b = arr[j + 3],
-        c = arr[j + 4],
-        s = arr[j + 5]
-      ctx.save()
-      ctx.transform(c, s, -s, c, x, z)
-      ctx.fillStyle = '#cabda3'
-      const rim = style < 1 ? 1 : 1.8
-      ctx.fillRect(-a - rim, -b - rim, 2 * (a + rim), 2 * (b + rim))
-      ctx.fillRect(-1, -b - 5.5, 2, 6)
-      if (style < 1) {
-        ctx.fillStyle = style < 0.5 ? '#304d2e' : '#415c2e'
-        for (const i of [-1, 1]) ctx.fillRect(i * 0.19 * a, b + 1.9, i * 0.64 * a, 2.8)
-      } else ctx.fillRect(-1, b, 2, 5.5)
-      ctx.restore()
-    }
 }
 
 function draw() {
@@ -411,7 +442,7 @@ function draw() {
     }
     ctx.globalAlpha = 1
 
-    if (!focus && scale > 0.18) landscaping(blocks, lots, visible)
+    if (!focus && scale > 0.18) landscaping(lots, visible)
     ctx.fillStyle = focus === 'Waterfront' ? '#59bcb3' : '#907f69'
     for (const plan of view.w.districts.plans.values())
       for (const f of plan.fronts) {
@@ -490,6 +521,19 @@ function draw() {
         ctx.stroke()
         ctx.setLineDash([])
       }
+    }
+  }
+  if (mode === districts && input('roads').checked && scale > 0.65) {
+    ctx.fillStyle = '#fffae5'
+    for (const { points, material } of view.surfaces) {
+      const [p, q, , r] = points
+      if (material !== crossing || !visible(p.x, p.z)) continue
+      ctx.save()
+      ctx.translate(p.x, p.z)
+      ctx.rotate(Math.atan2(q.z - p.z, q.x - p.x))
+      const step = Math.hypot(r.x - p.x, r.z - p.z) / 9
+      for (let j = 0; j < 9; j++) ctx.fillRect(0, (j + 0.5) * step, 3.5, step * 0.5)
+      ctx.restore()
     }
   }
   const buildings = mode !== streets && input('buildings').checked,
@@ -648,27 +692,21 @@ function inspect(u: number, v: number) {
         }
       }
   }
-  if (b?.court && mode === districts && b.court.radius >= 5 && h >= water) {
-    const { angle, radius, pattern } = b.court
-    const dx = x - b.x,
-      dz = z - b.z,
-      c = Math.cos(angle),
-      s = Math.sin(angle)
-    if (Math.max(Math.abs(dx * c + dz * s), Math.abs(dz * c - dx * s)) < radius) {
-      el('readout').textContent =
-        (pattern >= 4
-          ? 'Town square'
-          : pattern === 2
-            ? 'Allotments'
-            : pattern === 3
-              ? 'Grove'
-              : 'Shared garden') +
-        ' · ' +
-        b.zone +
-        ' · ' +
-        Math.round(h) +
-        ' m elevation'
-      return
+  if (b && mode === districts && h >= water && scale > 0.18) {
+    for (let i = view.surfaces.length - 1; i >= 0; i--) {
+      const found = view.surfaces[i],
+        points = found.points
+      if (!(
+        Math.abs(points[0].x - x) < 250 &&
+        Math.abs(points[0].z - z) < 250 &&
+        contains({ corners: points }, x, z)
+      ))
+        continue
+      if (found.material >= 3) {
+        el('readout').textContent =
+          surfaceNames[found.material] + ' · ' + b.zone + ' · ' + Math.round(h) + ' m elevation'
+        return
+      }
     }
   }
   el('readout').textContent =
