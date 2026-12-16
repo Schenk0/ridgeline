@@ -268,7 +268,16 @@ test('port earthworks reclaim the apron and dredge the water outside the quay', 
   const w = createWorld(seed, 0, { planet: world, frame })
   const port = w.districts!.works.find(b => b.quay && Math.hypot(b.x,b.z)<1500)
   assert.ok(port)
-  const { x, z, c, s } = port
+  const { x, z, c, s, lots } = port
+  const channel = w.districts!.channels.get(i)!
+  assert.equal(channel.length, 2)
+  // The bow reaches 42 m from the ship centre and the hull is 16 m wide.
+  const bow = Math.hypot(channel[0].x-x,channel[0].z-z)-42
+  for (let k = 0; k < lots.length; k += stride) {
+    const dx = lots[k]-x, dz = lots[k+1]-z
+    if (dx*c+dz*s+lots[k+2] > bow)
+      assert.ok(Math.abs(dz*c-dx*s)-lots[k+3] > 8)
+  }
   generatePage(w, { x: Math.floor(x/(tile*cell)), z: Math.floor(z/(tile*cell)) })
   for (const u of [-72, -24, 0]) assert.ok(Math.abs(ground(w,x+u*c,z+u*s)-3) < .25)
   assert.ok(ground(w,x+120*c,z+120*s) <= -8)

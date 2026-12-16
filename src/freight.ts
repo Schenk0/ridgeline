@@ -9,7 +9,7 @@ import { common } from './shaders.ts'
 // Use the same cargo, timing and distance along a route in every chart.
 // Only project legs within reach of this chart. A convoy can straddle a
 // corner, so place each wagon independently by distance from the origin.
-function schedule({ planet, frame }: Atlas, paths: NonNullable<World['districts']>['paths']) {
+function schedule({ planet, frame }: Atlas, {paths,channels}: NonNullable<World['districts']>) {
   const { grid, seed } = planet
   const lines = []
   for (const route of civilisation(planet).routes) {
@@ -24,8 +24,13 @@ function schedule({ planet, frame }: Atlas, paths: NonNullable<World['districts'
       const start = total
       total += reachLength(grid, i, j) * 1000
       if (frame[6]*grid.x[i] + frame[7]*grid.y[i] + frame[8]*grid.z[i] < .97) continue
-      const points = sea ? [project(frame, [grid.x[i],grid.y[i],grid.z[i]]),
-        project(frame, [grid.x[j],grid.y[j],grid.z[j]])] : road?.get(k)
+      // Enter and leave between the piers before turning onto the sea leg.
+      const departure = k === 1 && channels.get(i)
+      const arrival = k === path.length-1 && channels.get(j)
+      const points = sea ? [
+        ...(departure || [project(frame, [grid.x[i],grid.y[i],grid.z[i]])]),
+        ...(arrival ? [...arrival].reverse() : [project(frame, [grid.x[j],grid.y[j],grid.z[j]])]),
+      ] : road?.get(k)
       if (!points) continue
       // Survey points cluster in tight bends. Allocate time by road length
       // so the spacing between train cars stays consistent through a curve.
@@ -100,7 +105,7 @@ export function freight(gl: WebGL2RenderingContext) {
     if (!world.atlas || !world.districts) return
     if (chart !== world.atlas) {
       chart = world.atlas
-      lines = schedule(chart, world.districts.paths)
+      lines = schedule(chart, world.districts)
     }
     boxes.length = 0
     for (const l of lines) {

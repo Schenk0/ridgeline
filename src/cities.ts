@@ -94,7 +94,7 @@ function survey(town: Town) {
   const marks: (Point & { name: string })[] = works.map((b) => ({
     x: b.x,
     z: b.z,
-    name: b.quay ? 'Harbour' : b.mine ? 'Mine' : 'Fort',
+    name: b.quay ? (b.yard > 115 ? 'Cargo harbour' : 'Harbour') : b.mine ? 'Mine' : 'Fort',
   }))
   for (const b of blocks) if (b.zone === 'Hospital') marks.push({ x: b.x, z: b.z, name: 'Hospital' })
   const airports = w.airports.nearby(0, 0, extent)
@@ -114,6 +114,14 @@ function survey(town: Town) {
         continue
       bridges.push({ x, z })
     }
+  const shops = plan.fronts.filter((f) => f.shop)
+  const market = shops.sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0]
+  if (market) marks.push({ ...market, name: 'Waterfront shops' })
+  const landing = plan.fronts.find(
+    (f) => f.pier && (!market || Math.hypot(market.x - f.x, market.z - f.z) > 550),
+  )
+  if (landing)
+    marks.push({ x: landing.x + landing.s * 60, z: landing.z - landing.c * 60, name: 'Public pier' })
   for (const p of bridges) marks.push({ ...p, name: 'Bridge' })
   marks.sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))
   const terrain = document.createElement('canvas')
@@ -179,6 +187,7 @@ function details(t: Town) {
     <div>Steel output<b>${number(t.industry)}</b></div>
     ${t.mine ? `<div>Mine<b>${minerals[t.mine]}</b></div>` : ''}
     <div>Site fertility<b>${Math.round(society.fertility[t.cell] * 100)}%</b></div>
+    ${view.plan.fronts.length ? `<div>Promenade<b>${number(Math.round(view.plan.fronts.reduce((sum, f) => sum + 2 * f.half, 0)))} m</b></div>` : ''}
     <div>City blocks<b>${number(view.plan.blocks.length)}</b></div>`
   legend()
 }
@@ -229,6 +238,7 @@ function legend() {
     key.textContent = 'Finished terrain with 20 m contours. Select a block to read its terrace level.'
 }
 const strokes = [
+  ['walk', 5, '#d6c196', 'Footpath'],
   ['local', 6.4, '#89938f', 'Local street'],
   ['track', 4, '#998973', 'Farm lane'],
   ['road', 9, '#e5e3d6', 'Regional road'],
@@ -237,6 +247,8 @@ const strokes = [
 ] as const
 
 function roof(style: number, height: number) {
+  if (style === 11) return '#f2d4a0'
+  if (style === 12) return '#c79b70'
   if (style >= 9) return '#ffede0'
   if (style >= 7) return '#ffc656'
   if (style >= 6) return ['#ca613d', '#799fbb', '#f9b644'][Math.floor(style * 10) % 3]
@@ -244,6 +256,8 @@ function roof(style: number, height: number) {
   if (mode === heights)
     return heightColors[height < 10 ? 0 : height < 20 ? 1 : height < 40 ? 2 : height < 80 ? 3 : 4]
   if (mode === ground) return '#b7b9ac8a'
+  if (style > 4.3 && style < 4.7)
+    return ['#ef8b5a', '#53c7bf', '#ffd16b', '#d76b52'][Math.round((style - 4.35) * 10)]
   if (style >= 4.9) return '#ff6673'
   return ['#d6cbb9', '#f5c29e', '#dcc7ff', '#d9b670', '#dbc29e'][Math.floor(style)]
 }
@@ -291,7 +305,30 @@ function draw() {
       ctx.fill()
     }
     ctx.globalAlpha = 1
+
+    ctx.fillStyle = focus === 'Waterfront' ? '#59bcb3' : '#907f69'
+    for (const plan of view.w.districts.plans.values())
+      for (const f of plan.fronts) {
+        if (!visible(f.x, f.z)) continue
+        ctx.save()
+        ctx.translate(f.x, f.z)
+        ctx.rotate(Math.atan2(f.s, f.c))
+        ctx.fillRect(-f.half - 3, 0, f.half * 2 + 6, 39)
+        ctx.restore()
+      }
     layer(view.waterLayer)
+  }
+  for (const port of view.w.districts.works) {
+    if (!port.quay || !visible(port.x, port.z, port.radius)) continue
+    ctx.save()
+    ctx.translate(port.x, port.z)
+    ctx.rotate(Math.atan2(port.s, port.c))
+    ctx.fillStyle = '#817e70'
+    const yard = port.yard
+    ctx.fillRect(-yard, -port.quay, yard + 24, 2 * port.quay)
+    ctx.fillStyle = '#444b4c'
+    ctx.fillRect(-35, -port.quay, 12, 2 * port.quay)
+    ctx.restore()
   }
   for (const a of airports) {
     ctx.save()
@@ -357,14 +394,24 @@ function draw() {
           unit * (z + cast * 0.65 - top),
         )
         ctx.fillStyle = pass ? roof(style, h) : '#0c1419a6'
-        ctx.globalAlpha = focus && mode === districts && style < 5 ? 0.23 : 1
+        ctx.globalAlpha =
+          focus && mode === districts && style < 5 && !(focus === 'Waterfront' && style > 4.3 && style < 4.7)
+            ? 0.23
+            : 1
         ctx.fillRect(-a, -b, 2 * a, 2 * b)
+        if (pass && style === 11) {
+          ctx.fillStyle = '#896747'
+          ctx.fillRect(-a, -b, 2 * a, 1.3)
+        }
         if (pass && scale > 0.5 && style < 5) {
           ctx.fillStyle = '#ffffff50'
           ctx.fillRect(-a, -b, 2 * a, 1.3)
           ctx.fillStyle = '#21273145'
           ctx.fillRect(-a, b - 2, 2 * a, 2)
-          if (style > 1) ctx.fillRect(-a / 2, -b / 2, a * 0.8, b * 0.7)
+          if (style > 4.3 && style < 4.7) {
+            ctx.fillStyle = '#fff0cc'
+            for (let u = -a; u < a; u += 4) ctx.fillRect(u, -b, 2, 3)
+          } else if (style > 1) ctx.fillRect(-a / 2, -b / 2, a * 0.8, b * 0.7)
         }
       }
   ctx.globalAlpha = 1
@@ -386,7 +433,8 @@ function draw() {
       )
         continue
       written.push([x, z])
-      ctx.fillStyle = m.name === 'Hospital' ? '#ff8992' : m.name === 'Harbour' ? '#8ff5ff' : '#fff'
+      ctx.fillStyle =
+        m.name === 'Hospital' ? '#ff8992' : m.name.toLowerCase().includes('harbour') ? '#8ff5ff' : '#fff'
       ctx.strokeStyle = '#10171c'
       ctx.lineWidth = 4
       ctx.strokeText(m.name, x, z - 10)
@@ -411,7 +459,7 @@ function fit() {
     zs.push(z)
   }
   for (const m of view.marks)
-    if (m.name === 'Harbour' && Math.hypot(m.x, m.z) < view.radius + 650) {
+    if ((m.name === 'Harbour' || m.name === 'Cargo harbour') && Math.hypot(m.x, m.z) < view.radius + 650) {
       xs.push(m.x - 260, m.x + 260)
       zs.push(m.z - 260, m.z + 260)
     }
@@ -438,23 +486,41 @@ function zoom(factor: number, x = canvas.clientWidth / 2, y = canvas.clientHeigh
   scale = next
   draw()
 }
+const structures: Record<number, string> = {
+  5: 'Quay',
+  6: 'Cargo containers',
+  7: 'Crane',
+  8: 'Crane',
+  9: 'Bridge',
+  10: 'Rail bridge',
+  11: 'Promenade',
+  12: 'Public pier',
+}
 function inspect(u: number, v: number) {
   const x = cx + (u - canvas.clientWidth / 2) / scale,
     z = cz + (v - canvas.clientHeight / 2) / scale
   const b = view.blocks.find((b) => Math.abs(b.x - x) < 135 && Math.abs(b.z - z) < 135 && contains(b, x, z))
   const h = sample(view.w.h, x, z),
     water = sample(view.w.water, x, z)
-  if (mode !== streets && input('buildings').checked) {
+  const buildings = mode !== streets && input('buildings').checked
+  const roads = mode === streets || input('roads').checked
+  if (buildings || roads) {
     for (const arr of view.lots)
       for (let j = 0; j < arr.length; j += stride) {
         const dx = x - arr[j],
           dz = z - arr[j + 1]
-        if (Math.abs(dx) > 18 || Math.abs(dz) > 18 || arr[j + 7] >= 5) continue
+        const style = arr[j + 7]
+        if (Math.abs(dx) > 18 || Math.abs(dz) > 18 || (style >= 9 ? !roads : !buildings)) continue
         const c = arr[j + 4],
           s = arr[j + 5]
         if (Math.abs(dx * c + dz * s) <= arr[j + 2] && Math.abs(dz * c - dx * s) <= arr[j + 3]) {
+          const kind =
+            structures[Math.floor(style)] ??
+            (style > 4.3 && style < 4.7 ? 'Waterfront shop' : (b?.zone ?? 'Building'))
           el('readout').textContent =
-            `${b?.zone ?? 'Building'} · ${Math.round(arr[j + 6])} m tall · Ground ${Math.round(h)} m`
+            style >= 5
+              ? kind + ' · ' + Math.round(arr[j + 6]) + ' m elevation'
+              : `${kind} · ${Math.round(arr[j + 6])} m tall · Ground ${Math.round(h)} m`
           return
         }
       }

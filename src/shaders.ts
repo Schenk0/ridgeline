@@ -479,7 +479,7 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     c=mix(c,light*mix(vec3(.58,.47,.32),vec3(.29,.38,.16),smoothstep(20.,34.,rim)),1.-smoothstep(35.,41.,rim));
   }
   vec3 distances=vec3(225.);
-  vec2 streets=vec2(225.);
+  vec3 streets=vec3(225.);
   for(int j=0;j<4;j++){
     if(types==0u)break;
     vec4 p=vec4((uvec4(lines[j])>>uvec4(0,8,16,24))&255u)-128.;
@@ -494,7 +494,8 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
   float aa=clamp(pixel*.4,.09,3.5);
   c=mix(c,light*vec3(.59,.48,.326),1.-smoothstep(2.-aa,2.+aa,d.z));
   if(city){
-    vec2 gap=sqrt(streets);
+    vec3 gap=sqrt(streets);
+    c=mix(c,light*vec3(.76,.67,.53),1.-smoothstep(2.5-aa,2.5+aa,gap.z));
     float curb=min(gap.x-3.2,gap.y-8.);
     c=mix(c,light*vec3(.57,.545,.49),1.-smoothstep(1.-aa,1.+aa,curb));
     float stripe=1.-smoothstep(.15,.16+aa,min(gap.y,abs(gap.y-7.5)));
@@ -2157,11 +2158,11 @@ void main(){
   n.xz=axis*n.xz;
   light=(.5+.68*max(0.,dot(n,sun))*smoothstep(-.01,.1,sun.y))*(.6+.4*textureLod(field,uv(root),0.).b);
   float shrink=1.-smoothstep(6000.,8000.,d);
-  float h=style>=9.?top-1.4*(1.-v):mix(style>=8.?30.*shrink:-9.,top*shrink,v);
+  float h=style>=9.?top-(style==11.?7.:1.4)*(1.-v):mix(style>=8.?30.*shrink:-9.,top*shrink,v);
   vec2 p=root+axis*(corner*lot.zw);
   where=vec3(p.x,(style>=5.?0.:height(root))+h,p.y);
   local=vec3((face<2?corner.y*lot.w:corner.x*lot.z), h,float(face>=6));
-  if(style>=4.9 && style<5. && face>=6)local.xy=corner*lot.zw;
+  if(style>4.3 && style<5. && face>=6)local.xy=corner*lot.zw;
   if(style>=9. && face>=6)local.xy=vec2(corner.y*lot.w,lot.w);
   gl_Position=vp*vec4(curved(where),1.);
 }`
@@ -2196,6 +2197,16 @@ void main(){
     c*=.77+.23*smoothstep(-1.,3.,local.y);
   }
   if(style>=4.)c=mix(vec3(.52,.384,.264),vec3(.777,.657,.511),local.z);
+  if(style>4.3 && style<4.7){
+    vec3 paint=t<.4?vec3(.83,.34,.19):t<.5?vec3(.18,.58,.55):t<.6?vec3(.97,.68,.26):vec3(.67,.29,.21);
+    if(local.z>.5)c=local.y< -5.?mix(paint,vec3(.96,.87,.71),step(.5,fract(local.x*.4))):paint;
+    else if(local.y>0.){
+      float glass=step(.12,fract(local.x*.33))*step(.15,fract(local.y/3.));
+      c=mix(vec3(.94,.83,.67),vec3(.14,.26,.29),glass);
+      if(local.y>2.6 && local.y<3.4)c=paint;
+      lamp=glass*(local.y<3.?1.:.28)*(1.-smoothstep(800.,3300.,range));
+    }
+  }
   if(style>=4.9 && style<5.){
     c=vec3(.855,.86,.81);
     vec2 r=abs(local.xy);
@@ -2209,6 +2220,13 @@ void main(){
     if(local.z>.5 && abs(local.x)<local.y-.58){
       c=style>=10.?vec3(.42,.36,.3):vec3(.24,.25,.255);
       if(abs(abs(local.x)-(style>=10.?.88:0.))<.15)c+=.35;
+    }
+  }
+  if(style>=11.){
+    c=vec3(.47,.44,.38);
+    if(local.z>.5){
+      c=style==11.?vec3(.81,.71,.56):vec3(.55,.38,.23);
+      if(abs(local.x)>local.y-.75)c*=.65;
     }
   }
   color=vec4(fog(c*light,where)+lamp*vec3(.97,.64,.29)*(1.-smoothstep(-.11,.03,sun.y)),1.);
