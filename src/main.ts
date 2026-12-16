@@ -443,7 +443,6 @@ function render() {
   instruments(flight, terrain, route?.turn)
   readout('destination', route?.label ?? '')
   readout('runways', route?.runways ?? '')
-  el('brake').hidden = flight.status !== 'landed' || (flight.speed < 1 && !input.brake)
   el('crash').hidden = flight.status !== 'crashed' || impactTime < 1
   if (flight.status === 'crashed') {
     el('reason').textContent = [flight.reason, speedKmh(flight.speed) + ' km/h', flight.impactDetail]
@@ -630,16 +629,6 @@ function openMap() {
 el('open-map').onclick = el('map-button').onclick = openMap
 
 const keys = new Set<string>()
-const brake = el('brake')
-brake.onpointerdown = (e) => {
-  brake.setPointerCapture(e.pointerId)
-  keys.add('Brake')
-  controls()
-}
-brake.onlostpointercapture = () => {
-  keys.delete('Brake')
-  controls()
-}
 let pointer: number | undefined,
   originX = 0,
   originY = 0
@@ -655,7 +644,7 @@ function controls() {
     input.bank = pressed('KeyD', 'ArrowRight', 'Numpad6') - pressed('KeyA', 'ArrowLeft', 'Numpad4')
     input.pitch = pressed('KeyS', 'ArrowDown', 'Numpad5') - pressed('KeyW', 'ArrowUp', 'Numpad8')
   }
-  input.brake = keys.has('KeyB') || keys.has('Numpad0') || keys.has('Brake')
+  input.brake = keys.has('KeyB') || keys.has('Numpad0')
   input.yaw = pressed('KeyE', 'Numpad9') - pressed('KeyQ', 'Numpad7')
   input.throttle =
     pressed('ShiftLeft', 'ShiftRight', 'Equal', 'NumpadAdd') -
