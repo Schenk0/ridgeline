@@ -148,6 +148,20 @@
         </select>
       </div>
       <div class="row">
+        <label for="solar-time">Local solar time</label>
+        <output for="solar-time" id="clock"></output>
+      </div>
+      <input id="solar-time" type="range" min="0" max="1439" />
+      <div class="row">
+        <label for="sun-speed">Day/night speed</label>
+        <select id="sun-speed">
+          <option value="1">Real time</option>
+          <option value="60">60× · 24 min per day</option>
+          <option value="600">600× · 144 s per day</option>
+          <option value="3600">3600× · 24 s per day</option>
+        </select>
+      </div>
+      <div class="row">
         <label for="forces">Force vectors <kbd>I</kbd></label>
         <input id="forces" type="checkbox" aria-keyshortcuts="I" />
       </div>

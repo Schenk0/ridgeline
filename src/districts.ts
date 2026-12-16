@@ -604,11 +604,12 @@ export function castShadows(w: World, page: Page) {
       z = blocks[k + 1] - north
     const a = blocks[k + 2],
       b = blocks[k + 3],
-      h = blocks[k + 6]
-    for (let i = -10; i <= 1.6 * h + 10; i += step) {
+      c = blocks[k + 4],
+      s = blocks[k + 5]
+    for (let i = -a; i <= a; i += step) {
       for (let j = -b; j <= b; j += step) {
-        const u = x + i,
-          v = z + j + 0.5 * Math.max(0, i - a)
+        const u = x + i * c - j * s,
+          v = z + i * s + j * c
         if (u < 0 || u >= tile * cell || v < 0 || v >= tile * cell) continue
         w.shade[(Math.floor((west + u) / step) & (n - 1)) + (Math.floor((north + v) / step) & (n - 1)) * n] =
           255

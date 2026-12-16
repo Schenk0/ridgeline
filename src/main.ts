@@ -1,4 +1,5 @@
 import { direction, frameAt, project, transport, type Atlas } from './chart.ts'
+import { clockLabel, setSolarTime, skyAt, solarMinutes } from './solar.ts'
 import { generatePlanet } from './geology.ts'
 import { startingFrame } from './planetSites.ts'
 import { planner } from './planner.ts'
@@ -41,6 +42,9 @@ const panel = document.querySelector<HTMLDialogElement>('#panel')!
 const seed = document.querySelector<HTMLInputElement>('#seed')!
 const drops = document.querySelector<HTMLInputElement>('#erosion')!
 const progress = document.querySelector('progress')!
+const clock = document.querySelector<HTMLInputElement>('#solar-time')!
+const sunSpeed = document.querySelector<HTMLSelectElement>('#sun-speed')!
+let days = 0
 let impactTime = 0
 let flight: Flight
 let atlas: Atlas
@@ -101,7 +105,7 @@ async function generate() {
   const planet = atlas?.planet.seed === currentSeed ? atlas.planet : generatePlanet(currentSeed)
   home = chooseStart(startPoint, planet)
   useChart({ planet, frame: home })
-  await launch()
+  await launch(flight ? clock.valueAsNumber : 15 * 60 + 30)
 }
 async function loadAround(site: { x: number; z: number }) {
   const pages = pendingPages(terrain, site.x, site.z)
@@ -134,12 +138,13 @@ async function loadAround(site: { x: number; z: number }) {
   horizonZ = Math.round(site.z / (4 * pageSpan))
   streaming = undefined
 }
-async function launch() {
+async function launch(localTime?: number) {
   preparing = undefined
   if (atlas.frame !== home) useChart({ planet: atlas.planet, frame: home })
   const site = departure(terrain, startPoint, kind)
   await loadAround(site)
   flight = new Flight(terrain, startPoint, kind, site)
+  if (localTime !== undefined) days = setSolarTime(days, aircraftDirection(), localTime)
   resetControls()
 }
 
@@ -427,6 +432,7 @@ function render() {
     flight,
     cameraMode,
     time,
+    skyAt(days),
     terrain,
     impactTime,
     reduction === scales.length - 1,
@@ -503,7 +509,23 @@ function syncTerrainSettings() {
   drops.valueAsNumber = currentDrops
   updateRainfall()
 }
+function aircraftDirection() {
+  const { x, z } = position()
+  return direction(atlas.frame, x, z)
+}
+function showTime() {
+  const label = clockLabel(clock.valueAsNumber)
+  el('clock').textContent = label
+  clock.setAttribute('aria-valuetext', label)
+}
+clock.oninput = () => {
+  days = setSolarTime(days, aircraftDirection(), clock.valueAsNumber)
+  showTime()
+  render()
+}
 el('settings').onclick = () => {
+  clock.valueAsNumber = solarMinutes(aircraftDirection(), skyAt(days).sun)
+  showTime()
   syncTerrainSettings()
   release()
   locationSelect.value = startPoint
@@ -532,10 +554,11 @@ function fly(point: Start) {
     const field = terrain.airports.nearest(x, z, minimumRunway(kind))
     home = frameAt(direction(atlas.frame, field.x, field.z))
   } else if (point !== startPoint || point !== 'runway') home = chooseStart(point)
+  const localTime = point !== startPoint ? clock.valueAsNumber : undefined
   startPoint = point
   panel.close()
   enableAudio()
-  restart()
+  launch(localTime).catch(error)
 }
 el('fly').onclick = () => {
   kind = aircraftSelect.value as Kind
@@ -590,11 +613,11 @@ const map = planner((action, unit, field, secondary) => {
 function openMap() {
   if (busy || panel.open || map.active) return
   release()
-  const { x, z } = position()
   map.open({
+    sky: skyAt(days),
     planet: atlas.planet,
     minRunway: minimumRunway(kind),
-    aircraft: direction(atlas.frame, x, z),
+    aircraft: aircraftDirection(),
     heading: flight.trueHeading,
     destination: waypoint?.unit,
   })
@@ -859,6 +882,7 @@ function tick(now: number) {
   if (!busy && !paused && !panel.open && flight.status !== 'crashed' && delta > 0) {
     stream()
     advanceChart()
+    days += delta * Number(sunSpeed.value) / 86400
     const steps = Math.ceil(delta * 120)
     const stick = readStick(delta)
     const dt = delta / steps

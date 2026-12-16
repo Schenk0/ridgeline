@@ -70,7 +70,7 @@ void main(){
   vec3 p=vec3(base.x-origin.x,base.y,base.z-origin.y);
   p.xz+=axis*(q.xz*body.xy);
   p.y+=q.y*base.w+paint.w*q.x;
-  rgb=fog(paint.rgb*(.54+.77*max(dot(n,sun),0.)),p);
+  rgb=fog(paint.rgb*(.54+.77*sunlight(sun.y)*max(dot(n,sun),0.)),p);
   gl_Position=vp*vec4(curved(p),1.);
 }`
 export const vehicleFrag = `#version 300 es

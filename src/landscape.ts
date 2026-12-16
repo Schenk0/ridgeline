@@ -2,6 +2,7 @@ import { latitudeGLSL } from './climate.ts'
 import { groundCover } from './groundCover.ts'
 import { rock, type Planet, type Vector } from './geology.ts'
 import type { View } from './globe.ts'
+import { atmosphere, celestial, lighting } from './sky.ts'
 import { radius } from './sphere.ts'
 import { riverMap } from './riverSurface.ts'
 import { random, smooth } from './noise.ts'
@@ -65,6 +66,9 @@ precision highp sampler3D;
 precision highp sampler2D;
 ${latitudeGLSL}
 uniform mat3 frame;
+uniform vec3 sun;
+uniform bool cycle;
+${lighting}
 uniform vec2 viewport;
 uniform float span, tilt, bearing, inner;
 uniform int side;
@@ -419,6 +423,7 @@ void main(){
   vec3 origin=eye(aim);
   gl_Position=project(pos,origin,aim);
   blade=mix(vec3(.69,.584,.268),vec3(.25,.408,.168),smoothstep(.15,.64,wet-.12*r.z)*(1.-smoothstep(1600.,3150.,cold)));
+  if(cycle)blade*=illumination(sun.z);
   blade*=mix(.54,1.24,t)*(.68+r.z*.37+.27*dir.y+.25*shape.y);
 }`
 const straw = `#version 300 es
@@ -433,7 +438,6 @@ ${cameraShader}
 out vec3 local, normal;
 out vec2 sampleNode;
 out float shade, distanceToEye;
-const vec2 lightDir=vec2(-.8,.6);
 void main(){
   ivec2 ij=ivec2(gl_VertexID%side,gl_VertexID/side);
   vec2 node=vec2(ij);
@@ -455,23 +459,26 @@ void main(){
   vec2 slope=.5*rise/baseline;
   normal=normalize(vec3(-slope+xy/R,1.));
   // Local horizon toward the sun plus a short ambient occlusion baseline.
-  vec2 ray=lightDir*max(baseline.x,baseline.y)/spacing;
+  float horizontal=max(.001,length(sun.xy));
+  vec2 ray=sun.xy/horizontal*max(baseline.x,baseline.y)/spacing;
   float horizon=0.,r=1.6;
   for(int i=0;i<13;i++){
     ivec2 near=ij+ivec2(round(r*ray));
     if(any(lessThan(near,ivec2(0)))||any(greaterThanEqual(near,ivec2(side))))break;
     vec2 delta=offset(vec2(near))-xy;
     float dist=length(delta);
-    horizon=max(horizon,(heightAt(near)-h)/dist-dist/(2.*R));
+    if(dist>0.)horizon=max(horizon,(heightAt(near)-h)/dist-dist/(2.*R));
     r*=1.53;
   }
   float cavity=(heightAt(ij+5*dx)+heightAt(ij-5*dx)-2.*h)/(5.*baseline.x)
               +(heightAt(ij+5*dy)+heightAt(ij-5*dy)-2.*h)/(5.*baseline.y);
-  shade=(1.-.75*smoothstep(.52,1.08,horizon))*(1.-.29*smoothstep(.1,2.4,cavity));
+  float slopeToSun=sun.z/horizontal;
+  shade=(1.-.75*smoothstep(slopeToSun-.29,slopeToSun+.27,horizon))*(1.-.29*smoothstep(.1,2.4,cavity));
 }`
 
 const paint = (colors: string) => `#version 300 es
 ${common}
+${atmosphere}
 in vec3 local, normal;
 in vec2 sampleNode;
 in float shade, distanceToEye;
@@ -497,7 +504,7 @@ void main(){
   float rootDepth=dot(props.rg,vec2(128.,128./255.));
   float wet=props.b;
   vec3 n=normalize(normal);
-  vec3 sun=normalize(vec3(-.8,.60,.81));
+  float altitude=dot(p,frame*sun);
   float stepSize=max(.001,max(length(dFdx(local)),length(dFdy(local))));
   vec4 rock=texture(beds,p);
   rock.z=min(1.,rock.z*2.);
@@ -562,7 +569,8 @@ void main(){
     n=normalize(n+amount*(.14*soil.xyz+.14*pebble.xyz+.18*dust.xyz*grainScale));
   }
   float diffuse=max(0.,dot(n,sun))*shade;
-  vec3 c=land*(vec3(.43,.48,.56)*(.65+.35*shade)+vec3(1.,.945,.84)*(.99*diffuse));
+  vec3 direct=cycle?sunlight(altitude):vec3(1.);
+  vec3 c=land*(vec3(.43,.48,.56)*(.65+.35*shade)+vec3(1.,.945,.84)*direct*(.99*diffuse));
   // Roll off sunlit snow without losing the contours of a ridge.
   vec3 excess=max(vec3(0.),c-.78);
   c-=excess*excess/(excess+.22);
@@ -588,12 +596,14 @@ void main(){
     }
     c=mix(c,blue*(.65+.35*shade),smoothstep(.1,.86,water));
   }
+  if(cycle)c*=illumination(altitude);
   if(grid||faults)c=lines(c,p,stepSize);
   if(tilt>0.){
     // Only the low part of a long orbital sight line lies in dense air.
     float haze=(1.-exp(-distanceToEye/38500.))*smoothstep(.15,1.28,tilt);
-    c=mix(c,vec3(.553,.716,.896),haze);
-    c=mix(c,vec3(.81,.878,.929),smoothstep(.82,.995,max(abs(sampleNode.x-.5),abs(sampleNode.y-.5))*2.));
+    vec3 air=cycle?atmosphere(0.,sun.z,dot(normalize(local),sun),0.):vec3(.81,.878,.929);
+    c=mix(c,air*vec3(.68,.82,.96),haze);
+    c=mix(c,air,smoothstep(.82,.995,max(abs(sampleNode.x-.5),abs(sampleNode.y-.5))*2.));
     float d=length((selected-p)*R)/max(.1,distanceToEye/(.86*max(viewport.x,viewport.y)));
     c=mix(c,vec3(.11,.088,.047),1.-smoothstep(2.,3.,abs(d-7.)));
     c=mix(c,vec3(1.,.79,.27),1.-smoothstep(1.,2.,abs(d-7.)));
@@ -603,15 +613,26 @@ void main(){
 
 const sky = `#version 300 es
 ${common}
+${atmosphere}
+${celestial}
 ${cameraShader}
 out vec4 color;
 void main(){
   float aim;
-  eye(aim);
+  vec3 camera=eye(aim);
   vec3 look=viewDir(gl_FragCoord.xy*2./viewport-1.,aim);
-  float daylight=pow(max(0.,dot(look,normalize(vec3(-.8,.60,.81)))),12.);
-  vec3 atmosphere=mix(vec3(.81,.878,.929),vec3(.16,.42,.734),smoothstep(-.08,.44,look.z));
-  color=vec4(atmosphere+daylight*.23,1.);
+  if(cycle){
+    float h=max(0.,look.z);
+    vec3 c=atmosphere(h,sun.z,dot(look,sun),camera.z);
+    float angle=length(look-sun);
+    c+=disc(angle,sun.z)+vec3(1.,.67,.32)*exp(-angle*18.)*smoothstep(-.05,.05,sun.z);
+    if(sun.z<-.055)c+=stars(frame*look,(1.-smoothstep(-.22,-.055,sun.z))*smoothstep(.0,.22,h));
+    color=vec4(c,1.);
+    return;
+  }
+  float glare=pow(max(0.,dot(look,sun)),12.);
+  vec3 sky=mix(vec3(.81,.878,.929),vec3(.16,.42,.734),smoothstep(-.08,.44,look.z));
+  color=vec4(sky+glare*.23,1.);
 }`
 
 export type CloseView = {
@@ -677,6 +698,9 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     gl.useProgram(program)
     const loc = (name: string) => gl.getUniformLocation(program, name)
     gl.uniformMatrix3fv(loc('frame'), false, view.frame)
+    gl.uniform1i(loc('cycle'), Number(!!view.sun))
+    gl.uniform3fv(loc('sun'), view.sun ?? [-.622, .466, .629])
+    if (view.spin) gl.uniform2fv(loc('spin'), view.spin)
     gl.uniform2f(loc('viewport'), gl.drawingBufferWidth, gl.drawingBufferHeight)
     gl.uniform1f(loc('span'), camera.span)
     gl.uniform1f(loc('inner'), innerFraction(camera.span))
