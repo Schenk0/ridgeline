@@ -41,6 +41,10 @@ Choose **M → History** to center the globe on the first human origin. Press pl
 
 The same slider is available under **Civilisation** in `dist/Planet.html`.
 
+## Inspect the boats
+
+Open `dist/Boats.html` after `pnpm build`, or visit `/boats.html` during development. Pick a container ship, tanker, car ferry or tugboat. Drag to orbit and scroll or pinch to zoom. **Fleet** shows the four models together at the same scale, with the hulls cut off at the waterline.
+
 ## Inspect a city
 
 Open `dist/Cities.html` after `pnpm build`, or visit `/cities.html` during development. The overhead map opens on the largest city. On seed **458**, follow the avenues from Himeles harbour across the river, inspect the hillside terraces in Susifan or open `/cities.html?city=558365` to see the four approaches to Meha. Drag to pan, scroll or pinch to zoom, and use the fit button to return to the city.

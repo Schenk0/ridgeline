@@ -1,0 +1,58 @@
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: #0c0e10;
+  color: #fafafa;
+  font: 14px system-ui, sans-serif;
+  --accent: #75e1ce;
+  --line: #ffffff21;
+}
+header, h1, nav, #controls { display: flex; align-items: center }
+header { padding: 14px 3vw; justify-content: space-between; border-bottom: 1px solid var(--line) }
+h1 { margin: 0; gap: 12px; font-size: 18px; letter-spacing: -.5px }
+h1 svg { width: 32px; color: var(--accent) }
+button {
+  background: none;
+  border: none;
+  color: #b6bcc2;
+  cursor: pointer;
+  font: 550 14px system-ui, sans-serif;
+  padding: 10px 16px;
+  touch-action: manipulation;
+}
+button:hover, button[aria-pressed=true] { background: #ffffff0b; color: white }
+button[aria-pressed=true] { color: var(--accent) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+main { position: relative; min-height: 0; background: radial-gradient(ellipse at 50% 45%, #232a30, #101317 80%) }
+main canvas { position: absolute; width: 100%; height: 100%; cursor: grab; touch-action: none }
+main canvas:active { cursor: grabbing }
+#info, #controls { position: absolute; bottom: 3vh }
+#info { left: 3vw; pointer-events: none }
+h2 { font-size: clamp(20px, 2.2vw, 36px); letter-spacing: -.04em; margin: 0 0 5px }
+span { color: #adb6bb; font-size: 13px; font-variant-numeric: tabular-nums }
+#controls { right: 3vw }
+#controls span { margin-right: 20px }
+#controls button { width: 42px; height: 42px; padding: 0; font-size: 21px; display: grid; place-items: center }
+#controls svg { width: 19px }
+footer { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line) }
+footer button { display: flex; align-items: center; flex-direction: column; min-width: 0; padding: 1vh 0 2vh; border-top: 2px solid transparent }
+footer button[aria-pressed=true] { border-color: currentColor }
+footer canvas { display: block; width: 100%; height: clamp(48px, 11vh, 130px); object-fit: contain }
+noscript { position: absolute; top: 35%; text-align: center; width: 100% }
+@media (max-width: 700px) {
+  h1 { font-size: 15px; gap: 6px }
+  h1 svg { width: 23px }
+  nav button { padding: 11px 8px; font-size: 13px }
+  footer button { font-size: clamp(10px, 3vw, 12px); padding-bottom: max(14px, env(safe-area-inset-bottom)) }
+  #controls span { display: none }
+  footer canvas { height: 8vh }
+}
+@media (max-height: 500px) {
+  header { padding-block: 0 }
+  h2 { font-size: 17px }
+  #controls span, footer canvas { display: none }
+  footer button { padding-block: 10px }
+}

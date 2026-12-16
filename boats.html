@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Boat room · Ridgeline</title>
+  <link rel="stylesheet" href="/src/boats.css" />
+</head>
+<body>
+  <header>
+    <h1><svg viewBox="0 0 34 22" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+      <path d="M1 19 13 3l6 8 4-5 10 13M11 19l5-6 5 6"/>
+    </svg>Boat room</h1>
+    <nav aria-label="View">
+      <button>3D</button><button>Side</button><button>Top</button><button>Fleet</button>
+    </nav>
+  </header>
+  <main>
+    <canvas tabindex="0" aria-label="Rotate with arrow keys. Zoom with plus and minus."></canvas>
+    <div id="info" aria-live="polite">
+      <h2></h2><span></span>
+    </div>
+    <div id="controls">
+      <span>Drag to orbit · Scroll to zoom</span>
+      <button aria-label="Zoom out">−</button>
+      <button aria-label="Zoom in">+</button>
+      <button aria-label="Reset view" title="Reset view">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M4 10a8 8 0 1 1 1 7M4 3v7h7"/>
+        </svg>
+      </button>
+    </div>
+  </main>
+  <footer aria-label="Choose model">
+    <button>Container ship</button><button>Tanker</button><button>Car ferry</button><button>Tugboat</button>
+  </footer>
+  <noscript>Enable JavaScript to inspect the four Ridgeline models in 3D.</noscript>
+  <script type="module" src="/src/boatRoom.ts"></script>
+</body>
+</html>

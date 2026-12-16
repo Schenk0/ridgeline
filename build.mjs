@@ -74,7 +74,7 @@ async function pack(template, script, css, license) {
 }
 
 const benchmark = process.argv.includes('--benchmark')
-async function standalone(template, entry, stylesheet, banner) {
+async function standalone(template, entry, stylesheet, { banner, packed, classic } = {}) {
   const bundle = await rolldown({
     input: entry,
     transform: { define: { __BENCHMARK__: String(benchmark) } },
@@ -90,7 +90,7 @@ async function standalone(template, entry, stylesheet, banner) {
       },
     }],
   })
-  const { output: [chunk] } = await bundle.generate({ format: 'es', minify: true, codeSplitting: false })
+  const { output: [chunk] } = await bundle.generate({ format: classic ? 'iife' : 'es', minify: true, codeSplitting: false })
   await bundle.close()
   const script = chunk.code
   if (!benchmark && Object.keys(chunk.modules).some(path => path.endsWith('/scripts/guide.ts') && chunk.modules[path].renderedLength)) {
@@ -104,12 +104,12 @@ async function standalone(template, entry, stylesheet, banner) {
     .replace(`<link rel="stylesheet" href="/${stylesheet}" />`, () => `<style>${css}</style>`)
     .replace(
       `<script type="module" src="/${entry}"></script>`,
-      () => '<script type="module">' + (banner ? '/* gl-matrix\n' + banner + ' */' : '') + script + '</script>',
+      () => (classic ? '<script>' : '<script type="module">') + (banner ? '/* gl-matrix\n' + banner + ' */' : '') + script + '</script>',
     )
   if (/<link (?!rel="icon" href="data:image\/svg\+xml,)|<script [^>]*src=/.test(html)) {
     throw Error(`Expected a standalone HTML file for ${entry}`)
   }
-  return banner && !benchmark ? pack(template, script, css, banner) : html
+  return packed && !benchmark ? pack(template, script, css, banner) : html
 }
 
 async function writeStandalone(path, html) {
@@ -123,7 +123,7 @@ const license = await readFile('node_modules/gl-matrix/LICENSE.md', 'utf8')
 const favicon = await readFile('src/favicon.svg', 'utf8')
 const game = (await readFile('index.html', 'utf8'))
   .replace('href="/src/favicon.svg"', `href="data:image/svg+xml,${encodeURIComponent(favicon)}"`)
-const html = await standalone(game, 'src/main.ts', 'src/style.css', license)
+const html = await standalone(game, 'src/main.ts', 'src/style.css', { banner: license, packed: true })
 const bytes = Buffer.byteLength(html)
 if (benchmark) {
   await mkdir('dist', { recursive: true })
@@ -163,3 +163,7 @@ const planet = await readFile('planet.html', 'utf8')
 await writeStandalone('dist/Planet.html', await standalone(planet, 'src/planet.ts', 'src/planet.css'))
 const cities = await readFile('cities.html', 'utf8')
 await writeStandalone('dist/Cities.html', await standalone(cities, 'src/cities.ts', 'src/cities.css'))
+const boats = await readFile('boats.html', 'utf8')
+// Keep the room usable on hosts that only allow inline classic scripts.
+const room = await standalone(boats, 'src/boatRoom.ts', 'src/boats.css', { banner: license, classic: true })
+await writeStandalone('dist/Boats.html', room)

@@ -1,3 +1,4 @@
+import { compileProgram, geometry } from './mesh.ts'
 import { freight, vehicleVert, vehicleFrag } from './freight.ts'
 import { runwayNumber } from './airports.ts'
 import { airportBuildings } from './airportBuildings.ts'
@@ -126,19 +127,7 @@ function terrainGrid(gl: WebGL2RenderingContext, factor: number) {
 
 export function renderer(gl: WebGL2RenderingContext) {
   function program(vertex: string, fragment: string) {
-    const p = gl.createProgram()!
-    for (const [type, src] of [
-      [gl.VERTEX_SHADER, vertex],
-      [gl.FRAGMENT_SHADER, fragment],
-    ] as const) {
-      const s = gl.createShader(type)!
-      gl.shaderSource(s, src)
-      gl.compileShader(s)
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)!)
-      gl.attachShader(p, s)
-    }
-    gl.linkProgram(p)
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p)!)
+    const p = compileProgram(gl, vertex, fragment)
     gl.useProgram(p)
     gl.uniform1i(gl.getUniformLocation(p, 'districtMap'), 16)
     return {
@@ -184,21 +173,6 @@ export function renderer(gl: WebGL2RenderingContext) {
       mirrorLevel: gl.getUniformLocation(p, 'mirrorLevel'),
     }
   }
-  function geometry(vertices: Float32Array, attributes: number) {
-    const vao = gl.createVertexArray()
-    gl.bindVertexArray(vao)
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
-    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
-    for (let j = 0; j < attributes; j++) {
-      gl.enableVertexAttribArray(j)
-      gl.vertexAttribPointer(j, 3, gl.FLOAT, false, attributes * 12, j * 12)
-    }
-    const count = vertices.length / (attributes * 3)
-    return (first = 0, size = count - first, instances = 1) => {
-      gl.bindVertexArray(vao)
-      gl.drawArraysInstanced(gl.TRIANGLES, first, size, instances)
-    }
-  }
   const sky = program(shader.skyVert, shader.skyFrag)
   const lights = program(shader.skyVert, shader.lightsFrag)
   // The reflection has one third the linear resolution. Keep each patch's
@@ -218,7 +192,7 @@ export function renderer(gl: WebGL2RenderingContext) {
   const fir = program(shader.firVert, shader.firFrag)
   const houses = program(shader.houseVert, shader.houseFrag)
   const vehicles = program(vehicleVert, vehicleFrag)
-  const drawFreight = freight(gl)
+  const drawFreight = freight(gl, vehicles.p)
   const plots = gl.createVertexArray()
   const lots = gl.createBuffer()
   gl.bindVertexArray(plots)
@@ -296,9 +270,9 @@ export function renderer(gl: WebGL2RenderingContext) {
   function airframe(kind: Flight['kind']) {
     const { vertices, hinges, firstBlade } = aircraft(kind)
     const bladeVertices = vertices.length / 9 - firstBlade
-    const drawBody = geometry(new Float32Array(vertices), 3)
+    const drawBody = geometry(gl, vertices)
     const parts = hinges.map(({ pivot, axis, surface, vertices }) => ({
-      draw: geometry(new Float32Array(vertices), 3),
+      draw: geometry(gl, vertices),
       pivot,
       axis,
       surface,
@@ -348,7 +322,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       draw,
       corners,
       fromSeat: vec3.negate(vec3.create(), pilotSeat[kind]),
-      drawCockpit: geometry(new Float32Array(cockpit(kind)), 3),
+      drawCockpit: geometry(gl, cockpit(kind)),
     }
   }
   const jetId = { cub: 0, raptor: 1, blackbird: 2, spirit: 3 }
