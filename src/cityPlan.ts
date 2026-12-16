@@ -1,3 +1,5 @@
+import { cityMesh } from './cityMesh.ts'
+import { frontier } from './migration.ts'
 import type { Town } from './civilisation.ts'
 import { clamp, hash, noise, smooth } from './noise.ts'
 import type { Point } from './roads.ts'
@@ -20,8 +22,15 @@ type Site = Point & {
   phase: number
 }
 type Survey = (x: number, z: number) => { h: number; water: number }
-type Junction = Point & { h: number; wet: boolean; blocked: boolean; links: Street[] }
-type Street = { a: Junction; b: Junction; avenue: boolean; across: boolean }
+export type Junction = Point & {
+  id: number
+  density: number
+  h: number
+  wet: boolean
+  blocked: boolean
+  links: Street[]
+}
+type Street = { a: Junction; b: Junction; avenue: boolean; length: number }
 export type Block = Point & {
   corners: Junction[]
   key: number
@@ -84,16 +93,11 @@ function collapseZones(blocks: Parcel[], hospital?: Parcel) {
 // each street must agree. Keep the avenues and normally require at least
 // two exits. These are lower bounds, so opening every still-possible exit
 // is always a solution and we never need a random restart.
-function collapseStreets(
-  nodes: Map<number, Junction>,
-  sites: Map<number, Parcel>,
-  width: number,
-  phase: number,
-) {
+function collapseStreets(nodes: Junction[], phase: number) {
   type Tile = { node: Junction; choices: Street[][]; density: number; key: number }
   const tiles = new Map<Junction, Tile>()
-  // Four directions give at most sixteen exit masks.
-  const buckets = Array.from({ length: 16 }, () => new Set<Tile>())
+  const degree = nodes.reduce((max, a) => Math.max(max, a.links.length), 0)
+  const buckets = Array.from({ length: 1 << degree }, () => new Set<Tile>())
   const pending = new Set<Tile>()
   function restrict(tile: Tile, choices: Street[][]) {
     buckets[tile.choices.length].delete(tile)
@@ -101,12 +105,10 @@ function collapseStreets(
     if (choices.length > 1) buckets[choices.length].add(tile)
     pending.add(tile)
   }
-  for (const [id, node] of nodes) {
+  for (const node of nodes) {
     if (!node.links.length) continue
-    const key = hash(id, 71, phase)
-    const density = Math.max(
-      ...[id, id - 1, id - width, id - width - 1].map((k) => sites.get(k)?.density ?? 0),
-    )
+    const key = hash(node.id, 71, phase)
+    const density = node.density
     const minimum = density < 0.5 && key % 7 === 0 ? 1 : Math.min(2, node.links.length)
     const options: Street[][] = []
     for (let mask = 1; mask < 1 << node.links.length; mask++) {
@@ -136,26 +138,142 @@ function collapseStreets(
     const tile = bucket.values().next().value!
     const { choices, density, key } = tile
     const chosen = choose(choices, key, (exits) => {
-      if (exits.length === 4) return 0.4 + 28 * density ** 3
+      if (exits.length > 4) return 0.2 * density + 0.01
+      if (exits.length === 4) return 0.4 + 20 * density ** 3
       if (exits.length === 3) return 1 + 2 * density
       if (exits.length === 1) return 0.55
       // Prefer long continuous streets to alternating right-angle turns.
-      return exits[0].across === exits[1].across ? 4 - 3 * density : 0.42
+      const a = opposite(exits[0], tile.node),
+        b = opposite(exits[1], tile.node)
+      const cosine =
+        ((a.x - tile.node.x) * (b.x - tile.node.x) + (a.z - tile.node.z) * (b.z - tile.node.z)) /
+        (exits[0].length * exits[1].length)
+      return cosine < -0.8 ? 4 - 3 * density : 0.42
     })
     restrict(tile, [chosen])
   }
   for (const tile of tiles.values()) tile.node.links = tile.choices[0]
 }
 
+function opposite(l: Street, a: Junction) {
+  return l.a === a ? l.b : l.a
+}
+
+export function nearestJunction(p: Point, nodes: Junction[], reach = Infinity) {
+  let gate: Junction | undefined,
+    best = reach ** 2
+  for (const a of nodes) {
+    const d = (a.x - p.x) ** 2 + (a.z - p.z) ** 2
+    if (d < best) {
+      best = d
+      gate = a
+    }
+  }
+  return gate
+}
+
+// Widen a connected run of existing streets from an entrance to the
+// first avenue. Trucks follow these junctions without laying extra asphalt.
+export function feed(gate: Junction) {
+  const queue = [gate]
+  const parent = new Map<Junction, Junction>()
+  for (const a of queue) {
+    if (a.links.some((l) => l.avenue)) {
+      const path: Junction[] = []
+      for (let b = a; b !== gate;) {
+        path.push(b)
+        const prev = parent.get(b)!
+        b.links.find((l) => l.a === prev || l.b === prev)!.avenue = true
+        b = prev
+      }
+      return path.reverse()
+    }
+    for (const l of a.links) {
+      const b = opposite(l, a)
+      if (b === gate || parent.has(b)) continue
+      parent.set(b, a)
+      queue.push(b)
+    }
+  }
+  return []
+}
+
+function connected(nodes: Junction[]) {
+  const seen = new Set<Junction>()
+  let largest: Junction[] = []
+  for (const start of nodes) {
+    if (!start.links.length || seen.has(start)) continue
+    const group = [start]
+    seen.add(start)
+    for (const a of group)
+      for (const l of a.links) {
+        const b = opposite(l, a)
+        if (!seen.has(b)) {
+          seen.add(b)
+          group.push(b)
+        }
+      }
+    if (group.length > largest.length) largest = group
+  }
+  return largest
+}
+
+// Trace several through streets between opposite edges of the settlement.
+// Offset their endpoints so they serve different neighbourhoods. A turn
+// costs a little extra, and nearby routes can share a stretch of avenue.
+function avenues(nodes: Junction[], site: Site, c: number, s: number) {
+  const group = connected(nodes)
+  if (!group.length) return
+  const r = site.radius
+  const count = Math.max(1, Math.round(r / 410))
+  for (let axis = 0; axis < 2; axis++) {
+    for (let i = 0; i < count; i++) {
+      const end = (sign: number) => {
+        const offset = r * (1.64 * ((i + 0.5) / count - 0.5) + 0.13 * sign * noise(i, axis, 1.7, site.phase))
+        return nearestJunction(
+          { x: site.x + sign * r * c - offset * s, z: site.z + sign * r * s + offset * c },
+          group,
+        )!
+      }
+      const start = end(-1),
+        goal = end(1)
+      const prev: Street[] = []
+      const { offer, take, distance } = frontier(nodes.length)
+      offer(start.id, 0)
+      for (let k = take(); k >= 0 && k !== goal.id; k = take()) {
+        const a = nodes[k],
+          last = prev[k]
+        const from = last && opposite(last, a)
+        for (const l of a.links) {
+          const b = opposite(l, a)
+          const bend = from
+            ? 1 - ((a.x - from.x) * (b.x - a.x) + (a.z - from.z) * (b.z - a.z)) / (last.length * l.length)
+            : 0
+          if (
+            offer(b.id, distance[k] + l.length * (l.avenue ? 0.86 : 1) + 86 * bend + Math.abs(a.h - b.h) * 2)
+          )
+            prev[b.id] = l
+        }
+      }
+      for (let a = goal; a !== start;) {
+        const l = prev[a.id]
+        l.avenue = true
+        a = opposite(l, a)
+      }
+    }
+    const turn = -s
+    s = c
+    c = turn
+  }
+}
+
 // Plan a whole settlement once, independent of the order terrain pages arrive.
-// The common origin joins the regional road survey. On hills the grid turns
-// along the contour, leaving the steepest cross streets unbuilt.
 export function cityPlan(
   site: Site,
   sample: Survey,
   blocked: (x: number, z: number) => boolean,
   corridor: (x: number, z: number) => number,
-): { streets: Street[]; blocks: Block[]; hub?: Point } {
+): { streets: Street[]; blocks: Block[]; junctions: Junction[] } {
   const { town, phase, radius } = site
   const elevation = (u: number, v: number) =>
     sample(site.x + site.c * u - site.s * v, site.z + site.s * u + site.c * v).h
@@ -164,165 +282,175 @@ export function cityPlan(
   const turn = Math.hypot(dx, dz) > 14 ? Math.atan2(-dx, dz) : 0
   const c = site.c * Math.cos(turn) - site.s * Math.sin(turn)
   const s = site.s * Math.cos(turn) + site.c * Math.sin(turn)
-  const reach = Math.ceil((1.25 * radius) / 100) + 2,
-    width = 2 * reach + 1
-  // Every survey line is straight. Vary block lengths once per row
-  // or column and keep the regional junction at the origin.
-  const spacing = 4 + ((phase >> 6) & 3)
-  function surveyAxis(base: number, salt: number) {
-    const positions = new Int32Array(width)
-    for (let n = 1; n <= reach; n++)
-      for (const sign of [-1, 1]) {
-        const k = reach + sign * n
-        positions[k] = positions[k - sign] + sign * (base + (hash(sign * n, salt, phase) % 33))
-      }
-    return positions
-  }
-  const east = surveyAxis(105, 1),
-    south = surveyAxis(86, 2)
-  const nodes = new Map<number, Junction>()
-  function junction(i: number, j: number) {
-    const id = i + j * width
-    const saved = nodes.get(id)
-    if (saved) return saved
-    const u = east[i + reach],
-      v = south[j + reach]
+  const mesh = cityMesh(1.24 * radius, phase)
+  const nodes: Junction[] = []
+  const surveyed: Junction[] = []
+  function junction(i: number) {
+    if (surveyed[i]) return surveyed[i]
+    const { x: u, z: v } = mesh.vertices[i]
     const x = site.x + c * u - s * v,
       z = site.z + s * u + c * v
     const { h, water } = sample(x, z)
-    const node: Junction = { x, z, h: Math.max(h, water), wet: h <= water, blocked: blocked(x, z), links: [] }
-    nodes.set(id, node)
-    return node
+    const a: Junction = {
+      id: nodes.length,
+      x,
+      z,
+      h: Math.max(h, water),
+      wet: h <= water,
+      blocked: blocked(x, z),
+      density: 0,
+      links: [],
+    }
+    nodes.push(a)
+    surveyed[i] = a
+    return a
   }
-  const sites = new Map<number, Parcel>()
+  const sites: Parcel[] = []
   const tier = smooth(9000, 230000, town.population)
   const freight = clamp(Math.log1p(town.traffic) / 9)
-  for (let j = -reach; j < reach; j++)
-    for (let i = -reach; i < reach; i++) {
-      const u = (east[reach + i] + east[reach + i + 1]) / 2,
-        v = (south[reach + j] + south[reach + j + 1]) / 2
-      const r = Math.hypot(u, v) / radius
-      if (r > 1.24) continue
-      const a = junction(i, j),
-        b = junction(i + 1, j),
-        d = junction(i, j + 1),
-        e = junction(i + 1, j + 1)
-      const x = (a.x + b.x + d.x + e.x) / 4,
-        z = (a.z + b.z + d.z + e.z) / 4
-      if (blocked(x, z)) continue
-      const { h, water } = sample(x, z)
-      if (h < water + 2.5) continue
-      const corners = [a, b, e, d]
-      const slope = Math.max(...corners.map((p) => Math.abs(h - p.h))) / 78
-      if (slope > 0.26) continue
-      const access = corridor(x, z)
-      const distance = r + 0.26 * noise(u, v, 570, phase) * r + slope * 0.58 - (access < 120 ? 0.12 : 0)
-      if (distance > 1) continue
-      const main = !(i % spacing && (i + 1) % spacing && j % spacing && (j + 1) % spacing)
-      const district = noise(v, u, 620, phase)
-      const density =
-        clamp(1 - smooth(0.08, 1, distance) + (main ? 0.06 : 0) + 0.1 * freight - 0.32 * district) *
-        (0.25 + 0.75 * smooth(250, 11000, town.population))
-      const shore = corners.some((p) => p.wet) || h - water < 6
-      const works = town.mine || town.industry || town.port
-      const weights = {
-        Houses: density < 0.88 ? 2.2 * (1 - density) : 0,
-        Apartments: 0.16 + density,
-        'High-rise': density > 0.57 && slope < 0.1 ? tier * density ** 5 * (main ? 2 : 0.7) : 0,
-        Industry: works && (access < 185 || shore || district > 0.24) && r > 0.18 ? 1.5 + 2 * freight : 0,
-        Park: 0.09 + slope + (shore ? 0.17 : 0),
-        Waterfront: shore ? 4 : 0,
-        Hospital: 0,
-      }
-      const key = hash(i, j, phase)
-      const parcel: Parcel = {
-        x,
-        z,
-        corners,
-        key,
-        density,
-        weights,
-        neighbors: [],
-        zone: 'Park',
-        options: zones.filter((z) => weights[z] > 0),
-        level: Math.max(water + 3, 3 * Math.round(h / 3)),
-      }
-      sites.set(i + j * width, parcel)
-    }
+  for (const [i, face] of mesh.blocks.entries()) {
+    const u = face.reduce((sum, k) => sum + mesh.vertices[k].x, 0) / 4,
+      v = face.reduce((sum, k) => sum + mesh.vertices[k].z, 0) / 4
+    const r = Math.hypot(u, v) / radius
+    if (r > 1.24) continue
+    const x = site.x + c * u - s * v,
+      z = site.z + s * u + c * v
+    if (blocked(x, z)) continue
+    const { h, water } = sample(x, z)
+    if (h < water + 2.5) continue
+    const corners = face.map(junction)
+    const slope = Math.max(...corners.map((p) => Math.abs(h - p.h))) / 78
+    if (slope > 0.26) continue
+    const access = corridor(x, z)
+    const distance = r + 0.26 * noise(u, v, 570, phase) * r + slope * 0.58 - (access < 120 ? 0.12 : 0)
+    if (distance > 1) continue
 
-  // Survey shared block edges once. Only an avenue may skip a wet junction,
-  // and it has to land on another dry, developable bank.
-  function connect(a: Junction, b: Junction, avenue: boolean, across: boolean) {
+    const district = noise(v, u, 620, phase)
+    const density =
+      clamp(1 - smooth(0.08, 1, distance) + 0.1 * freight - 0.32 * district) *
+      (0.25 + 0.75 * smooth(250, 11000, town.population))
+    const shore = corners.some((p) => p.wet) || h - water < 6
+    const works = town.mine || town.industry || town.port
+    const weights = {
+      Houses: density < 0.88 ? 2.2 * (1 - density) : 0,
+      Apartments: 0.16 + density,
+      'High-rise': density > 0.57 && slope < 0.1 ? tier * density ** 5 : 0,
+      Industry: works && (access < 185 || shore || district > 0.24) && r > 0.18 ? 1.5 + 2 * freight : 0,
+      Park: 0.09 + slope + (shore ? 0.17 : 0),
+      Waterfront: shore ? 4 : 0,
+      Hospital: 0,
+    }
+    const key = hash(i, 23, phase)
+    const parcel: Parcel = {
+      x,
+      z,
+      corners,
+      key,
+      density,
+      weights,
+      neighbors: [],
+      zone: 'Park',
+      options: zones.filter((z) => weights[z] > 0),
+      level: Math.max(water + 3, 3 * Math.round(h / 3)),
+    }
+    sites.push(parcel)
+    for (const a of corners) a.density = Math.max(a.density, density)
+  }
+
+  function connect(a: Junction, b: Junction, bridge = false) {
     if (a.blocked || b.blocked || a.wet || b.wet) return
-    const run = Math.hypot(b.x - a.x, b.z - a.z)
-    if (Math.abs(a.h - b.h) > run * 0.16) return
+    const length = Math.hypot(b.x - a.x, b.z - a.z)
+    if (Math.abs(a.h - b.h) > length * 0.16) return
     const x = (a.x + b.x) / 2,
       z = (a.z + b.z) / 2
     const { h, water } = sample(x, z)
-    if (blocked(x, z) || (!avenue && h <= water) || Math.abs(Math.max(h, water) - (a.h + b.h) / 2) > 12)
-      return
-    const street = { a, b, avenue, across }
-    a.links.push(street)
-    b.links.push(street)
+    const wet = h <= water
+    if (blocked(x, z) || bridge !== wet || Math.abs(Math.max(h, water) - (a.h + b.h) / 2) > 12) return
+    const edge = { a, b, length, avenue: bridge }
+    a.links.push(edge)
+    b.links.push(edge)
+    return edge
   }
-  for (const [id, a] of nodes) {
-    const j = Math.round(id / width),
-      i = id - j * width
-    for (const step of [1, width]) {
-      const side = step === 1 ? width : 1
-      const avenue = (step === 1 ? j : i) % spacing === 0
-      const developed = (k: number) => sites.has(k) || sites.has(k - side)
-      let end = id + step
-      let b = nodes.get(end)
-      if (avenue && b?.wet && !b.blocked) {
-        for (let skip = 0; skip < 2 && b?.wet && !b.blocked; skip++) {
-          end += step
-          b = nodes.get(end)
+  const owners = new Map<number, Parcel>()
+  const shore = new Set<Junction>()
+  for (const parcel of sites) {
+    parcel.corners.forEach((a, i) => {
+      const b = parcel.corners[(i + 1) % 4]
+      const key = Math.min(a.id, b.id) * nodes.length + Math.max(a.id, b.id)
+      const neighbor = owners.get(key)
+      if (neighbor) {
+        parcel.neighbors.push(neighbor)
+        neighbor.neighbors.push(parcel)
+        owners.delete(key)
+      } else {
+        owners.set(key, parcel)
+        if (a.wet !== b.wet) shore.add(a.wet ? b : a)
+        else if (!a.wet && !connect(a, b)) {
+          const q = sample((a.x + b.x) / 2, (a.z + b.z) / 2)
+          if (q.h <= q.water) {
+            shore.add(a)
+            shore.add(b)
+          }
         }
-        // A river can consume the whole intervening plot. In that case
-        // require frontage behind each landing instead of over the water.
-        if (!developed(id - step) || !developed(end)) continue
-      } else if (!developed(id)) continue
-      if (b) connect(a, b, avenue, step === 1)
-    }
-  }
-  collapseStreets(nodes, sites, width, phase)
-  let hub = nodes.get(0)
-  if (!hub?.links.length) {
-    let best = Infinity
-    for (const a of nodes.values()) {
-      const d = (a.x - site.x) ** 2 + (a.z - site.z) ** 2
-      if (a.links.length && d < best) {
-        best = d
-        hub = a
       }
-    }
+    })
   }
-  const reached = new Set(hub?.links.length ? [hub] : [])
-  const streets = new Set<Street>()
-  for (const a of reached)
-    for (const street of a.links) {
-      streets.add(street)
-      reached.add(street.a)
-      reached.add(street.b)
+  // A wide river can remove an entire row of blocks, leaving dry
+  // corners on both sides. Include the exposed edges of that gap.
+  for (const key of owners.keys()) {
+    shore.add(nodes[Math.floor(key / nodes.length)])
+    shore.add(nodes[key % nodes.length])
+  }
+  // Prefer short spans between developed banks. Reject pairs running
+  // along a shore or sharing a landing with an existing crossing.
+  const banks = [...shore].filter((a) => a.links.length)
+  const spans: { a: Junction; b: Junction; length: number }[] = []
+  for (const [i, a] of banks.entries())
+    for (let j = 0; j < i; j++) {
+      const b = banks[j]
+      const length = Math.hypot(a.x - b.x, a.z - b.z)
+      if (length < 345) spans.push({ a, b, length })
     }
-  for (const node of nodes.values()) if (!reached.has(node)) node.links = []
+  function facesBank(a: Junction, b: Junction, length: number) {
+    return a.links.every((l) => {
+      const q = opposite(l, a)
+      return (q.x - a.x) * (b.x - a.x) + (q.z - a.z) * (b.z - a.z) < 0.7 * length * l.length
+    })
+  }
+  const bridges: Street[] = []
+  for (const { a, b, length } of spans.sort((u, v) => u.length - v.length)) {
+    if (bridges.some((l) => Math.hypot(l.a.x + l.b.x - a.x - b.x, l.a.z + l.b.z - a.z - b.z) < 920)) continue
+    if (!facesBank(a, b, length) || !facesBank(b, a, length)) continue
+    if (
+      blocked((3 * a.x + b.x) / 4, (3 * a.z + b.z) / 4) ||
+      blocked((a.x + 3 * b.x) / 4, (a.z + 3 * b.z) / 4)
+    )
+      continue
+    const span = connect(a, b, true)
+    if (span) bridges.push(span)
+  }
+  avenues(nodes, site, c, s)
+  collapseStreets(nodes, phase)
+  const reached = new Set(connected(nodes))
+  const streets = new Set<Street>()
+  for (const a of nodes) {
+    if (!reached.has(a)) a.links = []
+    else for (const l of a.links) streets.add(l)
+  }
   const blocks: Parcel[] = []
   let hospital: Parcel | undefined,
     best = Infinity
-  for (const [id, b] of sites) {
+  for (const b of sites) {
     const frontage = b.corners.flatMap((a) =>
       a.links.filter((l) => streets.has(l) && l.a === a && b.corners.includes(l.b)),
     )
     if (!frontage.length) continue
+    const main = frontage.some((l) => l.avenue)
+    b.weights['High-rise'] *= main ? 2 : 0.7
     blocks.push(b)
-    for (const step of [1, -1, width, -width]) {
-      const neighbor = sites.get(id + step)
-      if (neighbor) b.neighbors.push(neighbor)
-    }
     if (
       town.population < 5500 ||
-      !frontage.some((l) => l.avenue) ||
+      !main ||
       corridor(b.x, b.z) < 52 ||
       b.corners.some((p) => p.blocked || p.wet || Math.abs(p.h - b.level) > 8)
     )
@@ -336,7 +464,7 @@ export function cityPlan(
   const served = new Set(blocks)
   for (const b of blocks) b.neighbors = b.neighbors.filter((n) => served.has(n))
   collapseZones(blocks, hospital)
-  return { streets: [...streets], blocks, hub: streets.size ? hub : undefined }
+  return { streets: [...streets], blocks, junctions: [...reached] }
 }
 
 // Subdivide the street frontage. Perimeter buildings leave a shared
@@ -346,43 +474,53 @@ export function lots(
   population: number,
   build: (x: number, z: number, a: number, d: number, c: number, s: number, h: number, style: number) => void,
 ) {
-  const {
-    zone,
-    density,
-    corners: [p, q, r, t],
-  } = b
+  const { zone, density, corners } = b
   if (zone === 'Park') return
-  const width = Math.hypot(q.x - p.x, q.z - p.z),
-    depth = Math.hypot(t.x - p.x, t.z - p.z)
-  const c = (q.x - p.x) / width,
-    s = (q.z - p.z) / width
-  if (zone === 'Hospital') {
-    for (const side of [-1, 1])
-      for (const k of [-1, 0, 1])
-        build(b.x + side * 22 * c - k * 18 * s, b.z + side * 22 * s + k * 18 * c, 9, 9, c, s, 14, 4.91)
-    build(b.x, b.z, 13, 10, c, s, 22, 4.99)
-    return
-  }
   const mill = zone === 'Industry',
     house = zone === 'Houses',
     towers = zone === 'High-rise'
-  const frontage = (a: Junction, b: Junction) => a.links.some((l) => l.a === a && l.b === b)
-  const north = frontage(p, q),
-    south = frontage(t, r),
-    west = frontage(p, t),
-    east = frontage(q, r)
-  const nx = mill || towers ? 3 : house && width > 125 ? 5 : 4
-  const nz = mill || towers || (house && b.key % 3 === 0) ? 2 : 3
-  for (let j = 0; j < nz; j++)
-    for (let i = 0; i < nx; i++) {
-      // Keep rear gardens where the solver has joined two blocks.
-      if (!((north && !j) || (south && j === nz - 1) || (west && !i) || (east && i === nx - 1))) continue
+  const placed: (Point & { radius: number })[] = []
+  function fits(x: number, z: number, a: number, d: number, c: number, s: number) {
+    for (const side of [-1, 1])
+      for (const end of [-1, 1]) {
+        if (!contains(b, x + side * a * c - end * d * s, z + side * a * s + end * d * c)) return false
+      }
+    return true
+  }
+  for (const [j, p] of corners.entries()) {
+    const q = corners[(j + 1) % 4]
+    const road = p.links.find((l) => opposite(l, p) === q)
+    if (!road) continue
+    const c = (q.x - p.x) / road.length,
+      s = (q.z - p.z) / road.length
+    if (zone === 'Hospital') {
+      build(b.x, b.z, 13, 10, c, s, 22, 4.99)
+      for (const side of [-1, 1])
+        for (const k of [-1, 0, 1]) {
+          const x = b.x + side * 23 * c - k * 19 * s,
+            z = b.z + side * 23 * s + k * 19 * c
+          if (fits(x, z, 11, 11, c, s)) build(x, z, 9, 9, c, s, 14, 4.91)
+        }
+      return
+    }
+    // Lots along this face are already separated by their frontage.
+    const otherFaces = placed.length
+    const count = Math.max(1, Math.floor((road.length - 12) / (house ? 20 : mill || towers ? 29 : 24)))
+    for (let i = 0; i < count; i++) {
       const key = hash(i, j, b.key)
       if ((key & 255) / 256 > (house ? 0.47 + 0.52 * density : zone === 'Waterfront' ? 0.61 : 0.97)) continue
-      const u = 0.09 + (0.82 * (i + 0.5)) / nx + (house ? (((key >> 12) & 3) - 1.5) * 0.006 : 0)
-      const v = 0.1 + (0.8 * (j + 0.5)) / nz + (house ? (((key >> 14) & 3) - 1.5) * 0.014 : 0)
-      const x = p.x + c * u * width - s * v * depth,
-        z = p.z + s * u * width + c * v * depth
+      const a = (house ? 5 : 8) + ((key >> 8) & 3),
+        d = (house ? 6 : 9) + ((key >> 10) & 3)
+      const u = 6 + ((road.length - 12) * (i + 0.5)) / count,
+        v = d + (road.avenue ? 11 : 6) + (house ? (key >> 12) & 3 : 0)
+      const x = p.x + c * u - s * v,
+        z = p.z + s * u + c * v
+      const radius = Math.hypot(a, d)
+      if (
+        !fits(x, z, a + 3, d + 3, c, s) ||
+        placed.some((l, k) => k < otherFaces && (l.x - x) ** 2 + (l.z - z) ** 2 < (l.radius + radius) ** 2)
+      )
+        continue
       const variation = (key >>> 16) / 65536
       // Keep an open strip along the water for public access.
       if (
@@ -399,8 +537,8 @@ export function lots(
             ? 5 + 5 * variation
             : 8 + 9 * density + 12 * variation
       const style = (mill ? 3 : house ? 0 : tower ? 2 : 1) + variation
-      const a = Math.min(12, (width * 0.35) / nx, house ? 5 + ((key >> 8) & 3) : 9 + ((key >> 8) & 3))
-      const d = Math.min(12, (depth * 0.34) / nz, house ? 6 + ((key >> 10) & 3) : 9 + ((key >> 10) & 3))
+      placed.push({ x, z, radius })
       build(x, z, a, d, c, s, height, style)
     }
+  }
 }
