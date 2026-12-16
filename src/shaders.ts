@@ -455,7 +455,8 @@ vec4 strataAt(vec3 p,vec3 w,mat2 r){
 }
 in vec3 reliefSlope;
 in float depth;
-uniform sampler2D reflection;
+uniform highp sampler2DArray reflection;
+uniform float mirrorLevel;
 uniform float elapsed;
 uniform bool splash;
 uniform vec2 viewport;
@@ -699,7 +700,7 @@ vec3 sediment(float bars,float grit,float sand,float marsh){
   shingle=mix(shingle,vec3(.73,.649,.494),sand);
   return mix(shingle,vec3(.297,.288,.17),marsh*.84)*(.77+.46*grit);
 }
-vec3 waterColor(float waterDepth, float range){
+vec3 waterColor(float waterDepth,float range,float surfaceLevel){
   if(range>=9900.)return fog(vec3(.072,.157,.216),pos);
   vec3 ray=normalize(pos-eye);
   vec2 p=pos.xz+origin;
@@ -767,7 +768,13 @@ vec3 waterColor(float waterDepth, float range){
   vec2 screen=gl_FragCoord.xy/viewport;
   vec2 offset=.5+.5*projected.xy/max(.2,projected.w)-screen;
   vec2 reflected=screen+clamp(offset,vec2(-.084),vec2(.084))*(.55-.48*shallows);
-  vec3 refl=texture(reflection,reflected).rgb;
+  // A river under the camera can be far above the sea in view. Fade
+  // its mirrored banks out as the water leaves that plane, keeping sky
+  // and wave distortion continuous. The land layer clears to transparent.
+  vec3 sky=texture(reflection,vec3(reflected,0.)).rgb;
+  vec4 land=texture(reflection,vec3(reflected,1.));
+  float weight=1.-smoothstep(1.,5.,abs(surfaceLevel-mirrorLevel));
+  vec3 refl=sky*(1.-weight*land.a)+weight*land.rgb;
   c=mix(fog(c,pos),refl,fresnel*(1.-smoothstep(3300.,7800.,range)));
   float glint=max(0.,dot(bounce,sun));
   c+=sunlight(sun.y)*vec3(.99,.88,.69)*light*(.77*pow(glint,470.)+.09*pow(glint,49.));
@@ -839,7 +846,7 @@ void main(){
       float light=mix(.66+.34*t.b,1.,smoothstep(7600.,9900.,range));
       water=fog(iceColor(q,cover)*light,pos);
     }else{
-      water=waterColor(waterDepth,range);
+      water=waterColor(waterDepth,range,surfaceLevel);
       // At walking height keep the actual lit bed visible through thin water.
       transmission=contact*(1.-smoothstep(.0,.54,waterDepth));
     }
