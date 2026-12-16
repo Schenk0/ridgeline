@@ -6,7 +6,7 @@ Ridgeline is a browser flight simulator with a procedurally generated world. Fol
 
 ## Run locally
 
-Use Node.js 24, pnpm 11 and a browser with WebGL 2 and hardware acceleration enabled.
+Use Node.js 24, pnpm 11 and a current browser with WebGL 2 and hardware acceleration enabled.
 
 ```sh
 git clone https://github.com/Schenk0/ridgeline.git
@@ -15,27 +15,23 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **`dist/Ridgeline.html`** directly in your browser. The file includes the simulator, shaders and sound. It needs no server, map downloads or API keys.
+Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **`dist/Ridgeline.html`** directly in your browser. The file includes the simulator, shaders and sound. It needs no server, map downloads or API keys. A worker unpacks the game module once at startup. The HTML stores the module as printable Windows-1252 characters. Share the file as an attachment to preserve its bytes. If hosting it yourself, use `Content-Type: text/html; charset=windows-1252` or leave the charset to the file’s own declaration.
 
 ## Explore a tectonic planet
 
-Press **N** or click the globe in flight, on the local map or in God view. Drag to rotate, scroll or pinch to zoom, and click a spot to center it. **Explore → Fjord coast** finds a drowned glacial valley. Choose **Fly here** to start above it, **God view** to inspect the ground or **Set waypoint** to navigate there. The runway icon finds the nearest suitable airfield. Choose **Take off** to start on its runway.
+Press **M** or click the globe or minimap to pause flight. The map opens above your aircraft. Choose **Globe** to see the whole planet. Drag to rotate, click a location to center it and scroll or pinch to zoom. Double-click to descend. The camera tilts as you get closer. Right-drag to orbit, press **T** to switch between overhead and 3D, or press **G** to look around at eye level. **Home** returns to the aircraft. **Esc** resumes flight. The old **C** and **N** shortcuts open the same map.
 
 The game opens on seed **458**. Use **Flight settings → Random seed → Generate terrain** for a new globe. Each planet has a radius of 320 km and a circumference of about 2,011 km. Mountains retain their full heights.
 
-Choose **Moisture** on the globe to trace wet slopes and dry valleys. In the standalone planet explorer, press **M** and click land to compare precipitation with the water available to plants. **M** in flight still opens the local map.
+Try **M → Explore → Frozen lake → Fly here** to practice an ice landing. Pale blue ice supports the wheels with reduced steering and braking grip. Dark open water between floes still ends the flight.
 
-Try **N → Explore → Frozen lake → Fly here** to practice an ice landing. Pale blue ice supports the wheels with reduced steering and braking grip. Dark open water between floes still ends the flight.
-
-For the geology behind the flight, open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. This offline explorer uses the same planet for the same seed.
-
-On seed **458**, scroll into the center of the globe to descend into an alpine valley. The camera tilts as you approach. Double-click anywhere on the globe to see the terrain there. Press **G** in the valley for eye level and drag to look around. Choose **Map** to stay overhead or **R** to return to orbit. [Read about the controls, model and sources](docs/planet.md).
+For a separate geology lab with time stages and plate motion, open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. It uses the same planet for the same seed. [Read about its controls, model and sources](docs/planet.md).
 
 ## First flight
 
-You start on the runway in an F-22 Raptor. Hold **Shift** to add power. When the prompt changes to **Pull back to take off**, hold **S** to lift the nose. Press **G** to retract the gear once airborne.
+You start on the runway in an F-22 Raptor. Hold **Shift** to add power. At about 270 km/h, hold **S** to lift the nose. Press **G** to retract the gear once airborne.
 
-For a guided river flight, open **Flight settings**, choose **Bush plane** and **Alpine valley**, then click **Fly**. The guide follows a series of downstream bends, then maintains course over the terrain. Press **P** to toggle guidance. The guide steers toward a selected waypoint. Take manual control for sharp turns, steep terrain and landings.
+To start in the air, open **Flight settings**, choose **Bush plane** and **Alpine valley**, then click **Fly**. The aircraft starts facing downstream. Steer through the bends and watch your clearance over the ridges.
 
 | Action | Controls |
 | --- | --- |
@@ -47,7 +43,7 @@ For a guided river flight, open **Flight settings**, choose **Bush plane** and *
 | Air and wheel brakes | Hold B or Num 0 |
 | Toggle jet landing gear | G |
 | Restart in a bush plane, SR-71 Blackbird or F-22 Raptor | 1, 2 or 3 |
-| Planet, local map, landing practice | N, M, L |
+| 3D map | M |
 | Cycle through chase, horizon, tail, pilot and cinematic views | V |
 | Look around, zoom in chase, horizon and tail views | Move the mouse, scroll |
 | Toggle force vectors in external views | I |
@@ -76,20 +72,24 @@ The white needle on the right tracks signed G along the aircraft’s up axis. Ex
 
 ## Navigate to a waypoint
 
-Press **M** and drag the map until the white circle is over your destination, or select an airport by its name or runway. Choose **Set waypoint** and press **M** to return to flight. Set another waypoint to replace it, or choose **Clear waypoint** on the map.
+Press **M** and center the white circle on your destination. Choose **Set waypoint** to return to flight. Set another waypoint to replace it, or choose **Clear waypoint** on the map. The runway button centers the nearest suitable airfield. Choose **Take off** to start there. **Flight settings → Landing practice** places you on final approach near your aircraft. You control the landing.
 
 Turn toward the cyan arrow until the diamond appears on the compass. Center it over the yellow pointer to fly toward the waypoint. The readout shows the true bearing and great-circle distance to the point or airport center. The bearing can change during flight, especially near a pole. Within 10 km of an airport waypoint, both runway headings appear in runway number order. Line up with the runway and match the heading for your approach.
 
 ## Explore the terrain
 
-Press **C** to pause the flight and open **God view**. Try **Explore → River valley**, then choose the **Erosion & deposition** overlay. Switch between **Before** and **After** to see where water cut into the valley and where sediment collected. Press **O** to hide the overlay or **[** and **]** to cycle through layers.
+On the map, open **How this region formed**. Click the ground to read the generation cell under the center of the view. Try these locations on seed **458**.
 
-Drag to pan, scroll to zoom and right-drag to orbit. Press **C** again to resume. Generating terrain with a new seed or erosion setting restarts the flight.
+- **Explore → Volcano** and **Origins** separate plate uplift from volcanic deposits. Compare with **Erosion** to see how much material ice, water and weathering removed.
+- **Explore → Meandering river** and **Drainage** show where tributaries join. **Follow downstream** steps along the drainage grid. The catchment is the upstream area that feeds the channel.
+- **Explore → Dune field** and **Moisture** show how much of the seasonal rainfall is available to plants. Switch to **Surface** to see the dunes.
+
+Readings describe the region. Fine ground detail and individual trees can differ between map and flight. In flight, press **O** to toggle local terrain overlays and **[** or **]** to cycle through them.
 
 ## How it works
 
 - [Geology](src/geology.ts), [seasonal winds and rainfall](src/orography.ts) and [drainage](src/drainage.ts) determine global terrain, moisture and river paths. [Airfields](src/planetSites.ts) occupy gentle dry sites with clear approaches.
-- [Local terrain](src/planetTerrain.ts) samples the sphere into [rolling tiles](src/terrain.ts) around the aircraft. [God view](src/overlays.ts) shows local erosion and vegetation. Its before/after control applies to the local rainfall pass.
+- [Local terrain](src/planetTerrain.ts) samples the sphere into [rolling tiles](src/terrain.ts) around the aircraft. [Flight overlays](src/overlays.ts) show local erosion and vegetation.
 - [Navigation](src/chart.ts) transports the aircraft’s local axes over the globe. New terrain charts load during flight. Small gullies and individual trees can shift as the grid changes.
 - The [WebGL 2 renderer](src/renderer.ts) draws a detailed mesh near the camera and coarser terrain toward the horizon. The [shaders](src/shaders.ts) add rock, snow, vegetation and water.
 - The [flight model](docs/flight.md) uses moving control surfaces, airspeed and angle of attack to calculate how each aircraft turns, climbs and stalls. [Collision checks](src/landing.ts) track the wheels and airframe against the terrain and obstacles.
@@ -106,12 +106,12 @@ pnpm fps
 
 On Linux, use `pnpm exec playwright install --with-deps chromium --no-shell` if Chromium needs system libraries. Headless Linux uses Vulkan. Use `--headed` to run in a visible window and keep it in front. The runner rejects known software renderers unless you request `--software` for a SwiftShader smoke test.
 
-`pnpm fps` rebuilds the standalone game and flies the bush plane through Alpine valley on seed 458 at 1280×720 and device scale 1. After terrain loads, it warms up for 5 seconds and measures 20 seconds of guided flight. Use `pnpm fps --help` for options.
+`pnpm fps` builds `dist/Benchmark.html` with a test-only controller and flies the bush plane through Alpine valley on seed 458 at 1280×720 and device scale 1. After terrain loads, it warms up for 5 seconds and measures 20 seconds of guided flight. The controller and route are excluded from the published game. Use `pnpm fps --help` for options.
 
 ```sh
-# Save the base game before editing, then compare both builds with the same runner.
-pnpm build
-cp dist/Ridgeline.html dist/base.html
+# Save the benchmark before editing, then compare both builds with the same runner.
+node build.mjs --benchmark
+cp dist/Benchmark.html dist/base.html
 # After editing
 pnpm fps --html dist/base.html > dist/before.json
 pnpm fps > dist/after.json
@@ -132,4 +132,4 @@ When the owner merges into `main`, CI publishes the tested HTML to [Ridgeline](h
 
 Run `pnpm test` for the simulation and terrain tests and `pnpm build` for the TypeScript checks and standalone build. For a rendering change, include a screenshot and the terrain seed so others can compare the same view.
 
-When [reporting a bug](https://github.com/Schenk0/ridgeline/issues/new), include your browser, aircraft, starting location and steps to reproduce it. For terrain issues, include the seed and coordinates shown in God view.
+When [reporting a bug](https://github.com/Schenk0/ridgeline/issues/new), include your browser, aircraft, starting location and steps to reproduce it. For terrain issues, include the seed and coordinates shown on the map.

@@ -112,12 +112,14 @@ jobs:
         with:
           name: ridgeline
           path: ${{ runner.temp }}/artifact
-      - name: Stage only the HTML and reject superseded builds
+      - name: Stage the standalone game and reject superseded builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir "$RUNNER_TEMP/site"
           install -m 0644 "$RUNNER_TEMP/artifact/Ridgeline.html" "$RUNNER_TEMP/site/index.html"
+          # The packed module uses the same single-byte charset on disk and over HTTP.
+          printf '/*\n  Content-Type: text/html; charset=windows-1252\n' > "$RUNNER_TEMP/site/_headers"
           latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           if [[ "$latest" != "$GITHUB_SHA" ]]; then
             echo "::error::This commit is no longer the tip of main."
@@ -135,8 +137,10 @@ jobs:
       - name: Verify the public domain serves this build
         run: |
           for attempt in {1..12}; do
-            if curl -fsS --max-time 10 "https://ridgeline.schenk.technology/?build=$GITHUB_SHA" \
-                -o "$RUNNER_TEMP/live.html" && cmp -s "$RUNNER_TEMP/site/index.html" "$RUNNER_TEMP/live.html"; then
+            if curl -fsS --max-time 10 -D "$RUNNER_TEMP/headers" "https://ridgeline.schenk.technology/?build=$GITHUB_SHA" \
+                -o "$RUNNER_TEMP/live.html" &&
+                grep -Eiq '^content-type: text/html; *charset=windows-1252' "$RUNNER_TEMP/headers" &&
+                cmp -s "$RUNNER_TEMP/site/index.html" "$RUNNER_TEMP/live.html"; then
               exit 0
             fi
             sleep 5

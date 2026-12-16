@@ -1,12 +1,26 @@
 import { latitudeGLSL } from './climate.ts'
 import { landscape, regionalGLSL, type CloseView } from './landscape.ts'
-import { type Planet, type Vector } from './geology.ts'
+import { rockTypes, type Planet, type Vector } from './geology.ts'
 import { iceGLSL } from './ice.ts'
 import { lakeFields } from './riverSurface.ts'
 import { radius } from './sphere.ts'
 
-export const originsKey = [['#b87dfa', 'Older collision'], ['#f25c30', 'Active uplift'], ['#ffdb3d', 'Volcanic deposits']]
-export const moistureKey = [['#bd4a25', 'Dry · 0'], ['#f5b047', '0.25'], ['#ece8a1', '0.5'], ['#60c882', '0.75'], ['#087061', 'Wet · 1']]
+const originsKey = [['#b87dfa', 'Older collision'], ['#f25c30', 'Active uplift'], ['#ffdb3d', 'Volcanic deposits']]
+const moistureKey = [['#bd4a25', 'Dry · 0'], ['#f5b047', '0.25'], ['#ece8a1', '0.5'], ['#60c882', '0.75'], ['#087061', 'Wet · 1']]
+
+export const layerKeys = [
+  [],
+  [['#28649a', 'Ocean'], ['#57a268', 'Sea level'], ['#dbbf71', '1 km'], ['#bd6339', '2.5 km'], ['#fff', '5 km+']],
+  [],
+  [['#315f8a', 'Oceanic'], ['#e3a459', 'Continental']],
+  [['#38ceff', 'Sinking'], ['#71787c', 'Stable'], ['#ed502a', 'Uplift'], ['#ffe793', 'High uplift']],
+  [['#3892ac', 'Tributary'], ['#8eeeff', 'Major channel'], ['#307acf', 'Lake']],
+  ['#dfc483', '#ac87d1', '#dc7144', '#61c5b5', '#a4b8d7', '#dd93a8'].map((color, i) => [color, rockTypes[i]]),
+  [['#9bedff', 'Ice'], ['#d181fa', 'Weathering'], ['#3399ee', 'Rivers'], ['#efb849', 'Deposits']],
+  [['#23846a', '0 m'], ['#a4d75a', '60 m'], ['#e7b450', '200 m'], ['#d96139', '500 m'], ['#fff1e0', '1 km+']],
+  originsKey,
+  moistureKey,
+]
 
 const overlays = `${iceGLSL}
 vec3 elevationColor(float h){
@@ -14,6 +28,68 @@ vec3 elevationColor(float h){
   vec3 low=mix(vec3(.15,.39,.255),vec3(.855,.786,.45),smoothstep(0.,1200.,h));
   vec3 high=mix(vec3(.69,.35,.187),vec3(1.),smoothstep(2550.,5300.,h));
   return mix(low,high,smoothstep(1150.,2600.,h));
+}
+
+// Both the orbital and close terrain passes use the same generation fields.
+vec3 layerColor(vec3 p,float h,float level,float lake,float channel){
+  vec4 terrain=texture(relief,p);
+  vec4 geo=texture(geology,p);
+  vec4 id=texture(ids,p);
+  vec4 change=texture(processes,p);
+  vec3 c;
+  if(layer==1){
+    c=elevationColor(h);
+  }else if(layer==2){
+    float hue=id.x*2.399963;
+    c=.56+.32*cos(hue+vec3(0.,2.0944,4.1888));
+    c*=level>0.?1.13:.77;
+  }else if(layer==3){
+    c=mix(vec3(.094,.29,.45),vec3(.89,.638,.35),terrain.z);
+  }else if(layer==4){
+    vec3 idle=level<0.?vec3(.10,.15,.22):vec3(.275,.31,.32);
+    vec3 rise=mix(vec3(.9,.273,.14),vec3(1.,.925,.57),smoothstep(750.,4300.,geo.x));
+    c=mix(idle,geo.x>0.?rise:vec3(.17,.79,1.),smoothstep(0.,geo.x>0.?1700.:1350.,abs(geo.x)));
+  }else if(layer==5){
+    c=h>0.?mix(vec3(.23,.30,.31),vec3(.84,.72,.47),smoothstep(0.,2400.,h)):vec3(.034,.091,.147);
+    if(h>0.)c=mix(c,vec3(.23,.85,1.),channel);
+    c=mix(c,vec3(.19,.48,.81),lake);
+  }else if(layer==6){
+    c=id.w<.5?vec3(.875,.77,.514):id.w<1.5?vec3(.675,.53,.82):
+      id.w<2.5?vec3(.86,.443,.267):id.w<3.5?vec3(.38,.77,.71):
+      id.w<4.5?vec3(.64,.72,.84):vec3(.867,.576,.66);
+    if(level<0.)c=vec3(.05,.12,.19);
+  }else if(layer==7){
+    vec3 rock=level<0.?vec3(.04,.09,.16):vec3(.24,.25,.26);
+    vec3 water=change.w>0.?vec3(.2,.6,.93):vec3(.94,.72,.29);
+    vec3 ice=vec3(.61,.93,1.),joint=vec3(.82,.51,.98);
+    float cut=max(change.y,change.z);
+    vec3 agent=cut>abs(change.w)?(change.y>change.z?ice:joint):water;
+    c=mix(rock,agent,smoothstep(.0,1.,sqrt(max(cut,abs(change.w))/60.)));
+  }else if(layer==8){
+    float m=change.x;
+    c=mix(vec3(.137,.52,.416),vec3(.644,.844,.35),smoothstep(0.,60.,m));
+    c=mix(c,vec3(.906,.706,.31),smoothstep(60.,200.,m));
+    c=mix(c,vec3(.85,.38,.225),smoothstep(200.,500.,m));
+    c=mix(c,vec3(1.,.945,.88),smoothstep(500.,1000.,m));
+    if(h<0. || lake>.5)c=vec3(.05,.12,.19);
+  }else if(layer==9){
+    vec2 rock=texture(origins,p).xy;
+    c=level<0.?vec3(.04,.1,.17):vec3(.26,.32,.36);
+    c=mix(c,vec3(.72,.49,.98),smoothstep(0.,900.,rock.x));
+    c=mix(c,vec3(.95,.36,.19),smoothstep(0.,1300.,geo.x-rock.y));
+    c=mix(c,vec3(1.,.86,.24),smoothstep(0.,530.,rock.y));
+  }else{
+    // Keep snow-covered land on the moisture scale. Blue marks water.
+    float m=terrain.w*4.;
+    c=mix(vec3(.74,.29,.145),vec3(.96,.69,.28),clamp(m,0.,1.));
+    c=mix(c,vec3(.925,.91,.63),clamp(m-1.,0.,1.));
+    c=mix(c,vec3(.375,.785,.51),clamp(m-2.,0.,1.));
+    c=mix(c,vec3(.03,.44,.38),clamp(m-3.,0.,1.));
+    if(level<0. || lake>.5){
+      c=iceCover(p,max(0.,level))>=.5?vec3(.51,.73,.92):vec3(.05,.13,.24);
+    }
+  }
+  return c;
 }
 
 vec3 lines(vec3 c,vec3 p,float px){
@@ -141,8 +217,6 @@ void main(){
     return;
   }
   vec4 terrain=texture(relief,p);
-  vec4 geo=texture(geology,p);
-  vec4 id=texture(ids,p);
   vec4 change=texture(processes,p);
   bool before=stage>0;
   vec2 bed=terrainAt(p,false).xy;
@@ -177,58 +251,9 @@ void main(){
       c=mix(c,water,mask);
       shade=mix(shade,1.,mask);
     }
-  }else if(layer==1){
-    c=elevationColor(h);
-  }else if(layer==2){
-    float hue=id.x*2.399963;
-    c=.56+.32*cos(hue+vec3(0.,2.0944,4.1888));
-    c*=level>0.?1.13:.77;
-  }else if(layer==3){
-    c=mix(vec3(.094,.29,.45),vec3(.89,.638,.35),terrain.z);
-  }else if(layer==4){
-    vec3 idle=level<0.?vec3(.10,.15,.22):vec3(.275,.31,.32);
-    vec3 rise=mix(vec3(.9,.273,.14),vec3(1.,.925,.57),smoothstep(750.,4300.,geo.x));
-    c=mix(idle,geo.x>0.?rise:vec3(.17,.79,1.),smoothstep(0.,geo.x>0.?1700.:1350.,abs(geo.x)));
-  }else if(layer==5){
-    c=h>0.?mix(vec3(.23,.30,.31),vec3(.84,.72,.47),smoothstep(0.,2400.,h)):vec3(.034,.091,.147);
-    if(h>0.)c=mix(c,vec3(.23,.85,1.),.78*smoothstep(0.,5.,id.z));
-    c=mix(c,vec3(.19,.48,.81),lake);
-  }else if(layer==6){
-    c=id.w<.5?vec3(.875,.77,.514):id.w<1.5?vec3(.675,.53,.82):
-      id.w<2.5?vec3(.86,.443,.267):id.w<3.5?vec3(.38,.77,.71):
-      id.w<4.5?vec3(.64,.72,.84):vec3(.867,.576,.66);
-    if(level<0.)c=vec3(.05,.12,.19);
-  }else if(layer==7){
-    vec3 rock=level<0.?vec3(.04,.09,.16):vec3(.24,.25,.26);
-    vec3 water=change.w>0.?vec3(.2,.6,.93):vec3(.94,.72,.29);
-    vec3 ice=vec3(.61,.93,1.),joint=vec3(.82,.51,.98);
-    float cut=max(change.y,change.z);
-    vec3 agent=cut>abs(change.w)?(change.y>change.z?ice:joint):water;
-    c=mix(rock,agent,smoothstep(.0,1.,sqrt(max(cut,abs(change.w))/60.)));
-  }else if(layer==8){
-    float m=change.x;
-    c=mix(vec3(.137,.52,.416),vec3(.644,.844,.35),smoothstep(0.,60.,m));
-    c=mix(c,vec3(.906,.706,.31),smoothstep(60.,200.,m));
-    c=mix(c,vec3(.85,.38,.225),smoothstep(200.,500.,m));
-    c=mix(c,vec3(1.,.945,.88),smoothstep(500.,1000.,m));
-    if(h<0. || lake>.5)c=vec3(.05,.12,.19);
-  }else if(layer==9){
-    vec2 rock=texture(origins,p).xy;
-    c=level<0.?vec3(.04,.1,.17):vec3(.26,.32,.36);
-    c=mix(c,vec3(.72,.49,.98),smoothstep(0.,900.,rock.x));
-    c=mix(c,vec3(.95,.36,.19),smoothstep(0.,1300.,geo.x-rock.y));
-    c=mix(c,vec3(1.,.86,.24),smoothstep(0.,530.,rock.y));
   }else{
-    // Keep snow-covered land on the moisture scale. Blue marks water.
-    float m=terrain.w*4.;
-    c=mix(vec3(.74,.29,.145),vec3(.96,.69,.28),clamp(m,0.,1.));
-    c=mix(c,vec3(.925,.91,.63),clamp(m-1.,0.,1.));
-    c=mix(c,vec3(.375,.785,.51),clamp(m-2.,0.,1.));
-    c=mix(c,vec3(.03,.44,.38),clamp(m-3.,0.,1.));
-    if(level<0. || lake>.5){
-      c=iceCover(p,max(0.,level))>=.5?vec3(.51,.73,.92):vec3(.05,.13,.24);
-      shade=1.;
-    }
+    c=layerColor(p,h,level,lake,.78*smoothstep(0.,5.,texture(ids,p).z));
+    if(layer==10 && (level<0. || lake>.5))shade=1.;
   }
   c*=shade*mix(.84+.29*sunlit,.94+.15*sunlit,layer==0?0.:1.);
   if(layer>0){

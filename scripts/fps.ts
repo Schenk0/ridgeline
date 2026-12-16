@@ -22,7 +22,7 @@ if (values.help) {
   console.log(`Run a guided Alpine valley flight in Chromium. Setup: pnpm exec playwright install chromium --no-shell
 pnpm fps [--aircraft cub|raptor|blackbird] [--seed 458] [--viewport 1280x720]
          [--warmup 5] [--duration 20] [--headed] [--software] [--html path]
-Times are in seconds. Pass --html to measure a saved build instead of rebuilding.`)
+Times are in seconds. Pass --html to measure a saved benchmark build instead of rebuilding.`)
   process.exit()
 }
 
@@ -37,7 +37,7 @@ if (!/^[1-9]\d*x[1-9]\d*$/.test(values.viewport)) throw Error('Expected --viewpo
 if (!Number.isFinite(warmup + duration) || warmup < 0 || duration <= 0)
   throw Error('Expected --warmup >= 0 and --duration > 0 in seconds')
 
-if (!values.html) execFileSync(process.execPath, ['build.mjs'], { stdio: ['ignore', 2, 2] })
+if (!values.html) execFileSync(process.execPath, ['build.mjs', '--benchmark'], { stdio: ['ignore', 2, 2] })
 const browser = await chromium.launch({
   channel: 'chromium',
   headless: !headed,
@@ -51,7 +51,7 @@ try {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 })
   let pageError: Error | undefined
   page.once('pageerror', (error) => { pageError = error })
-  await page.goto(pathToFileURL(values.html ?? 'dist/Ridgeline.html').href)
+  await page.goto(pathToFileURL(values.html ?? 'dist/Benchmark.html').href)
   const renderer = await page.evaluate(() => {
     const gl = document.querySelector<HTMLCanvasElement>('#scene')!.getContext('webgl2')
     const info = gl?.getExtension('WEBGL_debug_renderer_info')
@@ -105,7 +105,9 @@ try {
 // Runs in Chromium, with no round trips to Node during the sample.
 function measureFlight({ warmup, duration }: { warmup: number; duration: number }) {
   const scene = document.querySelector<HTMLCanvasElement>('#scene')!
-  const mode = document.querySelector('#mode')!
+  const mode = document.querySelector('#mode')
+  if (!mode && !document.querySelector('meta[name=benchmark]'))
+    throw Error('Use a saved Benchmark.html. The published game contains no autopilot.')
   const gl = scene.getContext('webgl2')!
   const frames: Frame[] = []
 
@@ -125,7 +127,7 @@ function measureFlight({ warmup, duration }: { warmup: number; duration: number 
     document.addEventListener('visibilitychange', () => reject(Error('Flight visibility changed')))
     const start = performance.now()
     function sample(now: number) {
-      if (document.hidden || !scene.classList.contains('flying') || mode.textContent !== 'Guided flight')
+      if (document.hidden || !scene.classList.contains('flying') || (mode && mode.textContent !== 'Guided flight'))
         return reject(Error('Guided flight interrupted'))
       if (!width || gl.isContextLost()) return reject(Error('Missing WebGL scenery draw'))
       if (now - start >= warmup * 1000) {

@@ -1,3 +1,4 @@
+import { orientation, unproject } from './globe.ts'
 import { clamp, smooth } from './noise.ts'
 import { radius } from './sphere.ts'
 
@@ -5,9 +6,8 @@ export const rad = Math.PI / 180
 export const closest = 80
 export const orbitalSpan = 70000
 
-// Both globes resolve the surface and elevation layers at regional scale.
-export function detailOpacity(span: number, layer: number) {
-  return layer <= 1 ? smooth(128000, orbitalSpan, span) : 0
+export function detailOpacity(span: number) {
+  return smooth(128000, orbitalSpan, span)
 }
 
 // Descend along a logarithmic zoom path. Start with a north-up globe,
@@ -34,4 +34,17 @@ export function pointerOffset(x: number, y: number, span: number, { tilt, bearin
     scale * (x * Math.cos(bearing) + north * Math.sin(bearing)),
     scale * (north * Math.cos(bearing) - x * Math.sin(bearing)),
   ] as const
+}
+
+// Keep the point under the cursor fixed as the scale and tilt change together.
+export function zoomCenter(lon: number, lat: number, from: number, to: number,
+  x: number, y: number, terrain: boolean, pitch: number, heading: number) {
+  const offset = (span: number) => pointerOffset(x, y, span, viewingAngles(span, terrain, pitch, heading))
+  const p = unproject(orientation(lon, lat), ...offset(from))
+  const [u, v] = offset(to)
+  if (!p || u*u + v*v >= 1) return { lon, lat }
+  const w = Math.sqrt(1 - u*u - v*v)
+  lat = clamp(Math.asin(clamp(p[1] / Math.hypot(v, w), -1, 1)) - Math.atan2(v, w), -Math.PI / 2, Math.PI / 2)
+  lon = Math.atan2(p[0], p[2]) - Math.atan2(u, w * Math.cos(lat) - v * Math.sin(lat))
+  return { lon, lat }
 }

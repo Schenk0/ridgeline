@@ -163,33 +163,6 @@ test('an airport across the floating origin stays dry, clear and usable from bot
   }
 })
 
-test('guidance follows the same river across multiple cache boundaries', () => {
-  const f = new Flight(world, 'valley')
-  const moving = createWorld(458)
-  let maxError = 0
-  const visited = new Set<string>()
-  for (let i = 0; i < 60 * 540; i++) {
-    const x = f.x + f.originX,
-      z = f.z + f.originZ
-    const a = Math.floor(x / (tile * cell)),
-      b = Math.floor(z / (tile * cell))
-    if (i % 30 === 0)
-      for (let j = b - 1; j <= b + 1; j++)
-        for (let k = a - 1; k <= a + 1; k++) {
-          const id = k + ',' + j
-          if (!visited.has(id)) {
-            generatePage(moving, { x: k, z: j })
-            visited.add(id)
-          }
-        }
-    f.advance(moving, 1 / 60)
-    maxError = Math.max(maxError, Math.abs(x - river(z, 458)))
-  }
-  assert.equal(f.status, 'flying')
-  assert.ok(Math.abs(f.originZ) >= size)
-  assert.ok(maxError < 200, String(maxError))
-})
-
 function fly(f: Flight, seconds: number, controls: Partial<typeof input> = {}) {
   const stick = { ...input, ...controls }
   for (let i = 0; i < seconds * 120; i++) f.advance(world, 1 / 120, stick)
@@ -210,7 +183,7 @@ test('displayed forces account for the change in airborne momentum', () => {
 test('level flight over rising terrain loses clearance without a descent', () => {
   const f = new Flight(world, 'valley', 'raptor')
   const speed = f.speed, altitude = f.y, clearance = f.agl
-  fly(f, 1, { throttle: 1 })
+  fly(f, 1, { throttle: 0.3 })
   assert.ok(f.speed > speed && f.speedRate > 0)
   assert.ok(f.agl < clearance - 1)
   assert.ok(Math.abs(f.y - altitude) < 0.05 && Math.abs(f.climb) < 0.05)
@@ -390,7 +363,6 @@ test('braking adds drag and a slow wing cannot support the aircraft', () => {
   for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
     const coast = new Flight(world, 'valley', kind)
     const brake = new Flight(world, 'valley', kind)
-    coast.guided = false
     fly(coast, 1)
     fly(brake, 1, { brake: true })
     assert.ok(brake.speed < coast.speed - 1)
@@ -1061,7 +1033,6 @@ test('mouse look leaves the flight alone and eases back in each follow view', ()
     frames(122, 330)
     assert.ok(vec3.distance(initial, camera.forward) < 0.001)
     assert.ok(vec3.distance(eye, camera.eye) < 0.01)
-    assert.equal(f.guided, true)
   }
 })
 test('both jets can touch down and brake on the practice strip', () => {

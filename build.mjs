@@ -1,4 +1,6 @@
-import { build } from 'esbuild'
+import { transform } from 'esbuild'
+import { rolldown } from 'rolldown'
+import { model, encode, decode } from './scripts/pack.mjs'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
 
@@ -17,28 +19,90 @@ function sizeRow(label, base, current) {
   return `| ${label} | ${before} | ${after} | ${sign}${change} | ${sign}${percent.toFixed(digits)}% |`
 }
 
+// The loading screen and module loader stay readable by the browser. Pack
+// the game module with its UI templates, shaders and procedural assets.
+async function pack(template, script, css, license) {
+  const start = template.indexOf('<canvas')
+  const end = template.indexOf('<div id="loading"')
+  if (start < 0 || end <= start) throw Error('Missing game or loading screen')
+  const ui = '<style>' + css + '</style>' + template.slice(start, end)
+  const source = Buffer.from(`document.body.insertAdjacentHTML("afterbegin",${JSON.stringify(ui)});\n` + script)
+  const packed = encode(Buffer.from(source))
+  if (!source.equals(decode(packed.toString('latin1'), source.length))) throw Error('Game module round trip failed')
+  // Free all the model tables before generating a planet. Decoding in a
+  // worker also keeps the loading screen responsive on slower devices.
+  const worker = await transform(`
+    ${model}
+    ${decode}
+    onmessage = e => {
+      const bytes = decode(e.data, ${source.length})
+      postMessage(bytes, [bytes.buffer])
+    }`, { minify: true, target: 'es2022' })
+  const loader = await transform(`
+    const url = source => URL.createObjectURL(new Blob([source], {type:'text/javascript'}))
+    async function start() {
+      const src = url(${JSON.stringify(worker.code)})
+      const worker = new Worker(src)
+      const bytes = await new Promise((resolve, reject) => {
+        worker.onmessage = e => resolve(e.data)
+        worker.onerror = reject
+        worker.postMessage(document.getElementById('payload').textContent)
+      })
+      worker.terminate()
+      URL.revokeObjectURL(src)
+      let hash = 0
+      for (const byte of bytes) hash = Math.imul(hash, 31) + byte | 0
+      if (hash !== ${source.reduce((n, b) => Math.imul(n, 31) + b | 0, 0)}) throw Error('Damaged game data')
+      document.getElementById('boot').remove()
+      const module = url(bytes)
+      try { await import(module) } finally { URL.revokeObjectURL(module) }
+    }
+    start().catch(error => document.getElementById('status').textContent = error.message || 'Could not load game')
+  `, { minify: true, target: 'es2022' })
+  const shell = (template.slice(0, start) + template.slice(end))
+    .replace('UTF-8', 'windows-1252')
+    .replace('<link rel="stylesheet" href="/src/style.css" />',
+      '<style id="boot">body{background:#101618;color:white;text-align:center;padding-top:35vh;font:15px Arial}</style>')
+    .replace('<script type="module" src="/src/main.ts"></script>', () =>
+      `<script type="application/octet-stream" id="payload">${packed.toString('latin1')}</script>
+       <script type="module">/* gl-matrix\n${license} */${loader.code}</script>`)
+  return Buffer.from(shell.replace('…', '...'), 'latin1')
+}
+
+const benchmark = process.argv.includes('--benchmark')
 async function standalone(template, entry, stylesheet, banner) {
-  const { outputFiles } = await build({
-    banner,
-    entryPoints: [entry],
-    bundle: true,
-    minify: true,
-    write: false,
-    format: 'iife',
-    target: 'es2022',
-    legalComments: 'inline',
+  const bundle = await rolldown({
+    input: entry,
+    transform: { define: { __BENCHMARK__: String(benchmark) } },
+    platform: 'browser',
+    plugins: [{
+      name: 'strip-shader-comments',
+      transform(code, id) {
+        // JavaScript minifiers leave line comments inside GLSL strings intact.
+        if (/\/(shaders|globe|landscape)\.ts$/.test(id)) return code.replace(/^ *\/\/.*$/gm, '')
+      },
+    }],
   })
-  const css = await readFile(stylesheet, 'utf8')
+  const { output: [chunk] } = await bundle.generate({ format: 'es', minify: true, codeSplitting: false })
+  await bundle.close()
+  const script = chunk.code
+  if (!benchmark && Object.keys(chunk.modules).some(path => path.endsWith('/scripts/guide.ts') && chunk.modules[path].renderedLength)) {
+    throw Error('Benchmark controller included in the published game')
+  }
+  if (/<\/script/i.test(script)) throw Error('Unexpected closing script tag')
+  const { code: css } = await transform(await readFile(stylesheet, 'utf8'), { loader: 'css', minify: true })
+  template = template.replace(/^ +/gm, '')
+  if (benchmark) template = template.replace('<head>', '<head><meta name="benchmark">')
   const html = template
     .replace(`<link rel="stylesheet" href="/${stylesheet}" />`, () => `<style>${css}</style>`)
     .replace(
       `<script type="module" src="/${entry}"></script>`,
-      () => '<script>' + outputFiles[0].text + '</script>',
+      () => '<script type="module">' + (banner ? '/* gl-matrix\n' + banner + ' */' : '') + script + '</script>',
     )
   if (/<link (?!rel="icon" href="data:image\/svg\+xml,)|<script [^>]*src=/.test(html)) {
     throw Error(`Expected a standalone HTML file for ${entry}`)
   }
-  return html
+  return banner && !benchmark ? pack(template, script, css, banner) : html
 }
 
 async function writeStandalone(path, html) {
@@ -52,8 +116,13 @@ const license = await readFile('node_modules/gl-matrix/LICENSE.md', 'utf8')
 const favicon = await readFile('src/favicon.svg', 'utf8')
 const game = (await readFile('index.html', 'utf8'))
   .replace('href="/src/favicon.svg"', `href="data:image/svg+xml,${encodeURIComponent(favicon)}"`)
-const html = await standalone(game, 'src/main.ts', 'src/style.css', { js: '/* gl-matrix\n' + license + ' */' })
+const html = await standalone(game, 'src/main.ts', 'src/style.css', license)
 const bytes = Buffer.byteLength(html)
+if (benchmark) {
+  await mkdir('dist', { recursive: true })
+  await writeStandalone('dist/Benchmark.html', html)
+  process.exit(0)
+}
 const { RIDGELINE_BASE_HTML, GITHUB_STEP_SUMMARY, GITHUB_OUTPUT } = process.env
 if (RIDGELINE_BASE_HTML && GITHUB_STEP_SUMMARY) {
   const base = await readFile(RIDGELINE_BASE_HTML)

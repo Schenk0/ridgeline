@@ -1,17 +1,17 @@
 # How the planet takes shape
 
-Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` on the local dev server. The explorer and the simulator use the same seeded planet. In `dist/Ridgeline.html`, press **N** to open the planet in flight. The controls below describe the standalone explorer.
+Open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` on the local dev server. The explorer and the simulator use the same seeded planet. In `dist/Ridgeline.html`, press **M** to open the [3D flight map](../README.md#explore-a-tectonic-planet). The controls below describe the standalone explorer.
 
 ## Explore seed 458
 
 - Scroll into the center of the globe or choose **Explore → Alpine valley**. Look north along the glacial trough, then use **Ground** to descend to the valley floor. Compare **Highest summit** with **Island arc** to see how ridges and volcanic vents shape the skyline.
 - Choose **Explore → Meandering river**. Turn on **Sediment paths** to see how much material crossed each reach during erosion. At close zoom, arrows point downstream. Select **Erosion** to see where material settled.
 - At **Fjord coast**, check **Show earlier terrain** and compare **After weathering** with **After ice**. Watch the sea enter the valley. Uncheck the box to see rivers and lakes.
-- Choose **Explore → Frozen lake** for the ice at 72.157° S, 89.444° W. Switch to **Drainage** to see where streams enter the lake. In flight, press **N** and choose the same destination, then **Fly here**.
+- Choose **Explore → Frozen lake** for the ice at 72.157° S, 89.444° W. Switch to **Drainage** to see where streams enter the lake. In flight, press **M** and choose the same destination, then **Fly here**.
 - Try **Dissected plateau**, **Limestone hills** and **Folded ridges**. Switch between **Bedrock** and **Roughness** to compare the underlying rock with the shape of the land.
 - Compare **Wooded hills**, **Open plains** and **Dry steppe**. Read the height range across a 10 km disk. Zoom in to see where trees follow the river and where the forest extends across the slopes.
 - Press **M** for **Moisture** and zoom out to compare both sides of a range. Green land has more water available to plants than orange land. Blue marks water and lighter blue marks surface ice.
-- Choose **Explore → Dune field**. Rotate the camera across the crests to see the shorter, steeper side of each dune. In flight, press **N** and choose the same destination, then **Fly here**.
+- Choose **Explore → Dune field**. Rotate the camera across the crests to see the shorter, steeper side of each dune. In flight, press **M** and choose the same destination, then **Fly here**.
 - Choose **Explore → Volcano** to look into the crater. The inspector shows the tectonic setting, the change in elevation from plate motion and the thickness of volcanic deposits. Press **0** for **Origins** and zoom out. Purple shows old collisions, orange shows present uplift and yellow shows volcanic deposits. In flight, select **Origins** from the planet layer menu.
 - At **Island arc**, select **Show earlier terrain → Initial terrain**. Compare the height of the seabed with the final island. **Plates** shows the motion, **Uplift & sinking** the displacement and **Elevation** the result.
 
@@ -117,7 +117,7 @@ At close range the shader interpolates heights at high precision before measurin
 
 The starting runway and the lowland shortcuts favor distant ranges that clear the curved horizon from low flight. The search samples nine directions ahead from 145 m above the ground. A broad skyline scores higher than one isolated peak. The runway search also favors water or woodland along the climb and penalizes steep terrain directly ahead.
 
-The [flight chart](../src/chart.ts) stores an east, north and up frame on the sphere. Each physics step converts horizontal travel at altitude to a surface arc and carries the aircraft’s axes along it. Gravity and aerodynamic forces use the local vertical. The model omits planetary rotation and orbital mechanics. The map and compass convert to true north. The planner and guided flight store targets as directions from the center of the planet, so crossing a pole or the date line preserves the route. Zooming in on **Surface** or **Elevation** in the planner reveals the same detailed overhead terrain as the explorer. The other layers show the regional simulation.
+The [flight chart](../src/chart.ts) stores an east, north and up frame on the sphere. Each physics step converts horizontal travel at altitude to a surface arc and carries the aircraft’s axes along it. Gravity and aerodynamic forces use the local vertical. The model omits planetary rotation and orbital mechanics. The map and compass convert to true north. The map stores targets as directions from the center of the planet, so crossing a pole or the date line preserves the route. All eleven flight map layers follow the terrain down to ground level. The inspector reports regional values, and the surface adds finer relief, channels and vegetation. The standalone explorer keeps the regional overview for diagnostic layers.
 
 The [flight mesh](../src/planetTerrain.ts) uses 24 m samples around the aircraft, then 96 m samples for the surrounding region. Between 15 and 19.5 km it blends into regional elevation, water and two scales of finer relief. The horizon drops with altitude. The renderer fades scenery into haze up to 43 km beyond the sea horizon and stops at 205 km to bound drawing work.
 

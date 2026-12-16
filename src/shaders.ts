@@ -28,6 +28,8 @@ precision highp int;
 uniform highp sampler2D stoneMap;
 uniform mat4 vp;
 uniform vec3 eye;
+// Retain the original fog branch at WebGL's default false. Folding it out
+// alters GPU rounding on distant terrain even in ordinary flight.
 uniform bool survey;
 uniform vec2 origin;
 ${curvatureGLSL}
@@ -980,75 +982,6 @@ void main(){
   }
   if(range>7600.)shaded=mix(shaded,skyline(pos),smoothstep(7600.,9900.,range));
   color=vec4(shaded,1.);
-}`
-
-// North-up relief drawn directly from the rolling flight textures. The
-// derivatives set the contour width in screen pixels at every zoom level.
-export const mapFrag =
-  common +
-  waterIce +
-  `
-uniform vec2 viewport;
-uniform vec4 mapArea;
-uniform sampler2D resident;
-out vec4 color;
-float contour(float elevation,float interval,float change){
-  float distanceToLine=abs(fract(elevation/interval+.5)-.5)*interval;
-  return (1.-smoothstep(.2,1.1,distanceToLine/change))*(1.-smoothstep(.14,.46,change/interval));
-}
-void main(){
-  vec2 p=mapArea.xy+(gl_FragCoord.xy/viewport-.5)*mapArea.zw;
-  vec2 tex=uv(p);
-  vec4 climate=texture(climateMap,tex);
-  vec4 light=texture(field,tex);
-  float h;
-  vec2 slope=fallLine(field,p/cell,1023,cell,smoothstep(.04,.44,climate.a),h);
-  float water=waterLevel(p);
-  float grade=length(slope);
-  vec3 n=normalize(vec3(slope.x,1.,slope.y));
-  float change=max(.005,fwidth(h));
-  float shore=h-water;
-  float edge=max(.08,fwidth(shore));
-
-  // Elevation tints, a northwest light, and the same stands of trees
-  // that cast shadows in flight. Low valleys stay greener than dry ridges.
-  float forest=textureLod(shadows,p/span,2.).r;
-  vec3 low=mix(vec3(.56,.64,.405),vec3(.27,.487,.374),smoothstep(.27,.79,climate.g));
-  low=mix(low,vec3(.558,.503,.361),1.-smoothstep(.155,.28,climate.r));
-  low=mix(low,vec3(.145,.315,.26),min(.93,forest*2.7));
-  low=mix(low,vec3(.84,.687,.445),climate.b);
-  vec3 land=mix(low,vec3(.716,.664,.469),smoothstep(790.,2350.,h));
-  land=mix(land,vec3(.63,.554,.471),smoothstep(.32,1.15,grade)*.74);
-  land=mix(land,vec3(.685,.662,.615),smoothstep(2130.,3120.,h));
-  float snow=1.-smoothstep(.04,.16,climate.r);
-  land=mix(land,vec3(.91,.947,.96),snow*(1.-.52*smoothstep(.65,1.5,grade)));
-  float sunward=dot(n,normalize(vec3(-.72,.83,-.64)));
-  land*=clamp(.65+.57*sunward,.43,1.22)*(.79+.32*light.a)*(.82+.18*light.b);
-  float interval=max(mapArea.z,-mapArea.w)<5200.?50.:100.;
-  float ink=.16*contour(h,interval,change)+.22*contour(h,5.*interval,change);
-  land=mix(land,vec3(.12,.115,.076),ink);
-  float depth=max(0.,-shore);
-  vec3 lake=mix(vec3(.215,.653,.729),vec3(.052,.302,.45),smoothstep(0.,35.,depth));
-  lake=mix(lake,vec3(.037,.178,.317),smoothstep(32.,190.,depth));
-  if(shore<edge && iceCover(chartDirection(p),water)>=.5)lake=vec3(.62,.83,.93);
-  vec3 col=mix(lake,land,smoothstep(-.5,.5,shore/edge));
-  col=mix(col,vec3(.81,.939,.854),.65*(1.-smoothstep(.0,1.05,abs(shore)/edge)));
-  float number;
-  vec4 runway=abs(runwayAt(p,number));
-  float pixel=mapArea.z/viewport.x;
-  float width=max(runway.z,2.6*pixel);
-  // Extend the centreline on the approach chart to help pilots line up.
-  float ext=runway.y-runway.w;
-  if(runway.z>0. && ext>0. && ext<1700. && runway.x<pixel && pixel<10. && mod(ext/pixel,16.)<9.)
-    col=mix(col,vec3(1.),.78);
-  if(runway.x<width && runway.y<runway.w)
-    col=mix(vec3(.08,.14,.18),vec3(1.),max(step(width*.61,runway.x),step(runway.w-width,runway.y)));
-  // Never show terrain from a previous location as the cache rolls.
-  if(textureLod(resident,p/span,0.).r<.5){
-    float hatch=step(.93,fract((gl_FragCoord.x+gl_FragCoord.y)/18.));
-    col=vec3(.106,.151,.166)+.023*hatch;
-  }
-  color=vec4(col,1.);
 }`
 
 // Resolve terrain edges before compositing the independently sampled

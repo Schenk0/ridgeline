@@ -2,7 +2,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { regionalClimate, treeSuitability } from '../src/climate.ts'
 import { regionalErosion } from '../src/erosion.ts'
-import { findLandscape, landscapes } from '../src/explore.ts'
 import { plant } from '../src/forest.ts'
 import {
   biome,
@@ -183,11 +182,7 @@ test('the starting river crosses multiple pages and descends from the divide', (
 
 test('inland lakes keep a level surface above the eroded bed when streamed in', () => {
   const world = createWorld(458)
-  const lake = landscapes.find(({ name }) => name === 'Lake')
-  assert.ok(lake)
-  const site = findLandscape(world, lake, { x: 0, z: 1600 })
-  assert.ok(site)
-  const { x, z } = site
+  const x = 28416, z = 8064
   const { water, h } = survey(world, x, z)
   assert.ok(water > 0 && water > h)
   const span = tile * cell

@@ -38,6 +38,23 @@ export function pageRegion(page: Page): Region {
 }
 export type World = ReturnType<typeof createWorld>
 export function createWorld(seed: number, drops = 220000, atlas?: Atlas) {
+  if (atlas) return createPlanetWorld(atlas, drops)
+  const region = planarRegion(seed)
+  return {
+    ...buffers(seed, drops), ...region, atlas: undefined,
+    geology: regionalErosion(seed, cell * 4, tile, region.shape),
+  }
+}
+
+export function createPlanetWorld(atlas: Atlas, drops: number) {
+  return {
+    ...buffers(atlas.planet.seed, drops), atlas, geology: undefined,
+    shape: (x: number, z: number) => planetSample(atlas, x, z),
+    airports: planetAirports(atlas),
+  }
+}
+
+function buffers(seed: number, drops: number) {
   const h = new Float32Array(N * N)
   const map = () => new Uint8Array(N * N)
   const maps = {
@@ -53,12 +70,8 @@ export function createWorld(seed: number, drops = 220000, atlas?: Atlas) {
     suitability: map(),
     treeChance: new Uint8Array(4 * N * N),
   }
-  const region = atlas
-    ? { shape: (x: number, z: number) => planetSample(atlas, x, z), airports: planetAirports(atlas) }
-    : planarRegion(seed)
   return {
-    seed, atlas, ...region,
-    geology: atlas ? undefined : regionalErosion(seed, cell * 4, tile, region.shape),
+    seed,
     far: new Uint8Array(512 * 512 * 4),
     farWater: new Uint8Array(512 * 512 * 2),
     farSlots: new Array<Page | undefined>(64),
@@ -76,7 +89,6 @@ export function createWorld(seed: number, drops = 220000, atlas?: Atlas) {
     hydrology: new Uint8Array(2 * N * N),
     dryFooting: map(),
     initial: h.slice(),
-    eroded: h.slice(),
     maps,
     climate: new Uint8Array(4 * N * N),
     forest: [] as Float32Array[],
@@ -363,8 +375,8 @@ function rootSupport(base: Float32Array, i: number, rock: number) {
   return 1 - smooth(0.55, 0.9, grade + 0.6 * rock)
 }
 
-export function generatePage(w: World, page: Page, progress = 1) {
-  const job = pageRows(w, page, progress)
+export function generatePage(w: World, page: Page) {
+  const job = pageRows(w, page)
   while (!job.next().done) {
     /* Initial load can finish a page in one go. */
   }
@@ -374,7 +386,7 @@ export function generatePage(w: World, page: Page, progress = 1) {
 // Only one page per chart at a time owns its erosion scratch arrays. Invalidate
 // the old slot before writing. The caller publishes the slot once the page
 // and any associated uploads are finished, even if a turn interrupts streaming.
-export function* pageRows(w: World, page: Page, progress = 1) {
+export function* pageRows(w: World, page: Page) {
   w.slots[pageIndex(page.x, page.z)] = undefined
   const ox = page.x * tile,
     oz = page.z * tile
@@ -551,7 +563,7 @@ export function* pageRows(w: World, page: Page, progress = 1) {
           s[i + width + 1]) /
         16
       const relief = Math.min(1, slope)
-      w.eroded[k] =
+      w.h[k] =
         base[i] +
         weight *
           clamp(
@@ -559,7 +571,6 @@ export function* pageRows(w: World, page: Page, progress = 1) {
             -Math.min(Math.max(0, base[i] - datum[i] - 3), 6 + 40 * relief + 44 * strength),
             5 + 14 * relief + 26 * strength,
           )
-      w.h[k] = mix(w.initial[k], w.eroded[k], progress)
       // The biome, planting pass and inspector share the same growing
       // conditions on the finished terrain, including across page seams.
       const rock = climate[k * 4 + 3] / 255
@@ -568,8 +579,8 @@ export function* pageRows(w: World, page: Page, progress = 1) {
         climate[k * 4 + 1] / 255,
         climate[k * 4 + 2] / 255,
         rock,
-        w.eroded[k] - (w.atlas ? 1200 : 0),
-        w.eroded[k] - datum[i],
+        w.h[k] - (w.atlas ? 1200 : 0),
+        w.h[k] - datum[i],
       )
       maps.suitability[k] = growth && Math.round(255 * growth * rootSupport(base, i, rock))
     }
