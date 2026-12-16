@@ -178,6 +178,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       projectionScale: gl.getUniformLocation(p, 'projectionScale'),
       splash: gl.getUniformLocation(p, 'splash'),
       reflection: gl.getUniformLocation(p, 'reflection'),
+      mirrorLevel: gl.getUniformLocation(p, 'mirrorLevel'),
     }
   }
   function geometry(vertices: Float32Array, attributes: number) {
@@ -685,12 +686,22 @@ export function renderer(gl: WebGL2RenderingContext) {
     capacityY = 0
   const mvp = mat4.create(),
     corner = vec3.create()
-  const reflected = texture(2)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-  const target = gl.createFramebuffer()
-  gl.bindFramebuffer(gl.FRAMEBUFFER, target)
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, reflected, 0)
+  // Only terrain and trees depend on the mirror elevation. Keep the sky
+  // available to water at other heights without using another sampler.
+  const reflected = gl.createTexture()
+  gl.activeTexture(gl.TEXTURE2)
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, reflected)
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  function reflectionLayer(layer: number) {
+    const target = gl.createFramebuffer()
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, reflected, 0, layer)
+    return target
+  }
+  const cloudTarget = reflectionLayer(0)
+  const landTarget = reflectionLayer(1)
   const depth = buffer(gl.DEPTH_ATTACHMENT)
   const camera = new FlightCamera()
   const { eye, matrix: view } = camera
@@ -947,7 +958,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         rw = Math.ceil(w / 3)
         rh = Math.ceil(h / 3)
         gl.activeTexture(gl.TEXTURE2)
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, rw, rh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+        gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, rw, rh, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
         gl.bindRenderbuffer(gl.RENDERBUFFER, depth)
         gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, rw, rh)
       }
@@ -1038,7 +1049,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       const motion = Math.min(360, 1.5 * f.agl, (f.speed - 110) * 0.85)
       const mirrorLevel = sample(world.water, eye[0], eye[2])
       function landscape(mirror: boolean) {
-        gl.clear(gl.DEPTH_BUFFER_BIT)
+        gl.clear(gl.DEPTH_BUFFER_BIT | (mirror ? gl.COLOR_BUFFER_BIT : 0))
         mat4.multiply(vp, projection, view)
         if (mirror) {
           mat4.translate(vp, vp, [0, 2 * mirrorLevel, 0])
@@ -1051,6 +1062,7 @@ export function renderer(gl: WebGL2RenderingContext) {
           gl.uniform1i(land.splash, Number(splash))
           gl.uniform2f(land.viewport, w, h)
           gl.uniform1i(land.reflection, 2)
+          gl.uniform1f(land.mirrorLevel, mirrorLevel)
         }
         const altitude = mirror
           ? Math.max(360, 3 * (eye[1] - mirrorLevel))
@@ -1077,11 +1089,10 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniformMatrix4fv(sky.inverse, false, inverse)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
       }
-      gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, cloudTarget)
       gl.viewport(0, 0, rw, rh)
       // Clouds are soft, but ray marching them at every output pixel
       // is expensive. Reuse the reflection target before drawing water.
-      gl.clear(gl.DEPTH_BUFFER_BIT)
       clouds(false)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, scenery)
       gl.blitFramebuffer(0, 0, rw, rh, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR)
@@ -1095,14 +1106,15 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.disable(gl.BLEND)
       gl.enable(gl.DEPTH_TEST)
       gl.viewport(0, 0, rw, rh)
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, cloudTarget)
+      clouds(true)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, landTarget)
       landscape(true)
       // The reduced reflection target only needs tree silhouettes.
       if (eye[1] - mirrorLevel < 360 * treeRange) {
         use(fir)
         drawTrees(world, distance, true, treeRange)
       }
-      clouds(true)
       gl.bindFramebuffer(gl.FRAMEBUFFER, scenery)
       gl.viewport(0, 0, w, h)
       landscape(false)
