@@ -352,3 +352,33 @@ test('city collision follows a lot across a rotated terrain chart and clears a r
   generatePage(w, { x: pages, z: 0 })
   assert.ok(!hitsHouse(w, x, z, 0))
 })
+
+test('Susifan hillside foundations stay level across page boundaries', () => {
+  const { grid, seed } = world
+  const i = 539430
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  const city = w.districts!
+  for (const x of [0, -1]) for (const z of [-1, 0]) generatePage(w, { x, z })
+  let sloping = 0, crossing = 0
+  for (const lots of city.blocks) {
+    if (!lots) continue
+    for (let k = 0; k < lots.length; k += stride) {
+      const [x, z, a, b, c, s] = lots.subarray(k, k + stride)
+      if (lots[k + 7] >= 5 || Math.max(Math.abs(x), Math.abs(z)) > tile * cell - 24) continue
+      const floor = ground(w, x, z)
+      for (const u of [-a, 0, a]) for (const v of [-b, 0, b]) {
+        const px: number = x + u * c - v * s, pz: number = z + u * s + v * c
+        assert.equal(ground(w, px, pz), floor)
+        if (sample(w.h, px, pz) > floor + 1) sloping++
+        if (x * px < 0 || z * pz < 0) crossing++
+      }
+    }
+  }
+  assert.ok(sloping && crossing)
+  for (const trees of city.gardens) {
+    if (!trees) continue
+    for (let k = 0; k < trees.length; k += 4)
+      assert.ok(!hitsHouse(w, trees[k], trees[k + 1], 0))
+  }
+})

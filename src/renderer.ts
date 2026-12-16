@@ -138,6 +138,8 @@ export function renderer(gl: WebGL2RenderingContext) {
     }
     gl.linkProgram(p)
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p)!)
+    gl.useProgram(p)
+    gl.uniform1i(gl.getUniformLocation(p, 'districtMap'), 16)
     return {
       p,
       vp: gl.getUniformLocation(p, 'vp'),
@@ -571,8 +573,6 @@ export function renderer(gl: WebGL2RenderingContext) {
   texture(7)
   texture(8)
   texture(16, gl.NEAREST)
-  gl.useProgram(land.p)
-  gl.uniform1i(gl.getUniformLocation(land.p, 'districtMap'), 16)
   texture(11)
   texture(12)
   texture(14)
@@ -873,7 +873,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.activeTexture(gl.TEXTURE8)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.landUse)
       gl.activeTexture(gl.TEXTURE16)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, N, 2*N, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, world.districts?.pixels ?? null)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, N, 4*N, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, world.districts?.pixels ?? null)
       changed = true
       forest = world.forest
       peakBlock = lastBlock = lastNear = -1
@@ -895,8 +895,8 @@ export function renderer(gl: WebGL2RenderingContext) {
       patch(11, world.geography, area, N, gl.RGBA)
       patch(8, world.landUse, area, N, gl.RGBA)
       if (world.districts) {
-        patch(16, world.districts.pixels, area, N, gl.RGBA_INTEGER)
-        patch(16, world.districts.pixels, { ...area, z: area.z+N }, N, gl.RGBA_INTEGER)
+        for (let layer = 0; layer < 4; layer++)
+          patch(16, world.districts.pixels, { ...area, z: area.z + layer * N }, N, gl.RGBA_INTEGER)
       }
       changed = true
       patch(3, world.climate, area, N, gl.RGBA)

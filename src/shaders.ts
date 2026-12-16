@@ -154,12 +154,49 @@ vec2 fallLine(highp sampler2D map,vec2 q,int mask,float spacing,float rounding,o
   vec3 dz=vec3(1.-f.y,2.*f.y-1.,-f.y);
   return vec2(dot(dx,h*vec3(a.y,b.y,c.y)),dot(vec3(a.x,b.x,c.x),h*dz))/spacing;
 }
+uniform highp usampler2D districtMap;
+// Same oriented footprint and apron weights as graded() in foundations.ts.
+// Return the nearest lot's local coordinates for its front walk and edging.
+vec2 foundation(vec2 p,out vec4 lot,out float kind){
+  ivec2 at=ivec2(floor(p/24.))&1023;
+  uvec4 ids=texelFetch(districtMap,at+ivec2(0,2048),0);
+  vec3 sum=vec3(0.);
+  float nearest=6.;
+  lot=vec4(0.);
+  kind=-1.;
+  for(int j=0;j<8;j++){
+    int id=int((ids[j/2]>>uint((j%2)*16))&65535u)-1;
+    if(id<0)break;
+    uvec4 pad=texelFetch(districtMap,(at&-64)+ivec2(id&63,3072+(id>>6)),0);
+    if(j==7){ids=pad;j=-1;continue;}
+    vec3 site=uintBitsToFloat(pad.xyz);
+    vec2 axis=vec2((pad.ww>>uvec2(10,20))&1023u)/511.-1.;
+    vec2 uv=mat2(axis.x,-axis.y,axis.y,axis.x)*(p+origin-site.xy);
+    vec2 size=vec2(pad.w&31u,(pad.w>>5)&31u);
+    vec2 gap=abs(uv)-size;
+    float edge=max(gap.x,gap.y);
+    if(edge<nearest){
+      nearest=edge;
+      lot=vec4(uv,size);
+      kind=float(pad.w>>30);
+    }
+    if(edge<=.1)return vec2(site.z,1.);
+    float w=1.-smoothstep(.1,6.,edge);
+    sum.xy+=vec2(site.z,1.)*(w/max(.00001,1.-w));
+    sum.z=max(sum.z,w);
+  }
+  return vec2(sum.x/max(.00001,sum.y),sum.z);
+}
 float height(vec2 p,float water,out vec3 slope){
   slope=vec3(0.);
   float d=distance(p,eye.xz);
   if(d>=9950.)return distantLevel(distant,p)-256.;
   if(d>=7800.)return mix(bedrock(p),distantLevel(distant,p)-256.,smoothstep(7800.,9950.,d));
-  if(d>=2450.)return bedrock(p);
+  vec4 lot;
+  float kind;
+  vec2 pad=foundation(p,lot,kind);
+  if(pad.y>=1.)return pad.x;
+  if(d>=2450.)return mix(bedrock(p),pad.x,pad.y);
   float amplitude=textureLod(climateMap,uv(p),0.).a;
   float rounding=smoothstep(.04,.44,amplitude)*(1.-smoothstep(1600.,2450.,d));
   float h;
@@ -177,7 +214,8 @@ float height(vec2 p,float water,out vec3 slope){
     slope.xy+=shore.yz;
     h+=shore.x;
   }
-  return h;
+  slope*=1.-pad.y;
+  return mix(h,pad.x,pad.y);
 }
 float height(vec2 p){vec3 unused;return height(p,waterLevel(p),unused);}
 float noise(vec2 p){return texture(grain,p/256.).r;}
@@ -464,7 +502,6 @@ uniform float opacity;
 uniform sampler2D overlayMap;
 uniform sampler2D numbers;
 in vec3 pos;
-uniform highp usampler2D districtMap;
 ivec2 districtCell(){return ivec2(floor((pos.xz+12.)/24.)) & 1023;}
 // Round caps overlap at a bend. Taking the minimum first also keeps a
 // through road continuous where a second road or farm lane joins it.
@@ -497,7 +534,7 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     vec3 gap=sqrt(streets);
     c=mix(c,light*vec3(.76,.67,.53),1.-smoothstep(2.5-aa,2.5+aa,gap.z));
     float curb=min(gap.x-3.2,gap.y-8.);
-    c=mix(c,light*vec3(.57,.545,.49),1.-smoothstep(1.-aa,1.+aa,curb));
+    c=mix(c,light*vec3(.57,.545,.49),1.-smoothstep(2.4-aa,2.4+aa,curb));
     float stripe=1.-smoothstep(.15,.16+aa,min(gap.y,abs(gap.y-7.5)));
     vec3 pavement=vec3(.245,.254,.26)+stripe*vec3(.59,.51,.28);
     c=mix(c,light*pavement,1.-smoothstep(-aa,aa,curb));
@@ -510,15 +547,47 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
   return mix(c,light*ballast,1.-smoothstep(3.1-aa,3.1+aa,d.y));
 }
 vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float light,float fleck){
-  if(plot.z < -10.){
+  if(plot.z < -32.){
+    float code=round(-plot.z/16.),angle=plot.z+16.*code;
+    float a=cos(angle),b=sin(angle);
+    vec2 p=abs(plot.xy+mat2(a,-b,b,a)*offset);
+    float aa=clamp(pixel*.4,.09,2.);
+    float pattern=floor((code-4.)/32.),r=mod(code-4.,32.);
+    float edge=pattern==1.?length(p):max(p.x,p.y);
+    float walk=pattern==0.||pattern>=4.?min(p.x,p.y):pattern==2.?p.x:p.y;
+    vec3 stone=vec3(.69,.61,.49)*(.97+.32*fleck);
+    vec3 lawn=vec3(.294,.4,.18)*(.95+fleck+.21*noise(pos.xz/26.));
+    vec3 yard=lawn;
+    if(r>=5.){
+      // Alternate walled beds, circular walks, vegetable rows and open groves.
+      float path=walk-1.1;
+      if(pattern!=3.)path=min(path,abs(edge-r+1.)-1.);
+      vec3 beds=mix(vec3(.135,.265,.092),lawn,smoothstep(.35-aa,1.35+aa,path));
+      if(pattern==2.){
+        float row=cos(p.y*1.6);
+        beds=mix(vec3(.44,.315,.18),vec3(.251,.367,.12),.5+.5*row);
+      }
+      if(pattern>=4.){
+        float planter=length(p-.66*r)-r*.16;
+        beds=mix(vec3(.128,.32,.115),vec3(.556,.45,.36),smoothstep(-aa,aa,planter));
+        float centre=pattern==4.?length(p):edge;
+        beds=mix(stone,beds,smoothstep(-aa,aa,centre-r*.32));
+        beds=mix(pattern==4.?vec3(.16,.44,.47):lawn,beds,smoothstep(-aa,aa,centre-r*.22));
+        yard=mix(stone,lawn,smoothstep(r,r+18.,edge));
+        if(edge<r-2.)path=2.;
+      }
+      yard=mix(yard,beds,1.-smoothstep(r-1.-aa,r-1.+aa,edge));
+      yard=mix(yard,stone,(1.-smoothstep(-aa,aa,path))*(1.-smoothstep(r+10.,r+24.,edge)));
+    }
+    c=mix(c,yard*light,smoothstep(.1,.55,useMask.y));
+  }else if(plot.z < -10.){
     float angle=plot.z+16.,a=cos(angle),b=sin(angle);
     vec2 at=plot.xy+mat2(a,-b,b,a)*offset;
     float lane=1.-smoothstep(5.,7.,abs(at.x+29.));
     float seam=step(.93,fract(at.y/22.));
     vec3 pavement=mix(vec3(.46,.456,.42),vec3(.255,.26,.26),lane);
     return corridor(light*pavement*(1.-.06*seam+.22*fleck),plot,offset,pixel,light);
-  }
-  if(max(useMask.x,useMask.y)>.03){
+  }else if(max(useMask.x,useMask.y)>.03){
     float phase=floor((plot.z+4.)/16.), angle=plot.z-phase*16.;
     float a=cos(angle), b=sin(angle);
     vec2 u=plot.xy+mat2(a,-b,b,a)*offset;
@@ -561,6 +630,26 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
     vec3 soil=mix(vec3(.63,.454,.301),vec3(.269,.228,.209),pit);
     soil*=(.73+.38*step(.22,bench)+fleck)*light;
     c=mix(c,soil,smoothstep(.04,.16,pit));
+  }
+  if(pixel<9.){
+    vec4 lot;
+    float kind;
+    vec2 pad=foundation(pos.xz,lot,kind);
+    if(kind>=0.){
+      vec2 gap=abs(lot.xy)-lot.zw;
+      float edge=max(gap.x,gap.y);
+      // A coarse terrain triangle can cross the pad between mesh vertices.
+      if(edge<-.05 && pos.y>pad.x+.04 && distance(pos.xz,eye.xz)<6000.)discard;
+      float aa=clamp(pixel*.4,.08,1.4);
+      float path=min(edge-(kind==0.?1.:1.8),abs(lot.x)-1.);
+      if(kind==0. && lot.y>lot.w+2.)path=edge-1.;
+      vec3 paving=vec3(.69,.626,.51)*(.97+fleck*.24);
+      if(kind==0. && lot.y>lot.w+1.){
+        float beds=max(abs(abs(lot.x)-lot.z*.51)-lot.z*.32,abs(gap.y-3.3)-1.4);
+        c=mix(c,light*vec3(.18,.31,.095)*(1.+fleck),1.-smoothstep(-aa,aa,beds));
+      }
+      c=mix(c,light*paving,(1.-smoothstep(-aa,aa,path))*(1.-smoothstep(5.,6.,edge)));
+    }
   }
   return corridor(c,plot,offset,pixel,light);
 }

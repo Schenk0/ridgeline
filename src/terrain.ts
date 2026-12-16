@@ -12,6 +12,7 @@ import {
   type Air,
 } from './climate.ts'
 import { districts, develop } from './districts.ts'
+import { graded } from './foundations.ts'
 import { iceCover } from './ice.ts'
 import { regionalErosion } from './erosion.ts'
 import { clamp, gx, gz, hash, mix, noise, random, smooth } from './noise.ts'
@@ -739,6 +740,10 @@ export function frozenWater(world: World, x: number, z: number, level: number) {
 }
 
 export function ground(world: World, x: number, z: number) {
+  const h = naturalGround(world, x, z)
+  return world.districts ? graded(world.districts, x, z, h) : h
+}
+function naturalGround(world: World, x: number, z: number) {
   let h = sample(world.h, x, z)
   const amplitude = channel(world.climate, N, x / cell, z / cell, 4, 3)
   const water = sample(world.water, x, z)
