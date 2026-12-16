@@ -2277,6 +2277,7 @@ void main(){
   float shrink=1.-smoothstep(6000.,8000.,d);
   float h=mix(style>=8.?30.*shrink:-9.,top*shrink,v);
   if(style>=9.)h=top-(style==11.?7.:1.4)*(1.-v);
+  if(style>=9. && style<11.)h+=corner.x*lot.z*tan((fract(style)-.5)*3.14159265);
   if(style>=13.){
     bool canopy=style>=17.&&style<18.||style>=19.&&style<20.;
     h=mix(canopy?top-.42:style==21.?top-3.:-2.,top,v);

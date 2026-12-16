@@ -19,7 +19,7 @@ import {
   counter,
 } from './neighbourhood.ts'
 import { graded } from './foundations.ts'
-import { stride } from './districts.ts'
+import { deckTop, stride } from './districts.ts'
 import { generatePlanet, type Planet } from './geology.ts'
 import { clamp } from './noise.ts'
 import type { Point } from './roads.ts'
@@ -125,7 +125,7 @@ function survey(town: Town) {
   const bridges: Point[] = []
   for (const arr of lots)
     for (let j = 0; j < arr.length; j += stride) {
-      if (arr[j + 7] !== 9) continue
+      if (Math.floor(arr[j + 7]) !== 9) continue
       const x = arr[j],
         z = arr[j + 1]
       if (
@@ -724,7 +724,9 @@ function inspect(u: number, v: number) {
         if (Math.abs(dx) > 18 || Math.abs(dz) > 18 || (style >= 9 ? !roads : !buildings)) continue
         const c = arr[j + 4],
           s = arr[j + 5]
-        if (Math.abs(dx * c + dz * s) <= arr[j + 2] && Math.abs(dz * c - dx * s) <= arr[j + 3]) {
+        const along = dx * c + dz * s
+        if (Math.abs(along) <= arr[j + 2] && Math.abs(dz * c - dx * s) <= arr[j + 3]) {
+          const top = style >= 9 && style < 11 ? deckTop(arr[j + 6], style, along) : arr[j + 6]
           const kind =
             structures[Math.floor(style)] ??
             (style === 4.75
@@ -736,7 +738,7 @@ function inspect(u: number, v: number) {
                   : (b?.zone ?? 'Building'))
           el('readout').textContent =
             style >= 5
-              ? kind + ' · ' + Math.round(arr[j + 6]) + ' m elevation'
+              ? kind + ' · ' + Math.round(top) + ' m elevation'
               : `${kind} · ${Math.round(arr[j + 6])} m tall · Ground ${Math.round(h)} m`
           return
         }

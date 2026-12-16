@@ -309,6 +309,27 @@ test('a rural bend draws both connected approaches and its farm lane reaches the
   assert.ok(asphalt.some(line => (line & 65535) === joint))
 })
 
+test('a steep bridge keeps a continuous deck across terrain pages', () => {
+  const w = createWorld(planet.seed, 0, { planet, frame: frameAt([0, 0, 1]) })
+  const edge = tile * cell, z = edge / 2
+  const site = w.shape(edge, z)
+  w.shape = x => {
+    const water = 900 + (x - edge) / 4
+    return { ...site, water, h: water - 2 }
+  }
+  w.districts!.nearby = () => [
+    { x: edge - 48, z, dx: 96, dz: 0, y: 888, dy: 24, rail: false, track: false },
+  ]
+  for (const x of [1, 0]) generatePage(w, { x, z: 0 })
+  for (let x = edge - 47; x <= edge + 47; x++) {
+    const top = 902.5 + (x - edge) / 4
+    const actual = deckHeight(w, x, z)
+    assert.ok(actual && Math.abs(actual - top) < .01, `at ${x} expected ${top}, got ${actual}`)
+    assert.ok(hitsHouse(w, x, z, top - .1))
+    assert.ok(!hitsHouse(w, x, z, top + .1))
+  }
+})
+
 test('freight and contact probes share a raised deck across the river west of Himeles', () => {
   const { grid, seed } = world
   const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
@@ -317,7 +338,7 @@ test('freight and contact probes share a raised deck across the river west of Hi
   generatePage(w, { x: -2, z: 0 })
   const blocks = w.districts!.blocks[pageIndex(-2, 0)]!
   for (let k = 0; k < blocks.length; k += stride) {
-    if (blocks[k + 7] !== 9) continue
+    if (Math.floor(blocks[k + 7]) !== 9) continue
     const x = blocks[k], z = blocks[k + 1]
     const water = sample(w.water, x, z)
     if (ground(w, x, z) >= water) continue
