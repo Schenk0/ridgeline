@@ -1,5 +1,6 @@
 import { mat4, quat, vec3 } from 'gl-matrix'
 import type { Flight } from './flight.ts'
+import { tau } from './noise.ts'
 import { clamp, surface, type World } from './terrain.ts'
 
 const ahead = [0, 0, -1] as const
@@ -37,7 +38,7 @@ export class FlightCamera {
   private idle = 0
   private distance = 1
   private targetDistance = 1
-  private shot?: { x: number; y: number; z: number; cut: number }
+  private shot?: { x: number; y: number; z: number; cut: number; orbitRadius?: number }
   private angle = 0
   flybyFov = 0
 
@@ -46,13 +47,31 @@ export class FlightCamera {
   }
 
   look(dx: number, dy: number) {
-    // Restart at the current view if the player interrupts the return.
-    if (this.idle > rest) {
+    const f = this.lastFlight
+    const shot = this.shot
+    if (shot && f && !shot.orbitRadius) {
+      // Start a manual orbit from the current flyby, wherever the plane is in the pass.
+      const x = shot.x - f.originX - f.x
+      const y = shot.y - f.y
+      const z = shot.z - f.originZ - f.z
+      shot.orbitRadius = Math.hypot(x, y, z)
+      this.yaw = this.targetYaw = Math.atan2(-x, z)
+      this.lookPitch = this.targetPitch = Math.atan2(-y, Math.hypot(x, z))
+    } else if (this.idle > rest) {
+      // Restart at the current view if the player interrupts the return.
       this.targetYaw = this.yaw
       this.targetPitch = this.lookPitch
     }
     this.idle = 0
-    this.targetYaw = clamp(this.targetYaw + dx, -Math.PI, Math.PI)
+    this.targetYaw += dx
+    if (this.mode === 'pilot') {
+      this.targetYaw = clamp(this.targetYaw, -Math.PI, Math.PI)
+    } else if (Math.abs(this.targetYaw) > Math.PI) {
+      // Shift both angles together so smoothing stays continuous and the return takes the short way.
+      const turns = Math.round(this.targetYaw / tau) * tau
+      this.targetYaw -= turns
+      this.yaw -= turns
+    }
     this.targetPitch = clamp(this.targetPitch - dy, -1.16, 1.52)
   }
 
@@ -126,7 +145,14 @@ export class FlightCamera {
     const { eye, forward, up } = this
     let shot = this.shot
     const radius = f.profile.chase
-    if (
+    if (shot?.orbitRadius && this.idle <= rest) {
+      const horizontal = shot.orbitRadius * Math.cos(this.lookPitch)
+      const dx = -horizontal * Math.sin(this.yaw)
+      const dz = horizontal * Math.cos(this.yaw)
+      shot.x = x + dx
+      shot.z = z + dz
+      shot.y = Math.max(f.y - shot.orbitRadius * Math.sin(this.lookPitch), this.clearance(f, world, dx, dz))
+    } else if (
       !shot ||
       time >= shot.cut ||
       Math.hypot(shot.x - x, shot.z - z) < radius ||
@@ -148,6 +174,8 @@ export class FlightCamera {
         cut: time + 2.1 * lead,
       }
       this.shot = shot
+    } else {
+      shot.orbitRadius = undefined
     }
     vec3.set(eye, shot.x - f.originX, shot.y, shot.z - f.originZ)
     vec3.set(forward, f.x - eye[0], f.y - eye[1], f.z - eye[2])

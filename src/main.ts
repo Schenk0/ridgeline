@@ -755,7 +755,7 @@ scene.onpointerdown = (e) => {
 }
 // Locked browsers send relative mouse events even with a stationary pointer.
 scene.onmousemove = (e) => {
-  if (recentering || !flightActive() || cameraMode === 'cinematic') return
+  if (recentering || !flightActive()) return
   if (!e.movementX && !e.movementY) return
   const sensitivity = Math.PI / Math.max(300, innerWidth * 0.46)
   world.camera.look(e.movementX * sensitivity, e.movementY * sensitivity)
@@ -785,7 +785,7 @@ function readStick(dt: number) {
   }
   if (!pad) return input
   const axis = (v: number) => Math.sign(v) * clamp((Math.abs(v) - 0.13) / 0.87)
-  if (cameraMode === 'horizon') {
+  if (cameraMode !== 'pilot') {
     const x = axis(pad.axes[2] ?? 0),
       y = axis(pad.axes[3] ?? 0)
     if (x || y) world.camera.look(x * Math.PI * dt, y * Math.PI * dt)
