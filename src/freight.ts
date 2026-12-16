@@ -1,3 +1,5 @@
+import { boats } from './boats.ts'
+import { geometry } from './mesh.ts'
 import { deckHeight } from './districts.ts'
 import { project, type Atlas } from './chart.ts'
 import { civilisation } from './civilisation.ts'
@@ -55,27 +57,39 @@ function schedule({ planet, frame }: Atlas, {paths,channels}: NonNullable<World[
     const good = cargo.indexOf(Math.max(...cargo))
     const speed = (sea ? 9 : rail ? 24 : 16) * (Math.sign(net[good]) || 1)
     const paint = [0xe6bf77,0x964633,0x393e44,0xca7540,0x7d919e,0x936945][good]
-    for (const l of leg) lines.push({ ...l, sea, rail, spacing, phase, speed, paint })
+    for (const l of leg) lines.push({ ...l, key, sea, rail, spacing, phase, speed, paint })
   }
   return lines
 }
 
+// Boats supply mesh positions and normals in the slots used for box instances
+// on land. A nonzero heading places the entire mesh on its sea route.
 export const vehicleVert = common + `
 layout(location=0) in vec4 base;
 layout(location=1) in vec4 body;
 layout(location=2) in vec4 paint;
+uniform vec4 boat;
 out vec3 rgb;
 void main(){
-  int f=gl_VertexID/6, k=gl_VertexID%6;
-  float u=(k==1||k==2||k==4)?1.:-1.,v=(k==0||k==1||k==3)?0.:1.;
-  float side=f%2==0?1.:-1.;
-  vec3 q=f==4?vec3(u,1.,v):f<2?vec3(side,v,u):vec3(u,v,side);
-  vec3 n=f==4?vec3(0.,1.,0.):f<2?vec3(side,0.,0.):vec3(0.,0.,side);
-  mat2 axis=mat2(body.zw,-body.w,body.z);
-  n.xz=axis*n.xz;
-  vec3 p=vec3(base.x-origin.x,base.y,base.z-origin.y);
-  p.xz+=axis*(q.xz*body.xy);
-  p.y+=q.y*base.w+paint.w*q.x;
+  vec3 p,n;
+  if(boat.zw!=vec2(0.)){
+    mat2 axis=mat2(boat.zw,-boat.w,boat.z);
+    p=base.xyz;
+    p.xz=boat.xy-origin+axis*p.xz;
+    n=body.xyz;
+    n.xz=axis*n.xz;
+  }else{
+    int f=gl_VertexID/6, k=gl_VertexID%6;
+    float u=(k==1||k==2||k==4)?1.:-1.,v=(k==0||k==1||k==3)?0.:1.;
+    float side=f%2==0?1.:-1.;
+    vec3 q=f==4?vec3(u,1.,v):f<2?vec3(side,v,u):vec3(u,v,side);
+    n=f==4?vec3(0.,1.,0.):f<2?vec3(side,0.,0.):vec3(0.,0.,side);
+    mat2 axis=mat2(body.zw,-body.w,body.z);
+    n.xz=axis*n.xz;
+    p=vec3(base.x-origin.x,base.y,base.z-origin.y);
+    p.xz+=axis*(q.xz*body.xy);
+    p.y+=q.y*base.w+paint.w*q.x;
+  }
   rgb=fog(paint.rgb*(.54+.77*sunlight(sun.y)*max(dot(n,sun),0.)),p);
   gl_Position=vp*vec4(curved(p),1.);
 }`
@@ -85,7 +99,9 @@ in vec3 rgb;
 out vec4 color;
 void main(){color=vec4(rgb,1.);}`
 
-export function freight(gl: WebGL2RenderingContext) {
+export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
+  const ships = boats.map(build => geometry(gl, build().vertices))
+  const boat = gl.getUniformLocation(program, 'boat')
   const vao = gl.createVertexArray()
   const buffer = gl.createBuffer()
   gl.bindVertexArray(vao)
@@ -122,30 +138,31 @@ export function freight(gl: WebGL2RenderingContext) {
           const lane = sea || rail ? 0 : 1.8*sign
           const a = l.x + dx*along - dz*lane, b = l.z + dz*along + dx*lane
           if ((a-x)**2 + (b-z)**2 > reach**2) continue
-          if (sea && (ground(world,a,b) > -3 || sample(world.water,a,b) > 0)) continue
-          const y = sea ? 0 : roadHeight(world,a,b)
-          const slope = sea ? 0 : (roadHeight(world,a+dx*5,b+dz*5)-roadHeight(world,a-dx*5,b-dz*5))/10
+          if (sea) {
+            if (ground(world,a,b) > -3 || sample(world.water,a,b) > 0) continue
+            // Recover the ship's slot before wrapping at each leg so it keeps
+            // its model through turns and chart changes in either direction.
+            const slot = Math.round((start + d - phase - time*speed) / spacing)
+            gl.uniform4f(boat,a,b,sign*dx,sign*dz)
+            ships[hash(l.key,slot,world.seed) % ships.length]()
+            continue
+          }
+          const y = roadHeight(world,a,b)
+          const slope = (roadHeight(world,a+dx*5,b+dz*5)-roadHeight(world,a-dx*5,b-dz*5))/10
           if (Math.abs(slope) > .3) continue
           function box(shift: number, floor: number, len: number, width: number, h: number, color: number) {
             const u = shift*sign
             boxes.push(a+dx*u, y+floor+h*.5+slope*u, b+dz*u,h*.5, len*.5,width*.5,dx,dz,
               (color >> 16)/255, ((color >> 8)&255)/255, (color&255)/255, slope*len*.5)
           }
-          if (sea) {
-            box(0,-2,72,16,8,0x374756)
-            box(39,-1,6,9,7,0x374756)
-            box(-23,6,12,15,12,0xe5e5dd)
-            box(-23,14,13,16,2,0x294554)
-            for (let j = 0; j < 4; j++) box(-9+12*j,6,11,13,6,j%2 ? paint : 0x98472a)
-          } else {
-            box(0,0,rail ? 15 : 10,2.4,1,0x323336)
-            box(rail ? 0 : -1.5,1,rail ? 14 : 7,rail ? 3 : 2.5,3,rail && !k ? 0xe59a26 : paint)
-            if (!rail) box(3.5,1,2.8,2.4,2.2,0xdedfdc)
-          }
+          box(0,0,rail ? 15 : 10,2.4,1,0x323336)
+          box(rail ? 0 : -1.5,1,rail ? 14 : 7,rail ? 3 : 2.5,3,rail && !k ? 0xe59a26 : paint)
+          if (!rail) box(3.5,1,2.8,2.4,2.2,0xdedfdc)
         }
       }
     }
     if (!boxes.length) return
+    gl.uniform4f(boat,0,0,0,0)
     gl.bindVertexArray(vao)
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     gl.bufferData(gl.ARRAY_BUFFER, Float32Array.from(boxes), gl.STREAM_DRAW)
