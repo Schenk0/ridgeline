@@ -4,7 +4,7 @@ import { approachStart, fieldMargin, gradeSite, localPoint, runwayPair } from '.
 import { hitsBuilding } from '../src/airportBuildings.ts'
 import { civilisation, generations, industry } from '../src/civilisation.ts'
 import { countries, migration, readSociety } from '../src/societyMap.ts'
-import { hitsHouse, stride } from '../src/districts.ts'
+import { deckHeight, hitsHouse, stride } from '../src/districts.ts'
 import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
 import { departure, Flight, input } from '../src/flight.ts'
 import { plant } from '../src/forest.ts'
@@ -15,8 +15,9 @@ import { planetSample } from '../src/planetTerrain.ts'
 import { alignment } from '../src/roads.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
+import { mapChart } from '../src/surfaceMap.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
-import { cell, N, createWorld, frozenWater, generatePage, ground, pages, tile } from '../src/terrain.ts'
+import { cell, N, createWorld, frozenWater, generatePage, ground, pageIndex, pages, sample, tile } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
 
@@ -236,6 +237,35 @@ test('road surveys go around a steep hill while keeping both junctions fixed', (
   assert.ok(Math.max(...route.map(p => p.y)) < 60)
 })
 
+test('Meha receives its land routes at separate street junctions and keeps the quay drive local', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.find(t => t.name === 'Meha')!.cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const city = createWorld(seed, 0, { planet: world, frame }).districts!
+  const { junctions } = city.plans.get(i)!
+  // A distant map lookup should recover the same streets without building flight pages.
+  const map = mapChart({ planet: world, frame })
+  const streets = (plan: typeof city.chart.plan) => plan.plans.get(i)!.junctions.map(j => [j.x, j.z, j.links.length])
+  assert.deepEqual(streets(map.plan), streets(city))
+  const gates = new Set()
+  for (const [route, legs] of city.paths) {
+    const start = route.path[0] === i
+    if (!start && route.path.at(-1) !== i) continue
+    const points = [...legs.values()].flat()
+    const terminal = start ? points[0] : points.at(-1)!
+    // Rails run eleven metres beside the paved approach.
+    const gate = junctions.find(a => Math.hypot(a.x-terminal.x, a.z-terminal.z) < (route.rail ? 12 : 1))
+    assert.ok(gate && gate.links.some(l => l.avenue))
+    assert.ok(Math.hypot(gate.x, gate.z) > 1500)
+    gates.add(gate)
+  }
+  assert.equal(gates.size, 4)
+  assert.ok(!city.nearby(0, 0, 50).some(l => !l.street))
+  const port = city.works.find(b => b.quay && Math.hypot(b.x,b.z)<500)!
+  const drive = city.nearby(port.x, port.z, 450).filter(l => !l.street && !l.track && !l.rail)
+  assert.ok(drive.some(l => junctions.some(a => Math.hypot(a.x-l.x-l.dx,a.z-l.z-l.dz)<1)))
+})
+
 test('port earthworks reclaim the apron and dredge the water outside the quay', () => {
   const { grid, seed } = world
   const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
@@ -243,7 +273,16 @@ test('port earthworks reclaim the apron and dredge the water outside the quay', 
   const w = createWorld(seed, 0, { planet: world, frame })
   const port = w.districts!.works.find(b => b.quay && Math.hypot(b.x,b.z)<1500)
   assert.ok(port)
-  const { x, z, c, s } = port
+  const { x, z, c, s, lots } = port
+  const channel = w.districts!.channels.get(i)!
+  assert.equal(channel.length, 2)
+  // The bow reaches 42 m from the ship centre and the hull is 16 m wide.
+  const bow = Math.hypot(channel[0].x-x,channel[0].z-z)-42
+  for (let k = 0; k < lots.length; k += stride) {
+    const dx = lots[k]-x, dz = lots[k+1]-z
+    if (dx*c+dz*s+lots[k+2] > bow)
+      assert.ok(Math.abs(dz*c-dx*s)-lots[k+3] > 8)
+  }
   generatePage(w, { x: Math.floor(x/(tile*cell)), z: Math.floor(z/(tile*cell)) })
   for (const u of [-72, -24, 0]) assert.ok(Math.abs(ground(w,x+u*c,z+u*s)-3) < .25)
   assert.ok(ground(w,x+120*c,z+120*s) <= -8)
@@ -275,6 +314,49 @@ test('a rural bend draws both connected approaches and its farm lane reaches the
   assert.ok(asphalt.some(line => (line & 65535) === joint))
 })
 
+test('a steep bridge keeps a continuous deck across terrain pages', () => {
+  const w = createWorld(planet.seed, 0, { planet, frame: frameAt([0, 0, 1]) })
+  const edge = tile * cell, z = edge / 2
+  const site = w.shape(edge, z)
+  w.shape = x => {
+    const water = 900 + (x - edge) / 4
+    return { ...site, water, h: water - 2 }
+  }
+  w.districts!.nearby = () => [
+    { x: edge - 48, z, dx: 96, dz: 0, y: 888, dy: 24, rail: false, track: false },
+  ]
+  for (const x of [1, 0]) generatePage(w, { x, z: 0 })
+  for (let x = edge - 47; x <= edge + 47; x++) {
+    const top = 902.5 + (x - edge) / 4
+    const actual = deckHeight(w, x, z)
+    assert.ok(actual && Math.abs(actual - top) < .01, `at ${x} expected ${top}, got ${actual}`)
+    assert.ok(hitsHouse(w, x, z, top - .1))
+    assert.ok(!hitsHouse(w, x, z, top + .1))
+  }
+})
+
+test('freight and contact probes share a raised deck across the river west of Himeles', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  generatePage(w, { x: -2, z: 0 })
+  const blocks = w.districts!.blocks[pageIndex(-2, 0)]!
+  for (let k = 0; k < blocks.length; k += stride) {
+    if (Math.floor(blocks[k + 7]) !== 9) continue
+    const x = blocks[k], z = blocks[k + 1]
+    const water = sample(w.water, x, z)
+    if (ground(w, x, z) >= water) continue
+    const top = deckHeight(w, x, z)
+    assert.ok(top && top > water + 1)
+    assert.ok(hitsHouse(w, x, z, top - 0.5))
+    assert.ok(!hitsHouse(w, x, z, top + 0.5))
+    assert.ok(!hitsHouse(w, x, z, water))
+    return
+  }
+  assert.fail('Expected a road bridge above open water')
+})
+
 test('city collision follows a lot across a rotated terrain chart and clears a reused page', () => {
   const { grid, seed } = world
   const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
@@ -295,4 +377,34 @@ test('city collision follows a lot across a rotated terrain chart and clears a r
   assert.ok(hitsHouse(other, p.x, p.z, ground(other, p.x, p.z) + 2))
   generatePage(w, { x: pages, z: 0 })
   assert.ok(!hitsHouse(w, x, z, 0))
+})
+
+test('Susifan hillside foundations stay level across page boundaries', () => {
+  const { grid, seed } = world
+  const i = 539430
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  const city = w.districts!
+  for (const x of [0, -1]) for (const z of [-1, 0]) generatePage(w, { x, z })
+  let sloping = 0, crossing = 0
+  for (const lots of city.blocks) {
+    if (!lots) continue
+    for (let k = 0; k < lots.length; k += stride) {
+      const [x, z, a, b, c, s] = lots.subarray(k, k + stride)
+      if (lots[k + 7] >= 5 || Math.max(Math.abs(x), Math.abs(z)) > tile * cell - 24) continue
+      const floor = ground(w, x, z)
+      for (const u of [-a, 0, a]) for (const v of [-b, 0, b]) {
+        const px: number = x + u * c - v * s, pz: number = z + u * s + v * c
+        assert.equal(ground(w, px, pz), floor)
+        if (sample(w.h, px, pz) > floor + 1) sloping++
+        if (x * px < 0 || z * pz < 0) crossing++
+      }
+    }
+  }
+  assert.ok(sloping && crossing)
+  for (const trees of city.gardens) {
+    if (!trees) continue
+    for (let k = 0; k < trees.length; k += 4)
+      assert.ok(!hitsHouse(w, trees[k], trees[k + 1], 0))
+  }
 })

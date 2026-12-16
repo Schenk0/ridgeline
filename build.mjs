@@ -80,10 +80,13 @@ async function standalone(template, entry, stylesheet, banner) {
     transform: { define: { __BENCHMARK__: String(benchmark) } },
     platform: 'browser',
     plugins: [{
-      name: 'strip-shader-comments',
+      name: 'compact-shaders',
       transform(code, id) {
-        // JavaScript minifiers leave line comments inside GLSL strings intact.
-        if (/\/(shaders|globe|landscape)\.ts$/.test(id)) return code.replace(/^ *\/\/.*$/gm, '')
+        // JS minification preserves comments and indentation inside GLSL strings.
+        // Keep line breaks for shader directives and TypeScript statement boundaries.
+        if (/\/(shaders|globe|landscape|groundCover|sky|relief|ice)\.ts$/.test(id)) {
+          return code.replace(/^ *\/\/.*$/gm, '').replace(/\n\s+/g, '\n')
+        }
       },
     }],
   })
@@ -95,7 +98,7 @@ async function standalone(template, entry, stylesheet, banner) {
   }
   if (/<\/script/i.test(script)) throw Error('Unexpected closing script tag')
   const { code: css } = await transform(await readFile(stylesheet, 'utf8'), { loader: 'css', minify: true })
-  template = template.replace(/^ +/gm, '')
+  template = template.replace(/\n\s+/g, '\n')
   if (benchmark) template = template.replace('<head>', '<head><meta name="benchmark">')
   const html = template
     .replace(`<link rel="stylesheet" href="/${stylesheet}" />`, () => `<style>${css}</style>`)
@@ -158,3 +161,5 @@ await mkdir('dist', { recursive: true })
 await writeStandalone('dist/Ridgeline.html', html)
 const planet = await readFile('planet.html', 'utf8')
 await writeStandalone('dist/Planet.html', await standalone(planet, 'src/planet.ts', 'src/planet.css'))
+const cities = await readFile('cities.html', 'utf8')
+await writeStandalone('dist/Cities.html', await standalone(cities, 'src/cities.ts', 'src/cities.css'))

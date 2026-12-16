@@ -330,6 +330,8 @@ function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
 }
 
 export type View = {
+  chart?: import('./surfaceMap.ts').Chart
+  surface?: boolean
   frame: number[], scale: number, layer: number, faults: boolean, stage: number, grid: boolean,
   displacement: number, moving: boolean, generation?: number, sun?: Vector, spin?: number[]
 }
@@ -498,7 +500,7 @@ export function globe(canvas: HTMLCanvasElement) {
         }
         sphere(view.moving ? 96 : planet.grid.size)
       } else gl.drawArrays(gl.TRIANGLES, 0, 3)
-      if (close) local!.draw(view, close)
+      if (close) return local!.draw(view, close)
     },
   }
 }

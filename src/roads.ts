@@ -1,5 +1,6 @@
+import { feed, nearestJunction, type Junction } from './cityPlan.ts'
 import { fieldMargin, localPoint, type Airport } from './airports.ts'
-import { direction, frameAt, project, type Atlas } from './chart.ts'
+import { direction, frameAt, project, radiusM, type Atlas } from './chart.ts'
 import { civilisation, type Route } from './civilisation.ts'
 import { frontier } from './migration.ts'
 import { hash, mix } from './noise.ts'
@@ -7,7 +8,15 @@ import { planetSample } from './planetTerrain.ts'
 
 export type Point = { x: number; z: number }
 type Station = Point & { y: number }
-export type Line = Point & { dx: number; dz: number; y: number; dy: number; rail: boolean; track: boolean }
+export type Line = Point & {
+  dx: number
+  dz: number
+  y: number
+  dy: number
+  rail: boolean
+  track: boolean
+  street?: 'local' | 'avenue' | 'walk'
+}
 type Survey = (x: number, z: number) => { h: number; water: number; reserved?: boolean }
 
 // A* on a strip aligned with the two intersections. The queue contains
@@ -106,16 +115,18 @@ const surveys = new WeakMap<Atlas['planet'], Map<number, Station[]>>()
 
 // Build the shared network before surveying. A through road may move away
 // from regional cell centres, while towns and branching junctions stay fixed.
-export function roads(atlas: Atlas, fields: Airport[]) {
+export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
   const { planet, frame } = atlas
   const { grid, seed } = planet
   const edgeKey = (i: number, j: number) => Math.min(i, j) * grid.x.length + Math.max(i, j)
   const { towns, routes } = civilisation(planet)
   const previousSurveys = surveys.get(planet)
   const currentSurveys = new Map<number, Station[]>()
-  surveys.set(planet, currentSurveys)
+  // A small map survey must not evict the flight chart's cached routes.
+  if (!mapRange) surveys.set(planet, currentSurveys)
+  const horizon = mapRange ? Math.cos((mapRange + 6000) / radiusM) : 0.98
   const nodes = new Map<number, Set<number>>()
-  const edges = new Map<number, { i: number; j: number; rail: boolean; points: Point[] }>()
+  const edges = new Map<number, { i: number; j: number; rail: boolean; points: Station[] }>()
   const lines: Line[] = []
   // A page or farmstead only needs nearby segments. Index each start once
   // and include the longest possible segment in the search margin.
@@ -131,16 +142,24 @@ export function roads(atlas: Atlas, fields: Airport[]) {
       }
     return found
   }
-  const verges: { start: Point; end: Point; key: number }[] = []
-  function line(a: Point, b: Point, rail = false, track = false, y = NaN, end = NaN) {
+  const verges: { start: Station; end: Station; key: number }[] = []
+  function line(
+    a: Point,
+    b: Point,
+    rail = false,
+    track = false,
+    y = NaN,
+    end = NaN,
+    street?: Line['street'],
+  ) {
     const dx = b.x - a.x,
       dz = b.z - a.z
     if (Math.max(Math.abs(dx), Math.abs(dz)) > 96) {
       const mid = { x: a.x + dx / 2, z: a.z + dz / 2 }
-      line(a, mid, rail, track, y, (y + end) / 2)
-      line(mid, b, rail, track, (y + end) / 2, end)
+      line(a, mid, rail, track, y, (y + end) / 2, street)
+      line(mid, b, rail, track, (y + end) / 2, end, street)
     } else if (dx * dx + dz * dz > 1) {
-      const segment = { x: a.x, z: a.z, dx, dz, y, dy: end - y, rail, track }
+      const segment = { x: a.x, z: a.z, dx, dz, y, dy: end - y, rail, track, street }
       lines.push(segment)
       const key = sector(a.x) * 65536 + sector(a.z)
       const bucket = sectors.get(key)
@@ -178,8 +197,10 @@ export function roads(atlas: Atlas, fields: Airport[]) {
     for (let n = 1; n < points.length; n++)
       line(points[n - 1], points[n], false, false, points[n - 1].y, points[n].y)
   }
-  function access(from: Point, to: Point) {
-    pave(survey(atlas, from, to))
+  function access(from: Point, town: Point, nodes: Junction[]) {
+    const gate = nearestJunction(from, nodes)
+    pave(survey(atlas, from, gate ?? town))
+    if (gate) feed(gate)
   }
   function connect(i: number, j: number) {
     if (!nodes.has(i)) nodes.set(i, new Set())
@@ -206,7 +227,7 @@ export function roads(atlas: Atlas, fields: Airport[]) {
   const unit = (i: number) => [grid.x[i], grid.y[i], grid.z[i]]
   const sections: Station[][] = []
   const joins = new Map<number, Station[]>()
-  // Only town and fork endpoints are fixed. Ease the join between searches
+  // Only town and fork endpoints are fixed during the survey. Ease the join between searches
   // on longer roads before the pavement, verges and freight paths are read.
   function join(cell: number, points: Station[]) {
     if (fixed.has(cell)) return
@@ -232,7 +253,7 @@ export function roads(atlas: Atlas, fields: Airport[]) {
   function section(cells: number[]) {
     const i = cells[0],
       j = cells[cells.length - 1]
-    if (frame[6] * grid.x[i] + frame[7] * grid.y[i] + frame[8] * grid.z[i] < 0.98) return
+    if (frame[6] * grid.x[i] + frame[7] * grid.y[i] + frame[8] * grid.z[i] < horizon) return
     const legs = cells.slice(1).map((cell, k) => edges.get(edgeKey(cells[k], cell))!)
     // Use a reproducible tangent frame so re-centring the flight chart
     // can't move a road to the other side of a hill.
@@ -282,41 +303,106 @@ export function roads(atlas: Atlas, fields: Airport[]) {
         i = next
       }
     }
-  sections.forEach(pave)
-  // Place rails on one side of the road for the length of a train route.
-  // Share the offset endpoint where two consecutive legs meet.
-  const paths = new Map<Route, Map<number, Point[]>>()
-  for (const route of routes) {
-    if (route.sea) continue
-    const { path } = route
-    let previous: Point | undefined
-    const legs = new Map<number, Point[]>()
-    for (let k = 1; k < path.length; k++) {
-      const edge = edges.get(edgeKey(path[k - 1], path[k]))
-      if (!edge?.points.length) {
-        previous = undefined
-        continue
+  for (const section of sections) pave(section)
+  // The uncut surveys above inform zoning and the siting of works. Only
+  // pave the portions outside the towns once we know the actual streets.
+  function finish(entrances: Map<number, Junction[]>) {
+    lines.length = 0
+    sectors.clear()
+    const paths = new Map<Route, Map<number, Point[]>>()
+    // Shared portions can be traversed in either direction.
+    const paved = new Map<Station, Set<Station>>()
+    function covered(a: Station, b: Station) {
+      return paved.get(a)?.has(b) || paved.get(b)?.has(a)
+    }
+    for (const route of routes) {
+      if (route.sea) continue
+      const { path } = route
+      const legs = new Map<number, Station[]>()
+      for (let k = 1; k < path.length; k++) {
+        const edge = edges.get(edgeKey(path[k - 1], path[k]))
+        if (edge?.points.length)
+          legs.set(k, path[k - 1] === edge.i ? edge.points : [...edge.points].reverse())
       }
-      const leg = path[k - 1] === edge.i ? edge.points : [...edge.points].reverse()
-      if (!route.rail) legs.set(k, leg)
-      else {
+      if (!legs.size) continue
+      const feeders = new Map<Station, Junction[]>()
+      // Walk from the countryside towards each town. A fork can be
+      // several regional cells inside the footprint of a large city.
+      function enter(start: boolean) {
+        const nodes = entrances.get(start ? path[0] : path[path.length - 1])
+        if (!nodes?.length) return
+        const local = nodes[0]
+        const radius = nodes.reduce((r, a) => Math.max(r, Math.hypot(a.x - local.x, a.z - local.z)), 0) + 110
+        const step = start ? -1 : 1
+        for (let k = start ? path.length - 1 : 1; k > 0 && k < path.length; k += step) {
+          const leg = legs.get(k)
+          if (!leg) continue
+          for (let n = start ? leg.length - 2 : 1; n >= 0 && n < leg.length; n += step) {
+            const p = leg[n]
+            const last = start ? k === 1 && n === 0 : k === path.length - 1 && n === leg.length - 1
+            if (!last && Math.hypot(p.x - local.x, p.z - local.z) > radius) continue
+            const gate = nearestJunction(p, nodes, last ? Infinity : 105)
+            if (!gate) continue
+            const entry = { x: gate.x, z: gate.z, y: gate.h }
+            const outside = leg[n - step]
+            const approach =
+              Math.hypot(entry.x - outside.x, entry.z - outside.z) > 190
+                ? survey(atlas, outside, gate).slice(1, -1)
+                : []
+            legs.set(
+              k,
+              start
+                ? [entry, ...approach.reverse(), ...leg.slice(n + 1)]
+                : [...leg.slice(0, n), ...approach, entry],
+            )
+            for (let i = k + step; i > 0 && i < path.length; i += step) legs.delete(i)
+            feeders.set(entry, feed(gate))
+            return
+          }
+        }
+      }
+      enter(true)
+      enter(false)
+      const travel = new Map<number, Point[]>()
+      let previous: Point | undefined
+      for (const [k, leg] of legs) {
+        for (let i = 1; i < leg.length; i++) {
+          const a = leg[i - 1],
+            b = leg[i]
+          if (covered(a, b)) continue
+          if (!paved.has(a)) paved.set(a, new Set())
+          paved.get(a)!.add(b)
+          line(a, b, false, false, a.y, b.y)
+        }
+        if (!route.rail) {
+          const from = feeders.get(leg[0]) ?? [],
+            to = feeders.get(leg[leg.length - 1]) ?? []
+          travel.set(k, from.length || to.length ? [...from.reverse(), ...leg, ...to] : leg)
+          continue
+        }
+        // Keep the train alongside the approach, ending at the city edge.
         const track: Point[] = []
+        if (!legs.has(k - 1)) previous = undefined
         for (let n = 0; n < leg.length; n++) {
           const a = leg[Math.max(0, n - 1)],
             b = leg[Math.min(leg.length - 1, n + 1)]
-          const m = 11 / Math.hypot(b.x - a.x, b.z - a.z)
+          const m = 11 / (Math.hypot(b.x - a.x, b.z - a.z) || 1)
           const next: Point =
             !n && previous ? previous : { x: leg[n].x - (b.z - a.z) * m, z: leg[n].z + (b.x - a.x) * m }
           if (n) line(track[n - 1], next, true)
           track.push(next)
           previous = next
         }
-        legs.set(k, track)
+        travel.set(k, track)
       }
+      paths.set(route, travel)
     }
-    if (legs.size) paths.set(route, legs)
+    return {
+      paths,
+      verges: verges.filter(({ start, end }) => covered(start, end)),
+    }
   }
-  return { lines, line, access, paths, verges, nearby }
+  return { lines, line, access, finish, nearby }
 }
 
 export function separation(l: Line, x: number, z: number) {

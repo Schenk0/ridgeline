@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ridgeline · Cities</title>
+    <link rel="stylesheet" href="/src/cities.css" />
+  </head>
+  <body>
+    <main>
+      <canvas aria-label="Overhead city map" tabindex="0"></canvas>
+      <div id="tools">
+        <button id="plus" aria-label="Zoom in">+</button>
+        <button id="minus" aria-label="Zoom out">−</button>
+        <button id="fit" title="Fit city" aria-label="Fit city">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" />
+          </svg>
+        </button>
+      </div>
+      <div id="north">
+        N<svg viewBox="0 0 24 24">
+          <path fill="white" d="M12 1 4 22l8-5Z" />
+          <path fill="#94a7ae" d="M12 1 20 22l-8-5Z" />
+        </svg>
+      </div>
+      <output id="readout"></output>
+      <div id="scale"></div>
+      <div id="loading" role="status">Generating terrain…</div>
+    </main>
+    <aside>
+      <header>
+        <svg viewBox="0 0 32 32">
+          <circle cx="7" cy="7" r="4" fill="#ffca44" />
+          <path fill="white" d="M1 24 11 10 14 14 7 24ZM9 24 20 6 31 24H18L16 20H24L20 13 14 24Z" />
+        </svg>
+        Ridgeline <span>/</span> Cities
+        <button id="toggle" aria-expanded="false">Details</button>
+      </header>
+      <div id="picker">
+        <select id="city" aria-label="City"></select>
+        <button id="prev" aria-label="Previous city">‹</button
+        ><button id="next" aria-label="Next city">›</button>
+      </div>
+      <div id="details">
+        <div id="country"></div>
+        <section>
+          <div class="row"><strong id="population"></strong> residents</div>
+          <svg
+            id="growth"
+            viewBox="0 0 240 44"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label="Population history"
+          >
+            <path fill="#eabd5420"></path>
+            <path stroke="#eabd54" stroke-width="1.5" fill="none"></path>
+          </svg>
+          <div class="row"><span id="founded"></span><span id="generation"></span></div>
+          <div id="facts"></div>
+        </section>
+        <section>
+          <div id="modes">
+            <button aria-pressed="true">Districts</button><button>Height</button><button>Ground</button><button>Streets</button>
+          </div>
+          <div id="key"></div>
+          <div id="layers">
+            <label><input id="buildings" type="checkbox" checked />Buildings</label>
+            <label><input id="roads" type="checkbox" checked />Streets &amp; rail</label>
+            <label><input id="labels" type="checkbox" checked />Labels</label>
+          </div>
+        </section>
+        <section id="seedControls">
+          <label for="seed">Planet seed</label>
+          <input type="number" id="seed" value="458" min="1" max="999999" step="1" />
+          <button id="go">Load</button>
+        </section>
+      </div>
+    </aside>
+    <script type="module" src="/src/cities.ts"></script>
+  </body>
+</html>

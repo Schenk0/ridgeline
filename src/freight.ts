@@ -1,3 +1,4 @@
+import { deckHeight } from './districts.ts'
 import { project, type Atlas } from './chart.ts'
 import { civilisation } from './civilisation.ts'
 import { hash } from './noise.ts'
@@ -8,7 +9,7 @@ import { common } from './shaders.ts'
 // Use the same cargo, timing and distance along a route in every chart.
 // Only project legs within reach of this chart. A convoy can straddle a
 // corner, so place each wagon independently by distance from the origin.
-function schedule({ planet, frame }: Atlas, paths: NonNullable<World['districts']>['paths']) {
+function schedule({ planet, frame }: Atlas, {paths,channels}: NonNullable<World['districts']>) {
   const { grid, seed } = planet
   const lines = []
   for (const route of civilisation(planet).routes) {
@@ -23,8 +24,13 @@ function schedule({ planet, frame }: Atlas, paths: NonNullable<World['districts'
       const start = total
       total += reachLength(grid, i, j) * 1000
       if (frame[6]*grid.x[i] + frame[7]*grid.y[i] + frame[8]*grid.z[i] < .97) continue
-      const points = sea ? [project(frame, [grid.x[i],grid.y[i],grid.z[i]]),
-        project(frame, [grid.x[j],grid.y[j],grid.z[j]])] : road?.get(k)
+      // Enter and leave between the piers before turning onto the sea leg.
+      const departure = k === 1 && channels.get(i)
+      const arrival = k === path.length-1 && channels.get(j)
+      const points = sea ? [
+        ...(departure || [project(frame, [grid.x[i],grid.y[i],grid.z[i]])]),
+        ...(arrival ? [...arrival].reverse() : [project(frame, [grid.x[j],grid.y[j],grid.z[j]])]),
+      ] : road?.get(k)
       if (!points) continue
       // Survey points cluster in tight bends. Allocate time by road length
       // so the spacing between train cars stays consistent through a curve.
@@ -90,13 +96,16 @@ export function freight(gl: WebGL2RenderingContext) {
     gl.vertexAttribDivisor(i, 1)
   }
   gl.bindVertexArray(null)
+  function roadHeight(world: World, x: number, z: number) {
+    return deckHeight(world, x, z) ?? surface(world, x, z)
+  }
   const boxes: number[] = []
   let chart: Atlas | undefined, lines: ReturnType<typeof schedule> = []
   return (world: World, time: number, x: number, z: number) => {
     if (!world.atlas || !world.districts) return
     if (chart !== world.atlas) {
       chart = world.atlas
-      lines = schedule(chart, world.districts.paths)
+      lines = schedule(chart, world.districts)
     }
     boxes.length = 0
     for (const l of lines) {
@@ -114,8 +123,8 @@ export function freight(gl: WebGL2RenderingContext) {
           const a = l.x + dx*along - dz*lane, b = l.z + dz*along + dx*lane
           if ((a-x)**2 + (b-z)**2 > reach**2) continue
           if (sea && (ground(world,a,b) > -3 || sample(world.water,a,b) > 0)) continue
-          const y = sea ? 0 : surface(world,a,b)
-          const slope = sea ? 0 : (surface(world,a+dx*5,b+dz*5)-surface(world,a-dx*5,b-dz*5))/10
+          const y = sea ? 0 : roadHeight(world,a,b)
+          const slope = sea ? 0 : (roadHeight(world,a+dx*5,b+dz*5)-roadHeight(world,a-dx*5,b-dz*5))/10
           if (Math.abs(slope) > .3) continue
           function box(shift: number, floor: number, len: number, width: number, h: number, color: number) {
             const u = shift*sign

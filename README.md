@@ -21,6 +21,8 @@ Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **
 
 Press **M** or click the globe or minimap to pause flight. The map opens above your aircraft. Choose **Globe** to see the whole planet. Drag to rotate, click a location to center it and scroll or pinch to zoom. Double-click to descend. The camera tilts as you get closer. Right-drag to orbit, press **T** to switch between overhead and 3D, or press **G** to look around at eye level. **Home** returns to the aircraft. **Esc** resumes flight. The old **C** and **N** shortcuts open the same map.
 
+The **Surface** map shows present-day towns, roads and airports as soon as it opens. Select a dot or its name to centre the map. Zoom in to see streets, buildings, hospitals and harbours. Try **Explore → Largest city** for an overhead street map, then press **T** to see the skyline.
+
 The game opens on seed **458**. Use **Flight settings → Random seed → Generate terrain** for a new globe. Each planet has a radius of 320 km and a circumference of about 2,011 km. Mountains retain their full heights.
 
 Try **M → Explore → Frozen lake → Fly here** to practice an ice landing. Pale blue ice supports the wheels with reduced steering and braking grip. Dark open water between floes still ends the flight.
@@ -38,6 +40,26 @@ Try **Explore → Airport hub**. Center either strip and choose **Take off left*
 Choose **M → History** to center the globe on the first human origin. Press play or drag the slider through 280 generations. Compare generation 200 with today to see the growth of the big industrial cities. Switch between **Migration**, **Cultures**, **Countries**, **Trade**, **Fertility** and **Minerals** to compare the same generation. **Today** returns to the final generation. **Aviation** and flight always use the present day.
 
 The same slider is available under **Civilisation** in `dist/Planet.html`.
+
+## Inspect a city
+
+Open `dist/Cities.html` after `pnpm build`, or visit `/cities.html` during development. The overhead map opens on the largest city. On seed **458**, follow the avenues from Himeles harbour across the river, inspect the hillside terraces in Susifan or open `/cities.html?city=558365` to see the four approaches to Meha. Drag to pan, scroll or pinch to zoom, and use the fit button to return to the city.
+
+![Meha on seed 458 with shopfronts along the promenade and a container terminal](docs/cities.jpg)
+
+Choose a district in the key to highlight its blocks. **Streets** isolates the road network and shows junction counts. **Height** shows the skyline by building height. **Ground** shows the graded terrain. Point at or tap a block to read its planned terrace and the finished elevation. A building shows its height instead. The population graph runs from founding to the present. The map shows present-day development.
+
+Zoom into **Districts** to follow pavements through gaps between buildings to parks, sports courts and market squares. The [neighbourhood planner](src/neighbourhood.ts) fits hedged gardens behind houses where there is room. Each [foundation](src/foundations.ts) levels the building footprint and blends back into the hillside. Neighbouring lots can sit on different steps. Trees and buildings have collision in flight. Benches, market stalls and other small details are scenery.
+
+![Flight above Meha on seed 458 showing hedged gardens, a sports court and market stalls](docs/courtyards.jpg)
+
+Select **Waterfront** to follow the [promenade](src/waterfront.ts) along a coast, river or lake. Paths connect it to local streets. Larger populations and denser neighbourhoods support more shops. Broad banks can fit a second row of buildings behind the shops. Narrow strips get planting and seats. Public piers need open water, and cliffs or inaccessible banks can interrupt the walk.
+
+On seed **458**, open `/cities.html?city=401319` to see Fefape’s harbour. Sea freight and industry determine the scale of the port. Ships use the channel between the piers. Spare land beside warehouses can hold storage tanks, container stacks or marked lorry bays. Parked lorries are scenery. The layout reflects the existing economy and creates no additional trade.
+
+![Fefape on seed 458 with loading yards beside the promenade and a cargo terminal](docs/loading-yard.jpg)
+
+The [city planner](src/cityPlan.ts) joins local streets to the regional freight network, follows gentle slopes and reserves space for ports, airfields and existing works. The [street mesh](src/cityMesh.ts) pairs neighbouring triangles, divides each face into four-sided blocks and nudges shared corners toward right angles. The planner routes avenues across the resulting neighbourhoods. Wave function collapse selects the smaller streets, keeping exits consistent at both ends. Regional roads meet the first nearby junction on the approach. Trucks can follow existing streets to an avenue, and trains stop at the edge of town. A second pass assigns districts, starting with the blocks that have the fewest options. Population, freight, industrial activity, road access and water affect the choices. Neighbors rule out incompatible uses. Flight and the overhead map share the resulting streets, building footprints, terraces and bridge decks. Counts describe planned blocks. Individual lots can stay vacant where the ground is too steep or wet.
 
 ## First flight
 
