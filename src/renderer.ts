@@ -694,6 +694,10 @@ export function renderer(gl: WebGL2RenderingContext) {
     vp = mat4.create()
   const inverse = mat4.create(),
     model = mat4.create()
+  // Enclose both heat volumes at full power, in airframe coordinates.
+  const wake = Array.from({ length: 8 }, (_, i) =>
+    vec3.fromValues(i & 1 ? 5.82 : -5.82, i & 2 ? 1.77 : -0.47, i & 4 ? 14.43 : 3.43),
+  )
   function aircraftBounds(corners: vec3[]) {
     const width = gl.drawingBufferWidth,
       height = gl.drawingBufferHeight
@@ -743,10 +747,10 @@ export function renderer(gl: WebGL2RenderingContext) {
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.depthFunc(gl.LEQUAL)
   }
-  function resolveAircraft({ dx, dy }: ScreenRect) {
+  function resolveAircraft(x0: number, y0: number, x1: number, y1: number) {
     gl.disable(gl.SCISSOR_TEST)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolved)
-    gl.blitFramebuffer(0, 0, dx, dy, 0, 0, dx, dy, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+    gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, gl.COLOR_BUFFER_BIT, gl.NEAREST)
   }
   let rw = 0,
     rh = 0
@@ -1179,7 +1183,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       aircraft.draw(f)
 
       effects()
-      resolveAircraft(rect)
+      resolveAircraft(0, 0, rect.dx, rect.dy)
       if (f.kind === 'spirit' && f.power > 0.01) {
         // Keep the original depth test so the wing hides the far wake.
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, detail)
@@ -1187,7 +1191,9 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniformMatrix4fv(exhaust.model, false, model)
         gl.uniform2f(exhaust.viewport, rect.dx, rect.dy)
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, 2)
-        resolveAircraft(rect)
+        // Only pixels inside the projected wake changed since the first resolve.
+        const area = aircraftBounds(wake)
+        resolveAircraft(area.x0 - rect.x0, area.y0 - rect.y0, area.x1 - rect.x0, area.y1 - rect.y0)
       }
       gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
       // Trails can extend beyond the airframe.
