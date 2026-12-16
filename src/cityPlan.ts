@@ -1,3 +1,4 @@
+import { waterfront, type Front } from './waterfront.ts'
 import { cityMesh } from './cityMesh.ts'
 import { frontier } from './migration.ts'
 import type { Town } from './civilisation.ts'
@@ -14,14 +15,14 @@ export const zones = [
   'Hospital',
 ] as const
 export type Zone = (typeof zones)[number]
-type Site = Point & {
+export type Site = Point & {
   town: Pick<Town, 'traffic' | 'population' | 'port' | 'industry' | 'mine'>
   radius: number
   c: number
   s: number
   phase: number
 }
-type Survey = (x: number, z: number) => { h: number; water: number }
+export type Survey = (x: number, z: number) => { h: number; water: number }
 export type Junction = Point & {
   id: number
   density: number
@@ -273,7 +274,7 @@ export function cityPlan(
   sample: Survey,
   blocked: (x: number, z: number) => boolean,
   corridor: (x: number, z: number) => number,
-): { streets: Street[]; blocks: Block[]; junctions: Junction[] } {
+): { streets: Street[]; blocks: Block[]; junctions: Junction[]; fronts: Front[] } {
   const { town, phase, radius } = site
   const elevation = (u: number, v: number) =>
     sample(site.x + site.c * u - site.s * v, site.z + site.s * u + site.c * v).h
@@ -306,6 +307,7 @@ export function cityPlan(
     return a
   }
   const sites: Parcel[] = []
+  const low = new Set<Block>()
   const tier = smooth(9000, 230000, town.population)
   const freight = clamp(Math.log1p(town.traffic) / 9)
   for (const [i, face] of mesh.blocks.entries()) {
@@ -337,7 +339,7 @@ export function cityPlan(
       'High-rise': density > 0.57 && slope < 0.1 ? tier * density ** 5 : 0,
       Industry: works && (access < 185 || shore || district > 0.24) && r > 0.18 ? 1.5 + 2 * freight : 0,
       Park: 0.09 + slope + (shore ? 0.17 : 0),
-      Waterfront: shore ? 4 : 0,
+      Waterfront: 0,
       Hospital: 0,
     }
     const key = hash(i, 23, phase)
@@ -353,6 +355,7 @@ export function cityPlan(
       options: zones.filter((z) => weights[z] > 0),
       level: Math.max(water + 3, 3 * Math.round(h / 3)),
     }
+    if (shore || h - water < 24) low.add(parcel)
     sites.push(parcel)
     for (const a of corners) a.density = Math.max(a.density, density)
   }
@@ -463,8 +466,19 @@ export function cityPlan(
   }
   const served = new Set(blocks)
   for (const b of blocks) b.neighbors = b.neighbors.filter((n) => served.has(n))
+  const { fronts, lots } = waterfront(
+    site,
+    blocks.filter((b) => low.has(b)),
+    sample,
+    blocked,
+  )
+  for (const b of blocks)
+    if (lots.has(b)) {
+      b.options = ['Waterfront']
+      b.weights.Waterfront = 1
+    }
   collapseZones(blocks, hospital)
-  return { streets: [...streets], blocks, junctions: [...reached] }
+  return { streets: [...streets], blocks, junctions: [...reached], fronts }
 }
 
 // Subdivide the street frontage. Perimeter buildings leave a shared
@@ -508,7 +522,7 @@ export function lots(
     const count = Math.max(1, Math.floor((road.length - 12) / (house ? 20 : mill || towers ? 29 : 24)))
     for (let i = 0; i < count; i++) {
       const key = hash(i, j, b.key)
-      if ((key & 255) / 256 > (house ? 0.47 + 0.52 * density : zone === 'Waterfront' ? 0.61 : 0.97)) continue
+      if ((key & 255) / 256 > (house ? 0.47 + 0.52 * density : 0.97)) continue
       const a = (house ? 5 : 8) + ((key >> 8) & 3),
         d = (house ? 6 : 9) + ((key >> 10) & 3)
       const u = 6 + ((road.length - 12) * (i + 0.5)) / count,
@@ -522,12 +536,6 @@ export function lots(
       )
         continue
       const variation = (key >>> 16) / 65536
-      // Keep an open strip along the water for public access.
-      if (
-        zone === 'Waterfront' &&
-        b.corners.some((corner) => corner.wet && Math.hypot(x - corner.x, z - corner.z) < 63)
-      )
-        continue
       const tower = towers && variation > 0.32
       const height = tower
         ? 28 + (variation - 0.32) * (52 + 84 * smooth(50000, 950000, population))

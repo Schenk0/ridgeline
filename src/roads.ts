@@ -15,7 +15,7 @@ export type Line = Point & {
   dy: number
   rail: boolean
   track: boolean
-  street?: 'local' | 'avenue'
+  street?: 'local' | 'avenue' | 'walk'
 }
 type Survey = (x: number, z: number) => { h: number; water: number; reserved?: boolean }
 

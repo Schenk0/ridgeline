@@ -92,3 +92,38 @@ test('street tiles agree on every exit and form locally aligned irregular blocks
   const signature = (edges: typeof streets) => edges.map((l) => [l.a.x, l.a.z, l.b.x, l.b.z])
   assert.deepEqual(signature(streets), signature(survey().streets))
 })
+
+test('shoreline development follows a sloping bank and grows with the town', () => {
+  const bank = (x: number, z: number) => ({ water: 35, h: 35 + (450 + 0.18 * z - x) * 0.065 })
+  function plan(population: number) {
+    return cityPlan(
+      { ...site, town: { ...site.town, population } },
+      bank,
+      () => false,
+      () => Infinity,
+    )
+  }
+  const { fronts, junctions } = plan(350000)
+  const shops = fronts.filter((f) => f.shop)
+  assert.ok(shops.length > plan(500).fronts.filter((f) => f.shop).length)
+  assert.ok(fronts.some((f) => f.access))
+  assert.ok(fronts.some((f) => f.pier))
+  for (const f of fronts) {
+    assert.ok(Math.abs(bank(f.x, f.z).h - f.water) < 0.01)
+    if (f.shop) assert.ok(bank(f.shop.x, f.shop.z).h > f.water)
+    if (f.pier) assert.ok(bank(f.x + f.s * 60, f.z - f.c * 60).h < f.water)
+    if (f.access) assert.ok(junctions.includes(f.access))
+  }
+})
+
+test('shallow ground alone cannot create a waterfront without a waterline', () => {
+  const inland = cityPlan(
+    site,
+    () => ({ water: 4, h: 8 }),
+    () => false,
+    () => Infinity,
+  )
+  assert.ok(inland.blocks.length)
+  assert.equal(inland.fronts.length, 0)
+  assert.ok(inland.blocks.every((b) => b.zone !== 'Waterfront'))
+})
