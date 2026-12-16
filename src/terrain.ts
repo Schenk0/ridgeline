@@ -816,7 +816,7 @@ export function sample(h: Float32Array, x: number, z: number) {
   return (1 - v) * ((1 - u) * h[c + a] + u * h[c + b]) + v * ((1 - u) * h[d + a] + u * h[d + b])
 }
 
-// Horizon samples and concavity use the neighbouring resident pages.
+// Concavity uses neighbouring resident pages. Directional shadows are sampled at draw time.
 // Re-bake the narrow band influenced by each incoming page.
 export function bake(w: World, area: Region = full) {
   const { h, pixels } = w
@@ -826,8 +826,7 @@ export function bake(w: World, area: Region = full) {
       const packed = clamp(Math.round((h[i] + 256) * (w.atlas ? 8 : 12)), 0, 65535)
       pixels[i * 4] = packed >> 8
       pixels[i * 4 + 1] = packed & 255
-      let relief = 0,
-        shadow = 0
+      let relief = 0
       for (let r = 1; r <= 32; r *= 2) {
         const sum =
           h[((x + r) & mask) + N * (z & mask)] +
@@ -835,10 +834,9 @@ export function bake(w: World, area: Region = full) {
           h[(x & mask) + N * ((z + r) & mask)] +
           h[(x & mask) + N * ((z - r) & mask)]
         relief += (sum - 4 * h[i]) / (cell * r)
-        const obstacle = h[((x - r) & mask) + N * ((z - (r >> 1)) & mask)]
-        shadow = Math.max(shadow, (obstacle - h[i] - 0.625 * cell * r) / (24 + 1.6 * r))
       }
-      pixels[i * 4 + 2] = 255 * clamp(1 - shadow)
+      // Broad sky exposure for objects rooted on the terrain.
+      pixels[i * 4 + 2] = 255 * clamp(1 - relief * 0.12)
       pixels[i * 4 + 3] = 255 * clamp(0.65 - relief * 0.075)
     }
   return pixels

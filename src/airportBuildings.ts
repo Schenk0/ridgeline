@@ -1,6 +1,7 @@
 import type { mat4, vec3 } from 'gl-matrix'
 import type { Airport } from './airports.ts'
 import { random } from './noise.ts'
+import { lighting } from './sky.ts'
 import { curvatureGLSL } from './shaders.ts'
 
 const gates = [-100, -50, 0, 50, 100]
@@ -91,20 +92,14 @@ function build(site: Airport) {
     const l = z - width / 2,
       r = z + width / 2,
       back = x + depth
-    // Extrude the two lee edges along the projection of the scene sun.
-    const dx = ((0.75 * c + 0.375 * s) * h) / 0.47,
-      dz = ((0.375 * c - 0.75 * s) * h) / 0.47
-    const u = dx > 0 ? back : x,
-      v = dz > 0 ? r : l
-    quad([u, 0.05, l], [u, 0.05, r], [u + dx, 0.05, r + dz], [u + dx, 0.05, l + dz], 0x162137, 0.42)
-    quad(
-      [x, 0.05, v],
-      [back, 0.05, v],
-      [back + dx, 0.05, v + dz],
-      [x + dx, 0.05, v + dz],
-      0x162137,
-      0.42,
-    )
+    // Project the walls onto the apron in the vertex shader. The two
+    // sunward faces point into the building and need no shadow.
+    for (const edge of [x, back]) {
+      quad([edge, 0, l], [edge, 0, r], [edge, h, r], [edge, h, l], 0x162137, edge === x ? -1 : -2)
+    }
+    for (const edge of [l, r]) {
+      quad([x, 0, edge], [back, 0, edge], [back, h, edge], [x, h, edge], 0x162137, edge === l ? -3 : -4)
+    }
 
     box(x, -0.3, z, depth, h + 0.3, width, 0xc3c2b9)
     if (admin) {
@@ -180,6 +175,8 @@ const vertex = `#version 300 es
 layout(location=0) in vec3 local;
 layout(location=1) in vec4 paint;
 uniform mat4 vp;
+uniform vec2 axis;
+uniform vec3 sun;
 uniform vec3 center;
 uniform vec3 eye;
 ${curvatureGLSL}
@@ -189,16 +186,27 @@ void main(){
   offset=local;
   vec3 pos=local+center;
   tint=paint;
+  if(paint.a<0.){
+    vec2 side=paint.a>=-2.?axis:vec2(-axis.y,axis.x);
+    if(mod(-paint.a,2.)==1.)side=-side;
+    if(dot(side,sun.xz)>=0. || sun.y<=.01){gl_Position=vec4(2.,2.,2.,1.);return;}
+    pos.xz-=sun.xz*local.y/max(.12,sun.y);
+    pos.y=center.y+.05;
+    offset=pos-center;
+    tint.a=.42*smoothstep(.01,.12,sun.y);
+  }
   gl_Position=vp*vec4(curved(pos),1.);
   if(paint.a>3.){
     float d=distance(pos,eye);
-    gl_PointSize=clamp(2.6+320./max(1.,d),2.,19.);
+    gl_PointSize=clamp(2.6+320./max(1.,d),2.,19.)+2.*(1.-smoothstep(-.1,.2,sun.y));
     if(paint.a>4. && dot(local.xz,eye.xz-pos.xz)<0.) tint.rgb=vec3(1.,.15,.06);
   }
   if(paint.a<1.) gl_Position.z-=.00000024*gl_Position.w;
 }`
 const fragment = `#version 300 es
 precision highp float;
+${lighting}
+uniform vec3 sun;
 uniform vec3 eye;
 uniform vec3 center;
 in vec3 offset;
@@ -215,8 +223,7 @@ void main(){
     if(opacity<.02)discard;
   } else if(tint.a>=1.){
     vec3 n=normalize(cross(dFdx(offset),dFdy(offset)));
-    vec3 sun=normalize(vec3(-.75,.47,-.375));
-    c*=vec3(.51,.56,.63)+.25*n.y+vec3(.62,.54,.43)*max(0.,dot(n,sun));
+    c*=vec3(.51,.56,.63)+.25*n.y+sunlight(sun.y)*vec3(.62,.54,.43)*max(0.,dot(n,sun));
     float u=dot(offset.xz,vec2(n.z,-n.x));
     if(tint.a==2.)c+=vec3(.21,.29,.34)*pow(1.-clamp(dot(n,(eye-pos)/d),0.,1.),2.);
     if(tint.a>=2.){
@@ -228,6 +235,8 @@ void main(){
   float haze=exp(-d*.000077*exp(-max(0.,eye.y+pos.y)*.000105));
   c=mix(vec3(.334,.516,.711),c,haze);
   c=mix(c,vec3(.681,.788,.886),.306*exp(-max(0.,pos.y)/530.)*smoothstep(600.,6900.,d));
+  if(tint.a<=3.)c*=illumination(sun.y);
+  else c=mix(tint.rgb,c,smoothstep(-.1,.2,sun.y));
   color=vec4(c,opacity);
 }`
 
@@ -238,6 +247,8 @@ export function airportBuildings(
   const { p } = program(vertex, fragment)
   const vp = gl.getUniformLocation(p, 'vp')
   const eye = gl.getUniformLocation(p, 'eye')
+  const light = gl.getUniformLocation(p, 'sun')
+  const axis = gl.getUniformLocation(p, 'axis')
   const center = gl.getUniformLocation(p, 'center')
   function upload(site: Airport) {
     const { data, triangles, points } = build(site)
@@ -254,7 +265,7 @@ export function airportBuildings(
     return { mesh, buffer, triangles, points }
   }
   const cache = new Map<Airport, ReturnType<typeof upload>>()
-  return (sites: readonly Airport[], originX: number, originZ: number, view: mat4, camera: vec3) => {
+  return (sites: readonly Airport[], originX: number, originZ: number, view: mat4, camera: vec3, sun: number[]) => {
     let active = false
     for (const site of sites) {
       const x = site.x - originX,
@@ -264,6 +275,7 @@ export function airportBuildings(
         gl.useProgram(p)
         gl.uniformMatrix4fv(vp, false, view)
         gl.uniform3fv(eye, camera)
+        gl.uniform3fv(light, sun)
         gl.enable(gl.BLEND)
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
         active = true
@@ -279,6 +291,7 @@ export function airportBuildings(
         draw = upload(site)
         cache.set(site, draw)
       }
+      gl.uniform2f(axis, site.cos, site.sin)
       gl.uniform3f(center, x, site.y, z)
       gl.bindVertexArray(draw.mesh)
       gl.drawArrays(gl.TRIANGLES, 0, draw.triangles)

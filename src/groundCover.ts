@@ -1,3 +1,5 @@
+import { lighting } from './sky.ts'
+
 type Compiler = (gl: WebGL2RenderingContext, vertex: string, fragment: string) => WebGLProgram
 
 // Each 128 m latitude band tiles its longitude in blocks of 16 × 16 sites.
@@ -120,8 +122,8 @@ void main(){
   if(id<4){
     // Ground shadow under the crown, shifted away from the sun.
     shadow=vec2(id%2,id/2)*2.-1.;
-    vec2 shift=vec2(.8,-.6);
-    vec2 base=xy+size*(shift*(.38+.77*shadow.x)+vec2(.6,.8)*shadow.y*(tree?.33:.85));
+    vec2 shift=-sun.xy/max(.001,length(sun.xy));
+    vec2 base=xy+size*(shift*(.38+.77*shadow.x)+vec2(-shift.y,shift.x)*shadow.y*(tree?.33:.85));
     localPoint=position(base,floorAt(nodeAt(base)).z+.085);
     kind=0;
     tint=vec3(.035,.045,.059);
@@ -191,13 +193,16 @@ precision highp float;
 precision highp int;
 precision highp sampler3D;
 uniform sampler3D grain;
+uniform vec3 sun;
+uniform bool cycle;
+${lighting}
 in vec3 localPoint, tint, crown, toEye;
 in vec2 shadow;
 flat in int kind;
 out vec4 color;
 void main(){
   if(kind==0){
-    float alpha=.43*(1.-smoothstep(.0,1.,dot(shadow,shadow)));
+    float alpha=.43*smoothstep(.0,.12,sun.z)*(1.-smoothstep(.0,1.,dot(shadow,shadow)));
     if(alpha<.02)discard;
     color=vec4(tint,alpha);
     return;
@@ -222,8 +227,10 @@ void main(){
     albedo*=1.+fleck.x*.45;
     n=normalize(n+fleck*.32);
   }
-  float sun=max(0.,dot(n,normalize(vec3(-.8,.6,.81))));
-  color=vec4(albedo*(vec3(.53,.585,.65)+sun*.72),1.);
+  float diffuse=max(0.,dot(n,sun));
+  vec3 direct=cycle?sunlight(sun.z):vec3(1.);
+  if(cycle)albedo*=illumination(sun.z);
+  color=vec4(albedo*(vec3(.53,.585,.65)+direct*diffuse*.72),1.);
 }`)
   const columns = gl.getUniformLocation(program, 'columns')
   const stride = gl.getUniformLocation(program, 'stride')

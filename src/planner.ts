@@ -7,6 +7,7 @@ import { clamp, smooth } from './noise.ts'
 import { closest, detailOpacity, orbitalSpan, pitchFor, rad, viewingAngles, zoomCenter } from './planetCamera.ts'
 import { airfields } from './planetSites.ts'
 import { mainTributaries } from './riverSurface.ts'
+import { clockLabel, localSun, solarMinutes, type Sky } from './solar.ts'
 import { cellAt } from './sphere.ts'
 import { age, aviation, countries, destinations, drawSociety, migration, readSociety, societyLayers } from './societyMap.ts'
 import { timeline } from './timeline.ts'
@@ -16,6 +17,7 @@ const el = (id: string) => document.getElementById(id)!
 type Action = 'takeoff' | 'fly' | 'waypoint' | 'clear'
 type View = {
   planet: Planet
+  sky: Sky
   aircraft: number[]
   minRunway: number
   heading: number
@@ -97,6 +99,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     tilt = angles.tilt
     bearing = angles.bearing
     renderer.draw({ frame, scale: scale * ratio, layer: index, displacement, generation,
+      sun: index === 0 ? localSun(frame, view.sky.sun) : undefined, spin: view.sky.spin,
       moving, grid: false, faults: index === 2, stage: 0 },
       opacity ? { span, tilt, bearing, opacity } : undefined)
 
@@ -225,7 +228,8 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     el('processes').textContent = data ? [data.story, ...data.values.map(row => row.join('  ·  '))].filter(Boolean).join('\n') : info.explanation
     el('downstream').hidden = !!data || view.planet.receiver[cell] < 0
     const airfield = runway && (runway.name + ' · ' + (runway.parallel ? '2 × ' : '') + 2 * runway.halfLength + ' m')
-    el('orbit-location').textContent = [airfield, data?.title, coordinates(focus).replaceAll('° ', '°\u00a0')].filter(Boolean).join(' · ')
+    const local = clockLabel(solarMinutes(focus, view.sky.sun)) + ' local'
+    el('orbit-location').textContent = [airfield, data?.title, local, coordinates(focus).replaceAll('° ', '°\u00a0')].filter(Boolean).join(' · ')
     const range = distance < 1 ? 'Aircraft position' : (distance / 1000).toFixed(2) + ' km · ' + degrees + '°'
     el('orbit-distance').textContent = [range, data ? data.values[0]?.join(' ') : info.readings[index]].filter(Boolean).join(' · ')
     el('orbit-tilt').setAttribute('aria-pressed', String(!!tilt))

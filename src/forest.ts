@@ -78,17 +78,12 @@ export function* plantRows(world: World, page: Page) {
           scratch[count++] = z
           scratch[count++] = height
           scratch[count++] = (broad ? 1 : 0) + (((sibling ? loc >>> 16 : loc) ^ key) & 65535) / 65536
-          // Accumulate the densest shadow independently of planting order.
-          const length = height * 0.22
-          for (let d = 0; d < length; d++) {
-            const a = Math.floor((x * shadeSize) / size) + d,
-              b = Math.floor((z * shadeSize) / size + d * 0.5)
-            if (a >= left + 4 * tile || b >= top + 4 * tile) break
-            const at = a + b * shadeSize
-            shade[at] = Math.max(shade[at], 242)
-            if (a + 1 < left + 4 * tile) shade[at + 1] = Math.max(shade[at + 1], 138)
-            if (b + 1 < top + 4 * tile) shade[at + shadeSize] = Math.max(shade[at + shadeSize], 113)
-          }
+          // Store the crown footprint once. Project it toward the ground in the shader.
+          const a = Math.floor(x * shadeSize / size), b = Math.floor(z * shadeSize / size)
+          const at = a + b * shadeSize
+          shade[at] = Math.max(shade[at], Math.min(255, height * 14))
+          if (a + 1 < left + 4 * tile) shade[at + 1] = Math.max(shade[at + 1], 120)
+          if (b + 1 < top + 4 * tile) shade[at + shadeSize] = Math.max(shade[at + shadeSize], 120)
         }
       }
       world.forest[blockIndex(bx, bz)] = scratch.slice(0, count)

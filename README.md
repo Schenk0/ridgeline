@@ -68,6 +68,18 @@ Press **V** once from chase to enter **Horizon**. The camera follows your flight
 
 On a touchscreen, drag to steer. With a gamepad, use the left stick to fly, the bumpers for rudder and the triggers for throttle.
 
+## Fly through sunrise
+
+On seed **458**, stay on the starting runway and drag **Flight settings → Local solar time** to **06:13**. The sun rises over the ridge ahead. Try **60×** under **Day/night speed** and close settings to watch the shadows move. At midnight, press **V** three times from chase to see the stars through the canopy.
+
+![Sunrise on the starting runway on seed 458 at 06:13](docs/sunrise.jpg)
+
+The game starts at 15:30 near the March equinox. A day lasts 24 hours on average. Changing day/night speed leaves flight physics alone. Pausing, opening settings or using the map stops the clock.
+
+Press **M → Globe** on the **Surface** layer to find the sunset line. The map shows local solar time at its center. **Fly here** keeps the planet clock running from the same instant, so flying to the opposite side changes local time by 12 hours. Choosing a different start in Flight settings keeps the selected local time.
+
+![Stars and runway lights from the pilot seat at midnight on seed 458](docs/night-flight.jpg)
+
 ## Read the flight instruments
 
 The yellow wings stay fixed as the navball rolls and pitches. Blue is sky and brown is ground. The pitch ladder is marked every 15°. The compass above shows heading.
@@ -102,6 +114,7 @@ Readings describe the region. Fine ground detail and individual trees can differ
 
 - [Geology](src/geology.ts), [seasonal winds and rainfall](src/orography.ts) and [drainage](src/drainage.ts) determine global terrain, moisture and river paths. [Airfields](src/planetSites.ts) occupy gentle dry sites with clear approaches.
 - [Local terrain](src/planetTerrain.ts) samples the sphere into [rolling tiles](src/terrain.ts) around the aircraft. [Flight overlays](src/overlays.ts) show local erosion and vegetation.
+- The [solar model](src/solar.ts) keeps flight coordinates fixed to the planet. It uses a circular orbit and [Earth’s axial tilt](https://science.nasa.gov/earth/facts/). The [procedural stars](src/sky.ts) make one more turn per year than the sun.
 - [Navigation](src/chart.ts) transports the aircraft’s local axes over the globe. New terrain charts load during flight. Small gullies and individual trees can shift as the grid changes.
 - The [WebGL 2 renderer](src/renderer.ts) draws a detailed mesh near the camera and coarser terrain toward the horizon. The [shaders](src/shaders.ts) add rock, snow, vegetation and water.
 - The [flight model](docs/flight.md) uses moving control surfaces, airspeed and angle of attack to calculate how each aircraft turns, climbs and stalls. [Collision checks](src/landing.ts) track the wheels and airframe against the terrain and obstacles.

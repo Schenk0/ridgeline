@@ -150,6 +150,8 @@ precision highp int;
 precision highp samplerCube;
 uniform samplerCube relief, geology, ids, processes, origins, people, resources;
 uniform float generation;
+uniform vec3 sun;
+uniform bool cycle;
 uniform mat3 frame;
 uniform vec2 viewport;
 uniform float scale;
@@ -239,13 +241,13 @@ float ground(vec3 p){
 void main(){
   vec2 uv=(gl_FragCoord.xy-viewport*.5)/scale;
   float r=length(uv);
-  vec3 sun=normalize(vec3(-.57,.58,.77));
   float light=dot(sun.xy,uv);
   float aa=.8/scale;
   if(halo || (!globe && r>1.+aa)){
     float d=min(0.,1.-r);
     float glow=exp(d*65.)*.55+exp(d*13.)*.07;
-    color=vec4(vec3(.2,.52,.9),glow*(.71+.49*light));
+    float brightness=cycle?.09+smoothstep(-.12,.34,light):.71+.49*light;
+    color=vec4(vec3(.2,.52,.9),glow*brightness);
     return;
   }
   vec3 normal=globe ? normalize(direction)*frame : vec3(uv,sqrt(max(0.,1.-r*r)));
@@ -305,6 +307,11 @@ void main(){
   vec3 air=vec3(.33,.64,.98)*(.75+.33*light);
   c=mix(c,air,pow(1.-z,3.)*(layer==0?.93:.5));
   c+=vec3(.10,.19,.28)*pow(1.-z,1.8);
+  if(cycle){
+    float twilight=smoothstep(-.16,.19,sunlit);
+    c*=mix(vec3(.18,.24,.39),vec3(1.),twilight);
+    c+=vec3(.18,.057,.013)*exp(-abs(sunlit)*13.);
+  }
   color=vec4(c,globe?1.:1.-.6*smoothstep(1.-aa,1.+aa,r));
 }`
 
@@ -324,7 +331,7 @@ function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
 
 export type View = {
   frame: number[], scale: number, layer: number, faults: boolean, stage: number, grid: boolean,
-  displacement: number, moving: boolean, generation?: number
+  displacement: number, moving: boolean, generation?: number, sun?: Vector, spin?: number[]
 }
 
 export function globe(canvas: HTMLCanvasElement) {
@@ -474,6 +481,8 @@ export function globe(canvas: HTMLCanvasElement) {
       gl.uniform2f(uniform('viewport'), canvas.width, canvas.height)
       gl.uniform1f(uniform('scale'), view.scale)
       gl.uniformMatrix3fv(uniform('frame'), false, view.frame)
+      gl.uniform1i(uniform('cycle'), Number(!!view.sun))
+      gl.uniform3fv(uniform('sun'), view.sun ?? [-.509, .518, .688])
       gl.uniform1i(uniform('layer'), view.layer)
       gl.uniform1f(uniform('generation'), view.generation ?? generations)
       gl.uniform1i(uniform('faults'), Number(view.faults))

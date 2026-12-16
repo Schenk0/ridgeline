@@ -156,7 +156,7 @@ export const layers: Layer[] = [
     name: 'Tree shadows',
     colors: growth,
     labels: ['Clear', 'Shadow'],
-    field: 'texture(shadows,pos.xz/span).r',
+    field: 'shadow',
   },
   { group: 'Terrain', name: 'Elevation', colors: terrain, labels: metres, field: 'level(t)/3500.' },
   {
@@ -259,7 +259,7 @@ export const layers: Layer[] = [
     labels: amount,
     field: 'snow',
   },
-  { group: 'Surface', name: 'Sun exposure', colors: mask, labels: ['Shadow', 'Lit'], field: 't.b' },
+  { group: 'Surface', name: 'Sun exposure', colors: mask, labels: ['Shadow', 'Lit'], field: 'exposure' },
   {
     group: 'Surface',
     name: 'Local relief',

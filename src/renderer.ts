@@ -2,6 +2,7 @@ import { freight, vehicleVert, vehicleFrag } from './freight.ts'
 import { runwayNumber } from './airports.ts'
 import { airportBuildings } from './airportBuildings.ts'
 import { direction, radiusM, transport, type Atlas } from './chart.ts'
+import { localSun, type Sky } from './solar.ts'
 import { stride } from './districts.ts'
 import { planetFields } from './planetTerrain.ts'
 import { makeStone, resolution } from './material.ts'
@@ -144,6 +145,8 @@ export function renderer(gl: WebGL2RenderingContext) {
       altitude: gl.getUniformLocation(p, 'altitude'),
       gridScale: gl.getUniformLocation(p, 'gridScale'),
       origin: gl.getUniformLocation(p, 'origin'),
+      sun: gl.getUniformLocation(p, 'sun'),
+      spin: gl.getUniformLocation(p, 'spin'),
       time: gl.getUniformLocation(p, 'time'),
       inverse: gl.getUniformLocation(p, 'inverseView'),
       wheels: gl.getUniformLocation(p, 'wheels'),
@@ -193,6 +196,7 @@ export function renderer(gl: WebGL2RenderingContext) {
     }
   }
   const sky = program(shader.skyVert, shader.skyFrag)
+  const lights = program(shader.skyVert, shader.lightsFrag)
   // The reflection has one third the linear resolution. Keep each patch's
   // world extent and morph range but shade only one ninth of its triangles.
   const mirrorFactor = 3
@@ -956,6 +960,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       f: Flight,
       mode: CameraMode,
       time: number,
+      skyState: Sky,
       world: World,
       impactTime: number,
       economy = false,
@@ -983,8 +988,11 @@ export function renderer(gl: WebGL2RenderingContext) {
       const { originX, originZ } = f
       const x = eye[0] + originX, z = eye[2] + originZ
       const sites = prepareFields(world, x, z, originX, originZ)
-      const frame = world.atlas?.frame
-      const planetFrame = frame && transport(frame, direction(frame, x, z))
+      if (!world.atlas) throw Error('Missing planet frame')
+      const { frame } = world.atlas
+      const planetFrame = transport(frame, direction(frame, x, z))
+      const [east, north, up] = localSun(planetFrame, skyState.sun)
+      const sun = [east, up, -north]
       // The visible sea horizon is tangent to the sphere. Allow the peaks
       // beyond that arc to rise into view before fading them into haze.
       const dip = Math.acos(radiusM / (radiusM + Math.max(0, eye[1])))
@@ -995,16 +1003,18 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniform3fv(program.eye, eye)
         gl.uniform2f(program.origin, originX, originZ)
         gl.uniform1f(program.time, time)
+        if (program.sun) gl.uniform3fv(program.sun, sun)
+        if (program.spin) gl.uniform2fv(program.spin, skyState.spin)
         gl.uniform1i(program.grain, 1)
         gl.uniform1i(program.distant, 7)
-        if (program.planetFrame && planetFrame) {
+        if (program.planetFrame) {
           gl.uniformMatrix3fv(program.planetFrame, false, planetFrame)
           gl.uniform1i(program.planetTerrain, 13)
           gl.uniform1i(program.planetGrain, 9)
         }
         gl.uniform2f(program.horizon, Math.sin(dip), program === mirrorLand ? 24576 : reach)
         gl.uniform1i(program.farWater, 12)
-        if (frame && program.chartFrame) gl.uniformMatrix3fv(program.chartFrame, false, frame)
+        if (program.chartFrame) gl.uniformMatrix3fv(program.chartFrame, false, frame)
         gl.uniform1i(program.flow, 8)
         gl.uniform1i(program.climate, 3)
         gl.uniform1i(program.geography, 11)
@@ -1075,6 +1085,16 @@ export function renderer(gl: WebGL2RenderingContext) {
       clouds(false)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, scenery)
       gl.blitFramebuffer(0, 0, rw, rh, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR)
+      gl.viewport(0, 0, w, h)
+      gl.disable(gl.DEPTH_TEST)
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.DST_ALPHA, gl.ONE)
+      use(lights)
+      gl.uniformMatrix4fv(lights.inverse, false, inverse)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      gl.disable(gl.BLEND)
+      gl.enable(gl.DEPTH_TEST)
+      gl.viewport(0, 0, rw, rh)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target)
       landscape(true)
       // The reduced reflection target only needs tree silhouettes.
@@ -1086,7 +1106,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, scenery)
       gl.viewport(0, 0, w, h)
       landscape(false)
-      drawAirports(sites, originX, originZ, vp, eye)
+      drawAirports(sites, originX, originZ, vp, eye, sun)
       use(houses)
       drawDistricts(world)
       use(vehicles)
