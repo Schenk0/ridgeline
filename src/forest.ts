@@ -1,6 +1,6 @@
 import { castShadows } from './districts.ts'
 import { clamp, hash, noise, smooth } from './noise.ts'
-import { N, cell, size, wrap, tile, type Page, type World } from './terrain.ts'
+import { N, cell, size, wrap, tile, pageIndex, type Page, type World } from './terrain.ts'
 
 export const blockSize = cell * 16
 const blocks = size / blockSize
@@ -18,6 +18,7 @@ export function plant(world: World, page: Page) {
 
 export function* plantRows(world: World, page: Page) {
   const { climate, shade, maps } = world
+  const gardens = world.districts?.gardens[pageIndex(page.x, page.z)]
   const left = ((page.x * tile) & (N - 1)) * 4,
     top = ((page.z * tile) & (N - 1)) * 4
   for (let z = top; z < top + 4 * tile; z++)
@@ -28,6 +29,19 @@ export function* plantRows(world: World, page: Page) {
       const bx = page.x * (tile / 16) + i,
         bz = page.z * (tile / 16) + j
       let count = 0
+      function tree(u: number, v: number, height: number, kind: number) {
+        const x = u - size * Math.floor(u / size), z = v - size * Math.floor(v / size)
+        scratch[count++] = x
+        scratch[count++] = z
+        scratch[count++] = height
+        scratch[count++] = kind
+        // Store the crown footprint once. Project it toward the ground in the shader.
+        const a = Math.floor(x * shadeSize / size), b = Math.floor(z * shadeSize / size)
+        const at = a + b * shadeSize
+        shade[at] = Math.max(shade[at], Math.min(255, height * 14))
+        if (a + 1 < left + 4 * tile) shade[at + 1] = Math.max(shade[at + 1], 120)
+        if (b + 1 < top + 4 * tile) shade[at + shadeSize] = Math.max(shade[at + shadeSize], 120)
+      }
       for (let n = 0; n < 1024; n++) {
         const col = 32 * bx + (n % 32),
           row = 32 * bz + (n >> 5)
@@ -71,20 +85,14 @@ export function* plantRows(world: World, page: Page) {
         for (let sibling = 0; sibling < (pair ? treesPerCell : 1); sibling++) {
           const u = px + sibling * dx,
             v = pz + sibling * dz
-          const x = u - size * Math.floor(u / size),
-            z = v - size * Math.floor(v / size)
           const height = sibling ? Math.max(5, mature * (0.55 + 0.32 * trait)) : mature
-          scratch[count++] = x
-          scratch[count++] = z
-          scratch[count++] = height
-          scratch[count++] = (broad ? 1 : 0) + (((sibling ? loc >>> 16 : loc) ^ key) & 65535) / 65536
-          // Store the crown footprint once. Project it toward the ground in the shader.
-          const a = Math.floor(x * shadeSize / size), b = Math.floor(z * shadeSize / size)
-          const at = a + b * shadeSize
-          shade[at] = Math.max(shade[at], Math.min(255, height * 14))
-          if (a + 1 < left + 4 * tile) shade[at + 1] = Math.max(shade[at + 1], 120)
-          if (b + 1 < top + 4 * tile) shade[at + shadeSize] = Math.max(shade[at + shadeSize], 120)
+          tree(u, v, height, (broad ? 1 : 0) + (((sibling ? loc >>> 16 : loc) ^ key) & 65535) / 65536)
         }
+      }
+      if (gardens) for (let k = 0; k < gardens.length && count < scratch.length; k += 4) {
+        const u = gardens[k], v = gardens[k + 1]
+        if (Math.floor(u / blockSize) !== bx || Math.floor(v / blockSize) !== bz) continue
+        tree(u, v, gardens[k + 2], gardens[k + 3])
       }
       world.forest[blockIndex(bx, bz)] = scratch.slice(0, count)
     }

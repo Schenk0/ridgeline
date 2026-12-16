@@ -38,6 +38,7 @@ export type Block = Point & {
   density: number
   level: number
   zone: Zone
+  court?: { angle: number; radius: number; pattern: number }
 }
 export function contains(b: Block, x: number, z: number) {
   return b.corners.every((a, k) => {
@@ -493,6 +494,12 @@ export function lots(
   const mill = zone === 'Industry',
     house = zone === 'Houses',
     towers = zone === 'High-rise'
+  // Inscribe a courtyard along the first frontage. Each new house limits
+  // its size by the clearance on the house's own axes.
+  const angle = Math.atan2(corners[1].z - b.corners[0].z, corners[1].x - b.corners[0].x)
+  const east = Math.cos(angle),
+    south = Math.sin(angle)
+  let space = 24
   const placed: (Point & { radius: number })[] = []
   function fits(x: number, z: number, a: number, d: number, c: number, s: number) {
     for (const side of [-1, 1])
@@ -503,6 +510,9 @@ export function lots(
   }
   for (const [j, p] of corners.entries()) {
     const q = corners[(j + 1) % 4]
+    const span = Math.hypot(q.x - p.x, q.z - p.z)
+    const inset = ((q.x - p.x) * (b.z - p.z) - (q.z - p.z) * (b.x - p.x)) / span
+    space = Math.min(space, (inset - 10) * Math.SQRT1_2)
     const road = p.links.find((l) => opposite(l, p) === q)
     if (!road) continue
     const c = (q.x - p.x) / road.length,
@@ -545,8 +555,21 @@ export function lots(
             ? 5 + 5 * variation
             : 8 + 9 * density + 12 * variation
       const style = (mill ? 3 : house ? 0 : tower ? 2 : 1) + variation
+      const dx = x - b.x,
+        dz = z - b.z
+      const clearance = Math.max(Math.abs(dx * c + dz * s) - a, Math.abs(dz * c - dx * s) - d)
+      space = Math.min(
+        space,
+        (clearance - 2) / (Math.abs(east * c + south * s) + Math.abs(east * s - south * c)),
+      )
       placed.push({ x, z, radius })
       build(x, z, a, d, c, s, height, style)
     }
+  }
+  if (!mill && placed.length) {
+    const plaza = !house && (zone === 'Waterfront' || (b.key & 255) < (towers ? 196 : 112 * density))
+    // Formal beds, a circular walk, allotments, a grove or a paved square.
+    const pattern = plaza ? 4 + ((b.key >> 9) & 1) : (b.key >> 9) & 3
+    return { angle, radius: Math.max(0, Math.floor(space)), pattern }
   }
 }

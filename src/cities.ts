@@ -1,11 +1,12 @@
 import { frameAt } from './chart.ts'
 import { contains, zones, type Zone } from './cityPlan.ts'
 import { civilisation, generations, minerals, type Town } from './civilisation.ts'
+import { graded } from './foundations.ts'
 import { stride } from './districts.ts'
 import { generatePlanet, type Planet } from './geology.ts'
 import { clamp } from './noise.ts'
 import type { Point } from './roads.ts'
-import { cell, createPlanetWorld, generatePage, N, sample, tile } from './terrain.ts'
+import { cell, createPlanetWorld, generatePage, ground as surfaceHeight, N, sample, tile } from './terrain.ts'
 
 const el = (id: string) => document.getElementById(id)!
 const input = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!
@@ -138,7 +139,7 @@ function survey(town: Town) {
     for (let k = 0; k < size; k++) {
       const x = k * step - extent,
         z = j * step - extent
-      const h = sample(w.h, x, z),
+      const h = graded(city, x, z, sample(w.h, x, z)),
         water = sample(w.water, x, z),
         depth = water - h
       const relief = clamp((h - sample(w.h, x - step, z - step)) * 3, -16, 18)
@@ -267,6 +268,110 @@ function path(points: Point[]) {
   for (const p of points) ctx.lineTo(p.x, p.z)
   ctx.closePath()
 }
+function landscaping(
+  blocks: NonNullable<typeof view>['blocks'],
+  lots: Float32Array[],
+  visible: (x: number, z: number) => boolean,
+) {
+  function circle(x: number, z: number, r: number, color: string) {
+    ctx.fillStyle = color
+    ctx.beginPath()
+    ctx.arc(x, z, r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  for (const block of blocks) {
+    const { x, z, court } = block
+    if (!court || !visible(x, z)) continue
+    const { angle, radius: r, pattern } = court
+    path(block.corners)
+    ctx.save()
+    ctx.clip()
+    ctx.fillStyle = pattern >= 4 ? '#a4938170' : block.zone === 'Houses' ? '#537840ad' : '#56784273'
+    ctx.fill()
+    ctx.translate(x, z)
+    ctx.rotate(angle)
+    if (r >= 5) {
+      const stone = '#c8b99a'
+      const lawn = block.key & 1 ? '#68934c' : '#598347'
+      ctx.fillStyle = stone
+      if (pattern !== 1 && pattern !== 3) ctx.fillRect(-1.1, -r - 18, 2.2, 2 * r + 36)
+      if (pattern !== 2) ctx.fillRect(-r - 18, -1.1, 2 * r + 36, 2.2)
+      if (pattern === 1) {
+        circle(0, 0, r, stone)
+        circle(0, 0, r - 2, lawn)
+        ctx.fillStyle = stone
+        ctx.fillRect(-r, -1.1, 2 * r, 2.2)
+      } else if (pattern !== 3) {
+        ctx.lineWidth = 2
+        ctx.strokeStyle = stone
+        ctx.strokeRect(1 - r, 1 - r, 2 * r - 2, 2 * r - 2)
+        if (pattern >= 4) {
+          ctx.fillStyle = '#ab8d74'
+          ctx.fillRect(2 - r, 2 - r, r * 2 - 4, r * 2 - 4)
+          if (pattern === 4) {
+            circle(0, 0, r * 0.32, '#e1cfb1')
+            circle(0, 0, r * 0.22, '#60a6ad')
+          } else {
+            ctx.fillStyle = '#ebd6b7'
+            ctx.fillRect(-r * 0.32, -r * 0.32, r * 0.64, r * 0.64)
+            ctx.fillStyle = lawn
+            ctx.fillRect(-r * 0.22, -r * 0.22, r * 0.44, r * 0.44)
+          }
+          for (const i of [-1, 1])
+            for (const j of [-1, 1]) circle(i * r * 0.66, j * r * 0.66, r * 0.16, '#486439')
+        } else if (pattern === 2) {
+          ctx.fillStyle = '#926744'
+          for (const i of [-1, 1]) {
+            ctx.fillRect(i * 1.4, 2 - r, (r - 3.4) * i, 2 * r - 4)
+            ctx.fillStyle = '#779748'
+            for (let j = 3 - r; j < r - 3; j += 4) ctx.fillRect(i * 2, j, i * (r - 5), 2.3)
+            ctx.fillStyle = '#926744'
+          }
+        } else {
+          ctx.fillStyle = lawn
+          for (const i of [-1, 1])
+            for (const j of [-1, 1]) ctx.fillRect(2 * i, 2 * j, (r - 5) * i, (r - 5) * j)
+        }
+      }
+    }
+    ctx.restore()
+  }
+  for (const trees of view.w.districts.gardens)
+    if (trees)
+      for (let j = 0; j < trees.length; j += 4) {
+        const x = trees[j],
+          z = trees[j + 1],
+          r = trees[j + 2] * 0.38
+        if (!visible(x, z)) continue
+        circle(x + 1.6, z + 1.5, r, '#172a21a6')
+        circle(x, z, r, trees[j + 3] > 1.5 ? '#327045' : '#427338')
+        if (scale > 1) circle(x - 0.6, z - 0.6, r * 0.67, '#8fb15188')
+      }
+  if (scale < 0.34) return
+  for (const arr of lots)
+    for (let j = 0; j < arr.length; j += stride) {
+      const x = arr[j],
+        z = arr[j + 1],
+        style = arr[j + 7]
+      if (style >= 3 || !visible(x, z)) continue
+      const a = arr[j + 2],
+        b = arr[j + 3],
+        c = arr[j + 4],
+        s = arr[j + 5]
+      ctx.save()
+      ctx.transform(c, s, -s, c, x, z)
+      ctx.fillStyle = '#cabda3'
+      const rim = style < 1 ? 1 : 1.8
+      ctx.fillRect(-a - rim, -b - rim, 2 * (a + rim), 2 * (b + rim))
+      ctx.fillRect(-1, -b - 5.5, 2, 6)
+      if (style < 1) {
+        ctx.fillStyle = style < 0.5 ? '#304d2e' : '#415c2e'
+        for (const i of [-1, 1]) ctx.fillRect(i * 0.19 * a, b + 1.9, i * 0.64 * a, 2.8)
+      } else ctx.fillRect(-1, b, 2, 5.5)
+      ctx.restore()
+    }
+}
+
 function draw() {
   if (!view) return
   const width = canvas.clientWidth,
@@ -306,6 +411,7 @@ function draw() {
     }
     ctx.globalAlpha = 1
 
+    if (!focus && scale > 0.18) landscaping(blocks, lots, visible)
     ctx.fillStyle = focus === 'Waterfront' ? '#59bcb3' : '#907f69'
     for (const plan of view.w.districts.plans.values())
       for (const f of plan.fronts) {
@@ -341,6 +447,19 @@ function draw() {
   }
   if (mode === streets || input('roads').checked) {
     ctx.lineCap = 'round'
+    if (mode === districts && !focus && scale > 0.28) {
+      ctx.strokeStyle = '#c4b8a2'
+      for (const kind of ['local', 'avenue']) {
+        ctx.beginPath()
+        for (const l of lines) {
+          if (!visible(l.x, l.z) || l.street !== kind) continue
+          ctx.moveTo(l.x, l.z)
+          ctx.lineTo(l.x + l.dx, l.z + l.dz)
+        }
+        ctx.lineWidth = (kind === 'local' ? 6.4 : 16) + 4.8
+        ctx.stroke()
+      }
+    }
     for (const [kind, meters, color] of strokes) {
       ctx.beginPath()
       for (const l of lines) {
@@ -354,7 +473,11 @@ function draw() {
           scale,
         meters,
       )
-      ctx.lineWidth = size + Math.max(3, 0.8 / scale)
+      ctx.lineWidth =
+        size +
+        (mode === districts && scale > 0.28 && (kind === 'local' || kind === 'avenue')
+          ? 1
+          : Math.max(3, 0.8 / scale))
       ctx.strokeStyle = '#1d2629'
       ctx.stroke()
       ctx.lineWidth = size
@@ -500,7 +623,7 @@ function inspect(u: number, v: number) {
   const x = cx + (u - canvas.clientWidth / 2) / scale,
     z = cz + (v - canvas.clientHeight / 2) / scale
   const b = view.blocks.find((b) => Math.abs(b.x - x) < 135 && Math.abs(b.z - z) < 135 && contains(b, x, z))
-  const h = sample(view.w.h, x, z),
+  const h = surfaceHeight(view.w, x, z),
     water = sample(view.w.water, x, z)
   const buildings = mode !== streets && input('buildings').checked
   const roads = mode === streets || input('roads').checked
@@ -524,6 +647,29 @@ function inspect(u: number, v: number) {
           return
         }
       }
+  }
+  if (b?.court && mode === districts && b.court.radius >= 5 && h >= water) {
+    const { angle, radius, pattern } = b.court
+    const dx = x - b.x,
+      dz = z - b.z,
+      c = Math.cos(angle),
+      s = Math.sin(angle)
+    if (Math.max(Math.abs(dx * c + dz * s), Math.abs(dz * c - dx * s)) < radius) {
+      el('readout').textContent =
+        (pattern >= 4
+          ? 'Town square'
+          : pattern === 2
+            ? 'Allotments'
+            : pattern === 3
+              ? 'Grove'
+              : 'Shared garden') +
+        ' · ' +
+        b.zone +
+        ' · ' +
+        Math.round(h) +
+        ' m elevation'
+      return
+    }
   }
   el('readout').textContent =
     h < water

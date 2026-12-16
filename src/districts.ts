@@ -1,3 +1,4 @@
+import { foundations } from './foundations.ts'
 import type { Front } from './waterfront.ts'
 import { fieldMargin, localPoint, type Airport } from './airports.ts'
 import { convergence, project, type Atlas } from './chart.ts'
@@ -371,9 +372,8 @@ export function districts(atlas: Atlas, fields: Airport[]) {
     const u = dx * b.c + dz * b.s
     return u > -b.yard - 50 && u < 305 && Math.abs(dz * b.c - dx * b.s) < b.quay + 45
   }
-  // One integer texture. Its top half holds the lot coordinates as floats.
-  // The lower half stores up to four complete road segments per sample.
-  const pixels = new Uint32Array(8 * N * N)
+  // Four layers share one integer sampler: fields, roads, pad references and pads.
+  const pixels = new Uint32Array(16 * N * N)
   return {
     works,
     places,
@@ -387,7 +387,13 @@ export function districts(atlas: Atlas, fields: Airport[]) {
     // The local axes can change abruptly between neighboring villages.
     pixels,
     layout: new Float32Array(pixels.buffer, 0, 4 * N * N),
-    pavement: pixels.subarray(4 * N * N),
+    pavement: pixels.subarray(4 * N * N, 8 * N * N),
+    // The last layer stores three floats and a packed shape per foundation.
+    // The index view spans both layers so a long list can use a spare record.
+    padIndex: new Uint16Array(pixels.buffer, pixels.byteLength / 2),
+    pads: new Float32Array(pixels.buffer, (pixels.byteLength * 3) / 4),
+    shapes: pixels.subarray(12 * N * N),
+    gardens: new Array<Float32Array | undefined>((N / tile) ** 2),
     blocks: new Array<Float32Array | undefined>((N / tile) ** 2),
   }
 }
@@ -424,7 +430,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     for (const f of plan.fronts)
       if (Math.max(Math.abs(f.x - midX), Math.abs(f.z - midZ)) < span / 2 + 100) fronts.push(f)
     for (const b of plan.blocks)
-      if (Math.max(Math.abs(b.x - midX), Math.abs(b.z - midZ)) < span / 2 + 135) parcels.push(b)
+      if (Math.max(Math.abs(b.x - midX), Math.abs(b.z - midZ)) < span / 2 + 180) parcels.push(b)
     yield
   }
   const roads = city.nearby(midX, midZ, span * 0.71 + 60)
@@ -434,10 +440,11 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     seed,
     landUse,
   } = w
-  const { layout, pavement } = city
+  const { layout, pavement, occupies } = city
+  const gardens: number[] = []
   const houses: number[] = []
   const works = city.works.filter(
-    (p) => Math.max(Math.abs(p.x - midX), Math.abs(p.z - midZ)) < span / 2 + p.radius + 32,
+    (p) => Math.max(Math.abs(p.x - midX), Math.abs(p.z - midZ)) < span / 2 + p.radius + 65,
   )
   // Cover a segment's entire footprint in every tile it touches. Endpoints
   // are rounded in chart space, so both sides of a cell edge agree exactly.
@@ -534,13 +541,31 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
           ((Math.round(l.z + l.dz) - z + 128) << 24)
       }
   }
+  const pad = foundations(city, page, base, datum, width, halo)
+  function inside(x: number, z: number) {
+    return x >= west && z >= north && x < west + span && z < north + span
+  }
+  function occupied(x: number, z: number) {
+    return (
+      reserved(airport, x, z) ||
+      works.some((site) => occupies(site, x, z)) ||
+      fronts.some((f) => (x - f.x) ** 2 + (z - f.z) ** 2 < 48 ** 2)
+    )
+  }
   // Decks stay first so freight can stop searching at the first building.
-  for (const p of works)
+  for (const p of works) {
+    // Fort walls share corners. Keep the whole enclosure on one terrace.
+    const fixed = p.quay
+      ? 3
+      : p.radius === 76
+        ? base[halo + Math.round((p.x - west) / cell) + (halo + Math.round((p.z - north) / cell)) * width]
+        : undefined
     for (let k = 0; k < p.lots.length; k += stride) {
-      const x = p.lots[k] - west,
-        z = p.lots[k + 1] - north
-      if (x >= 0 && z >= 0 && x < span && z < span) houses.push(...p.lots.slice(k, k + stride))
+      const l = p.lots
+      if (l[k + 7] < 5) pad(l[k], l[k + 1], l[k + 2], l[k + 3], l[k + 4], l[k + 5], l[k + 7], fixed)
+      if (inside(l[k], l[k + 1])) houses.push(...l.slice(k, k + stride))
     }
+  }
   // Promenades and public landings stand on the local water datum.
   // Emit each piece once, including piers that reach into the next page.
   const bank = new Float32Array(tile * tile)
@@ -549,8 +574,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     function deck(u: number, v: number, a: number, d: number, style: number) {
       const X = x + c * u - s * v,
         Z = z + s * u + c * v
-      if (X >= west && X < west + span && Z >= north && Z < north + span)
-        houses.push(X, Z, a, d, c, s, water + 2.65, style)
+      if (inside(X, Z)) houses.push(X, Z, a, d, c, s, water + 2.65, style)
     }
     deck(0, 0, half + 1.6, 7, 11)
     if (f.pier) {
@@ -559,10 +583,13 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     }
     if (f.shop) {
       const q = f.shop
-      if (q.x >= west && q.x < west + span && q.z >= north && q.z < north + span) {
+      if (q.x >= west - 30 && q.x < west + span + 30 && q.z >= north - 30 && q.z < north + span + 30) {
         const index =
           Math.round((q.x - west) / cell) + halo + (Math.round((q.z - north) / cell) + halo) * width
-        if (base[index] > datum[index]) houses.push(q.x, q.z, 8, 7, c, s, q.height, 4.35 + q.tone * 0.1)
+        if (base[index] > datum[index]) {
+          pad(q.x, q.z, 8, 7, c, s, 4, water + 2.65)
+          if (inside(q.x, q.z)) houses.push(q.x, q.z, 8, 7, c, s, q.height, 4.35 + q.tone * 0.1)
+        }
       }
     }
     const col = Math.round((x - west) / cell),
@@ -574,8 +601,67 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         bank[n] = Math.max(bank[n], 1 - smooth(17, 48, d))
       }
   }
+  for (const [index, block] of parcels.entries()) {
+    if (index % 32 === 0) yield
+    const p = nearest(plots, block.x, block.z).plot
+    if (!p) continue
+    const streets = city.nearby(block.x, block.z, 160)
+    block.court = lots(block, p.town.population, (x, z, a, b, c, s, h, style) => {
+      if (x < west - 34 || x >= west + span + 34 || z < north - 34 || z >= north + span + 34) return
+      if (occupied(x, z) || nearest(plots, x, z).plot !== p) return
+      if (
+        streets.some((l) => {
+          const length = Math.hypot(l.dx, l.dz)
+          const edge = (a * Math.abs(l.dz * c - l.dx * s) + b * Math.abs(l.dx * c + l.dz * s)) / length
+          const setback = l.street === 'walk' ? 3 : l.street === 'local' ? 4 : l.street === 'avenue' ? 9 : 7
+          return separation(l, x, z) < (edge + setback) ** 2
+        })
+      )
+        return
+      const col = Math.floor((x - west) / cell),
+        row = Math.floor((z - north) / cell)
+      const at = col + halo + (row + halo) * width
+
+      let min = Infinity,
+        max = -Infinity
+      for (let v = -1; v <= 2; v++)
+        for (let u = -1; u <= 2; u++) {
+          const index = at + u + v * width
+          min = Math.min(min, base[index])
+          max = Math.max(max, base[index])
+          if (base[index] < datum[index] + (u >= 0 && u <= 1 && v >= 0 && v <= 1 ? 2.4 : 1)) return
+        }
+      if (max - min > 17) return
+      pad(x, z, a, b, c, s, style, block)
+      if (inside(x, z)) houses.push(x, z, a, b, c, s, h, style)
+      const k = ((page.x * tile) & (N - 1)) + ((page.z * tile) & (N - 1)) * N
+      for (let v = -1; v <= 1; v++)
+        for (let u = -1; u <= 1; u++) {
+          if (col + u >= 0 && col + u < tile && row + v >= 0 && row + v < tile)
+            maps.suitability[k + col + u + (row + v) * N] = 0
+        }
+    })
+    if (!block.court || block.court.radius < 9) continue
+    const { angle, radius, pattern } = block.court
+    const c = Math.cos(angle),
+      s = Math.sin(angle)
+    // Keep tree trunks clear of garden paths and any through traffic.
+    const r = radius * (pattern >= 4 ? 0.66 : pattern === 1 ? 0.37 : 0.5)
+    for (const u of [-r, r])
+      for (const v of [-r, r]) {
+        const key = hash(Math.round(u), Math.round(v), block.key)
+        if (pattern === 2 || (pattern === 0 && key & 1)) continue
+        const x = block.x + c * u - s * v,
+          z = block.z + s * u + c * v
+        if (!inside(x, z) || occupied(x, z)) continue
+        const k = halo + Math.floor((x - west) / cell) + (halo + Math.floor((z - north) / cell)) * width
+        if (base[k] < datum[k] + 3 || streets.some((l) => separation(l, x, z) < 12 ** 2)) continue
+        gardens.push(x, z, 6 + ((key >> 4) & 3) + (pattern === 3 ? 4 : 0), 1 + (key >>> 12) / 1048576)
+      }
+  }
+  city.gardens[pageIndex(page.x, page.z)] = Float32Array.from(gardens)
   // Rasterise the same footprints on either side of a page boundary.
-  const pads = new Array<Block | undefined>(tile * tile)
+  const blocks = new Array<Block | undefined>(tile * tile)
   for (const b of parcels) {
     const col = Math.round((b.x - west) / cell),
       row = Math.round((b.z - north) / cell)
@@ -583,7 +669,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       for (let i = Math.max(0, col - 5); i <= Math.min(tile - 1, col + 5); i++) {
         const x = west + i * cell,
           z = north + j * cell
-        if (contains(b, x, z)) pads[i + j * tile] = b
+        if (contains(b, x, z)) blocks[i + j * tile] = b
       }
   }
   for (let j = 0; j < tile; j++) {
@@ -676,13 +762,22 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       const slope =
         Math.hypot(base[idx + 1] - base[idx - 1], base[idx + width] - base[idx - width]) / (2 * cell)
       if (slope > 0.27) continue
-      const block = pads[n]
+      const block = blocks[n]
       const urban = !block || block.zone === 'Park' || protectedSite ? 0 : 0.54 + 0.46 * block.density
       if (block && urban > 0 && dry && shoulder < 1 && !landUse[t + 3]) {
         const weight = dry * (1 - shoulder)
         const pad = block.level
         w.h[k] += weight * clamp(pad - untouched, -Math.min(8, clearance - 1.5), 8)
         w.climate[t + 3] *= 1 - weight
+      }
+      // Developed ground uses the field coordinates for its courtyard.
+      if (block?.court && urban) {
+        const { angle, radius, pattern } = block.court
+        const c = Math.cos(angle),
+          s = Math.sin(angle)
+        layout[t] = (x - block.x) * c + (z - block.z) * s
+        layout[t + 1] = (z - block.z) * c - (x - block.x) * s
+        layout[t + 2] = angle - 16 * (4 + radius + 32 * pattern)
       }
       const farm =
         cultivation(p, u, v, w.climate[t + 1] / 255, w.climate[t] / 255) *
@@ -694,52 +789,6 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     }
   }
 
-  for (const [index, block] of parcels.entries()) {
-    if (index % 32 === 0) yield
-    const p = nearest(plots, block.x, block.z).plot
-    if (!p) continue
-    const streets = city.nearby(block.x, block.z, 160)
-    lots(block, p.town.population, (x, z, a, b, c, s, h, style) => {
-      if (x < west || x >= west + span || z < north || z >= north + span) return
-      if (
-        fronts.some((f) => (x - f.x) ** 2 + (z - f.z) ** 2 < 48 ** 2) ||
-        reserved(airport, x, z) ||
-        nearest(plots, x, z).plot !== p ||
-        works.some((site) => city.occupies(site, x, z))
-      )
-        return
-      if (
-        streets.some((l) => {
-          const length = Math.hypot(l.dx, l.dz)
-          const edge = (a * Math.abs(l.dz * c - l.dx * s) + b * Math.abs(l.dx * c + l.dz * s)) / length
-          const setback = l.street === 'walk' ? 3 : l.street === 'local' ? 4 : l.street === 'avenue' ? 9 : 7
-          return separation(l, x, z) < (edge + setback) ** 2
-        })
-      )
-        return
-      const col = Math.floor((x - west) / cell),
-        row = Math.floor((z - north) / cell)
-      const at = col + halo + (row + halo) * width
-      const k = ((page.x * tile + col) & (N - 1)) + ((page.z * tile + row) & (N - 1)) * N
-      if (!w.dryFooting[k]) return
-      let min = Infinity,
-        max = -Infinity
-      for (let v = -1; v <= 2; v++)
-        for (let u = -1; u <= 2; u++) {
-          const index = at + u + v * width
-          min = Math.min(min, base[index])
-          max = Math.max(max, base[index])
-          if (base[index] < datum[index] + 1) return
-        }
-      if (max - min > 17) return
-      houses.push(x, z, a, b, c, s, h, style)
-      for (let v = -1; v <= 1; v++)
-        for (let u = -1; u <= 1; u++) {
-          if (col + u >= 0 && col + u < tile && row + v >= 0 && row + v < tile)
-            maps.suitability[k + u + v * N] = 0
-        }
-    })
-  }
   city.blocks[pageIndex(page.x, page.z)] = Float32Array.from(houses)
 }
 
