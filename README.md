@@ -45,6 +45,10 @@ The same slider is available under **Civilisation** in `dist/Planet.html`.
 
 Open `dist/Boats.html` after `pnpm build`, or visit `/boats.html` during development. Pick a container ship, tanker, car ferry or tugboat. Drag to orbit and scroll or pinch to zoom. **Fleet** shows the four models together at the same scale, with the hulls cut off at the waterline.
 
+## Inspect the buildings
+
+Open `dist/Buildings.html` after `pnpm build`, or visit `/buildings.html` during development. Orbit a sample downtown district or select a building type and step through its variants. Switch between day, dusk and night. Choose a viewing distance or zoom continuously to check how the windows and trim resolve. The room uses the flight models on level ground.
+
 ## Inspect a city
 
 Open `dist/Cities.html` after `pnpm build`, or visit `/cities.html` during development. The overhead map opens on the largest city. On seed **458**, follow the avenues from Himeles harbour across the river, inspect the hillside terraces in Susifan or open `/cities.html?city=558365` to see the four approaches to Meha. Drag to pan, scroll or pinch to zoom, and use the fit button to return to the city.

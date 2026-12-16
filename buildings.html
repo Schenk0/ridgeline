@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Building room · Ridgeline</title>
+  <link rel="stylesheet" href="/src/buildings.css" />
+</head>
+<body>
+  <header>
+    <h1>Building room</h1>
+    <div class="group">
+      <select aria-label="Scene">
+        <option>Downtown</option><option>Houses</option><option>Apartments</option>
+        <option>High-rises</option><option>Factories</option><option>Hospital</option><option>Shops</option>
+      </select>
+      <div id="variant" hidden>
+        <button aria-label="Previous variant">‹</button><span></span><button aria-label="Next variant">›</button>
+      </div>
+    </div>
+    <nav id="sun" aria-label="Time of day"><button>Day</button><button>Dusk</button><button>Night</button></nav>
+  </header>
+  <main>
+    <canvas tabindex="0" aria-label="Orbit with arrow keys or drag to rotate"></canvas>
+    <div id="caption"></div>
+  </main>
+  <footer>
+    <div class="group" id="zoom">
+      <nav id="ranges" aria-label="View distance"><button>Near</button><button>Mid</button><button>Far</button></nav>
+      <input id="distance" type="range" min="0" max="1000" aria-label="Camera distance">
+      <output></output>
+    </div>
+    <small>Drag to orbit · Scroll or pinch to zoom · Shift-drag to pan</small>
+    <button id="reset">Reset view</button>
+  </footer>
+  <noscript>Enable JavaScript and WebGL 2 to inspect the city buildings.</noscript>
+  <script type="module" src="/src/buildingRoom.ts"></script>
+</body>
+</html>

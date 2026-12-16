@@ -1,3 +1,4 @@
+import { roofProfile, roofHeight, stride } from './buildings.ts'
 import {
   landscape,
   chimney,
@@ -498,7 +499,7 @@ export function onStreet(streets: Line[], x: number, z: number, a: number, b: nu
 }
 
 // Eight floats per instance describe both the mesh and the collision box.
-export const stride = 8
+export { stride }
 
 export function* develop(w: World, page: Page, airport: Airport | undefined, width: number, halo: number) {
   const city = w.districts
@@ -764,8 +765,8 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         houses.push(x, z, a, b, c, s, h, style)
         if (style < 1.68 && Math.floor(style * 65536) & 1) {
           const turn = style % 1 < 0.37
-          const u = turn ? a * 0.58 : 0,
-            v = turn ? 0 : b * 0.58
+          const [ridgeX, ridgeZ] = roofProfile(a, b, h, style)
+          const u = ridgeX * 0.58, v = ridgeZ * 0.58
           details.push(
             x + c * u - s * v,
             z + s * u + c * v,
@@ -1035,12 +1036,12 @@ export function hitsHouse(w: World, x: number, z: number, y: number) {
           if (y >= top - (style === 11 ? 7 : 1.4) && y <= top) return true
           continue
         }
-        const pitch =
-          (style < 1 ? 0.46 : style < 1.68 ? 0.33 : 0) *
-          (style % 1 < 0.37 ? blocks[n + 3] - v : blocks[n + 2] - u)
+        const top = style < 4
+          ? roofHeight(blocks[n + 2], blocks[n + 3], blocks[n + 6], style, along, v)
+          : blocks[n + 6]
         const level = blocks[n + 7] >= 5 ? 0 : ground(w, blocks[n], blocks[n + 1])
         if (blocks[n + 7] >= 8 && y < 30) continue
-        if (y <= level + blocks[n + 6] + pitch) return true
+        if (y <= level + top) return true
       }
     }
   return false

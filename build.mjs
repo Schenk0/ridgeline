@@ -167,3 +167,6 @@ const boats = await readFile('boats.html', 'utf8')
 // Keep the room usable on hosts that only allow inline classic scripts.
 const room = await standalone(boats, 'src/boatRoom.ts', 'src/boats.css', { banner: license, classic: true })
 await writeStandalone('dist/Boats.html', room)
+const buildings = await readFile('buildings.html', 'utf8')
+await writeStandalone('dist/Buildings.html',
+  await standalone(buildings, 'src/buildingRoom.ts', 'src/buildings.css', { banner: license, classic: true }))
