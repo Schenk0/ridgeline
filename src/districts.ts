@@ -1,8 +1,9 @@
+import { landscape, chimney, garden, patio, type Home } from './neighbourhood.ts'
 import { foundations } from './foundations.ts'
 import type { Front } from './waterfront.ts'
 import { fieldMargin, localPoint, type Airport } from './airports.ts'
 import { convergence, project, type Atlas } from './chart.ts'
-import { cityPlan, contains, lots, type Block } from './cityPlan.ts'
+import { cityPlan, contains, lots, type Block, type Plot } from './cityPlan.ts'
 import { planetSample } from './planetTerrain.ts'
 import { civilisation, townRadius } from './civilisation.ts'
 import { clamp, hash, mix, noise, smooth, tau } from './noise.ts'
@@ -393,6 +394,9 @@ export function districts(atlas: Atlas, fields: Airport[]) {
     padIndex: new Uint16Array(pixels.buffer, pixels.byteLength / 2),
     pads: new Float32Array(pixels.buffer, (pixels.byteLength * 3) / 4),
     shapes: pixels.subarray(12 * N * N),
+    // Only the overhead viewer needs a copy of the ground polygons.
+    drawSurface: undefined as ((points: Point[], material: number) => void) | undefined,
+    details: new Array<Float32Array | undefined>((N / tile) ** 2),
     gardens: new Array<Float32Array | undefined>((N / tile) ** 2),
     blocks: new Array<Float32Array | undefined>((N / tile) ** 2),
   }
@@ -428,7 +432,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     const plan = city.plans.get(p.town.cell)
     if (!plan) continue
     for (const f of plan.fronts)
-      if (Math.max(Math.abs(f.x - midX), Math.abs(f.z - midZ)) < span / 2 + 100) fronts.push(f)
+      if (Math.max(Math.abs(f.x - midX), Math.abs(f.z - midZ)) < span / 2 + 330) fronts.push(f)
     for (const b of plan.blocks)
       if (Math.max(Math.abs(b.x - midX), Math.abs(b.z - midZ)) < span / 2 + 180) parcels.push(b)
     yield
@@ -442,9 +446,10 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   } = w
   const { layout, pavement, occupies } = city
   const gardens: number[] = []
+  const details: number[] = []
   const houses: number[] = []
   const works = city.works.filter(
-    (p) => Math.max(Math.abs(p.x - midX), Math.abs(p.z - midZ)) < span / 2 + p.radius + 65,
+    (p) => Math.max(Math.abs(p.x - midX), Math.abs(p.z - midZ)) < span / 2 + p.radius + 280,
   )
   // Cover a segment's entire footprint in every tile it touches. Endpoints
   // are rounded in chart space, so both sides of a cell edge agree exactly.
@@ -541,7 +546,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
           ((Math.round(l.z + l.dz) - z + 128) << 24)
       }
   }
-  const pad = foundations(city, page, base, datum, width, halo)
+  const { pad, surface } = foundations(city, page, base, datum, width, halo)
   function inside(x: number, z: number) {
     return x >= west && z >= north && x < west + span && z < north + span
   }
@@ -606,8 +611,9 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     const p = nearest(plots, block.x, block.z).plot
     if (!p) continue
     const streets = city.nearby(block.x, block.z, 160)
-    block.court = lots(block, p.town.population, (x, z, a, b, c, s, h, style) => {
-      if (x < west - 34 || x >= west + span + 34 || z < north - 34 || z >= north + span + 34) return
+    const homes: Home[] = []
+    lots(block, p.town.population, (x, z, a, b, c, s, h, style) => {
+      if (x < west - 300 || x >= west + span + 300 || z < north - 300 || z >= north + span + 300) return
       if (occupied(x, z) || nearest(plots, x, z).plot !== p) return
       if (
         streets.some((l) => {
@@ -632,8 +638,25 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
           if (base[index] < datum[index] + (u >= 0 && u <= 1 && v >= 0 && v <= 1 ? 2.4 : 1)) return
         }
       if (max - min > 17) return
-      pad(x, z, a, b, c, s, style, block)
-      if (inside(x, z)) houses.push(x, z, a, b, c, s, h, style)
+      homes.push({ x, z, a, d: b, c, s, style })
+      if (inside(x, z)) {
+        houses.push(x, z, a, b, c, s, h, style)
+        if (style < 1.68 && Math.floor(style * 65536) & 1) {
+          const turn = style % 1 < 0.37
+          const u = turn ? a * 0.58 : 0,
+            v = turn ? 0 : b * 0.58
+          details.push(
+            x + c * u - s * v,
+            z + s * u + c * v,
+            0.56,
+            0.64,
+            c,
+            s,
+            h + (turn ? b : a) * (style < 1 ? 0.46 : 0.33) + 1.2,
+            chimney,
+          )
+        }
+      }
       const k = ((page.x * tile) & (N - 1)) + ((page.z * tile) & (N - 1)) * N
       for (let v = -1; v <= 1; v++)
         for (let u = -1; u <= 1; u++) {
@@ -641,24 +664,41 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
             maps.suitability[k + col + u + (row + v) * N] = 0
         }
     })
-    if (!block.court || block.court.radius < 9) continue
-    const { angle, radius, pattern } = block.court
-    const c = Math.cos(angle),
-      s = Math.sin(angle)
-    // Keep tree trunks clear of garden paths and any through traffic.
-    const r = radius * (pattern >= 4 ? 0.66 : pattern === 1 ? 0.37 : 0.5)
-    for (const u of [-r, r])
-      for (const v of [-r, r]) {
-        const key = hash(Math.round(u), Math.round(v), block.key)
-        if (pattern === 2 || (pattern === 0 && key & 1)) continue
-        const x = block.x + c * u - s * v,
-          z = block.z + s * u + c * v
-        if (!inside(x, z) || occupied(x, z)) continue
-        const k = halo + Math.floor((x - west) / cell) + (halo + Math.floor((z - north) / cell)) * width
-        if (base[k] < datum[k] + 3 || streets.some((l) => separation(l, x, z) < 12 ** 2)) continue
-        gardens.push(x, z, 6 + ((key >> 4) & 3) + (pattern === 3 ? 4 : 0), 1 + (key >>> 12) / 1048576)
-      }
+    function clear({ x, z, a, d, c, s }: Plot) {
+      if (occupied(x, z)) return false
+      const k = halo + Math.floor((x - west) / cell) + (halo + Math.floor((z - north) / cell)) * width
+      if (base[k] < datum[k] + 2.4) return false
+      return !streets.some((l) => {
+        const edge =
+          (a * Math.abs(l.dz * c - l.dx * s) + d * Math.abs(l.dx * c + l.dz * s)) / Math.hypot(l.dx, l.dz)
+        const setback = l.street === 'avenue' ? 9 : l.street ? 4 : 7
+        return separation(l, x, z) < (edge + setback) ** 2
+      })
+    }
+    landscape(
+      block,
+      homes,
+      clear,
+      (points, material) => {
+        if (material < garden || material > patio) surface(points, material)
+        if (inside(block.x, block.z)) city.drawSurface?.(points, material)
+      },
+      ({ x, z, a, d, c, s }, h, style) => {
+        if (inside(x, z)) details.push(x, z, a, d, c, s, h, style)
+      },
+      ({ x, z }, key) => {
+        if (inside(x, z))
+          gardens.push(
+            x,
+            z,
+            6 + ((key >> 4) & 3) + (block.zone === 'Park' ? 4 : 0),
+            1 + (key >>> 12) / 1048576,
+          )
+      },
+    )
+    for (const { x, z, a, d, c, s, style, yard } of homes) pad(x, z, a, d, c, s, style, block, yard)
   }
+  city.details[pageIndex(page.x, page.z)] = Float32Array.from(details)
   city.gardens[pageIndex(page.x, page.z)] = Float32Array.from(gardens)
   // Rasterise the same footprints on either side of a page boundary.
   const blocks = new Array<Block | undefined>(tile * tile)
@@ -763,21 +803,12 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         Math.hypot(base[idx + 1] - base[idx - 1], base[idx + width] - base[idx - width]) / (2 * cell)
       if (slope > 0.27) continue
       const block = blocks[n]
-      const urban = !block || block.zone === 'Park' || protectedSite ? 0 : 0.54 + 0.46 * block.density
+      const urban = !block || protectedSite ? 0 : block.zone === 'Park' ? 0.35 : 0.54 + 0.46 * block.density
       if (block && urban > 0 && dry && shoulder < 1 && !landUse[t + 3]) {
         const weight = dry * (1 - shoulder)
         const pad = block.level
         w.h[k] += weight * clamp(pad - untouched, -Math.min(8, clearance - 1.5), 8)
         w.climate[t + 3] *= 1 - weight
-      }
-      // Developed ground uses the field coordinates for its courtyard.
-      if (block?.court && urban) {
-        const { angle, radius, pattern } = block.court
-        const c = Math.cos(angle),
-          s = Math.sin(angle)
-        layout[t] = (x - block.x) * c + (z - block.z) * s
-        layout[t + 1] = (z - block.z) * c - (x - block.x) * s
-        layout[t + 2] = angle - 16 * (4 + radius + 32 * pattern)
       }
       const farm =
         cultivation(p, u, v, w.climate[t + 1] / 255, w.climate[t] / 255) *
@@ -828,7 +859,10 @@ export function hitsHouse(w: World, x: number, z: number, y: number) {
         const u = Math.abs(dx * c + dz * s),
           v = Math.abs(dz * c - dx * s)
         if (u > blocks[n + 2] || v > blocks[n + 3]) continue
-        const pitch = blocks[n + 7] < 1 ? 0.35 * (blocks[n + 2] - u) : 0
+        const style = blocks[n + 7]
+        const pitch =
+          (style < 1 ? 0.46 : style < 1.68 ? 0.33 : 0) *
+          (style % 1 < 0.37 ? blocks[n + 3] - v : blocks[n + 2] - u)
         const level = blocks[n + 7] >= 5 ? 0 : ground(w, blocks[n], blocks[n + 1])
         if (blocks[n + 7] >= 9) {
           if (y >= blocks[n + 6] - (blocks[n + 7] === 11 ? 7 : 1.4) && y <= blocks[n + 6]) return true

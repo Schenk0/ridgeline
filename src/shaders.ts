@@ -157,7 +157,8 @@ vec2 fallLine(highp sampler2D map,vec2 q,int mask,float spacing,float rounding,o
 uniform highp usampler2D districtMap;
 // Same oriented footprint and apron weights as graded() in foundations.ts.
 // Return the nearest lot's local coordinates for its front walk and edging.
-vec2 foundation(vec2 p,out vec4 lot,out float kind){
+vec2 foundation(vec2 p,bool decorate,out vec4 lot,out float kind,out vec4 yard){
+  yard=vec4(0.);
   ivec2 at=ivec2(floor(p/24.))&1023;
   uvec4 ids=texelFetch(districtMap,at+ivec2(0,2048),0);
   vec3 sum=vec3(0.);
@@ -167,12 +168,34 @@ vec2 foundation(vec2 p,out vec4 lot,out float kind){
   for(int j=0;j<8;j++){
     int id=int((ids[j/2]>>uint((j%2)*16))&65535u)-1;
     if(id<0)break;
-    uvec4 pad=texelFetch(districtMap,(at&-64)+ivec2(id&63,3072+(id>>6)),0);
+    int material=id>>12;
+    if(material!=0 && (!decorate||float(material)<yard.w))continue;
+    uvec4 pad=texelFetch(districtMap,(at&-64)+ivec2(id&63,3072+((id>>6)&63)),0);
+    // Convex blocks, walks and private plots share the local page index.
+    if(material!=0){
+      vec4 x=vec4(pad&65535u)/16.-512.;
+      vec4 z=vec4(pad>>16u)/16.-512.;
+      vec4 dx=x.yzwx-x,dz=z.yzwx-z;
+      vec2 pt=mod(p,1536.);
+      vec4 side=dx*(pt.y-z)-dz*(pt.x-x);
+      if(all(greaterThanEqual(side,vec4(0.)))){
+        float len=length(vec2(dx.x,dz.x));
+        float depth=length(vec2(dx.y,dz.y));
+        vec2 q=vec2(dot(pt-vec2(x.x,z.x),vec2(dx.x,dz.x)),side.x)/len;
+        yard=vec4(q.x-len*.5,q.y/depth,min(len*.5-abs(q.x-len*.5),min(q.y,depth-q.y)),float(material));
+      }
+      continue;
+    }
     if(j==7){ids=pad;j=-1;continue;}
-    vec3 site=uintBitsToFloat(pad.xyz);
+    vec3 site=vec3(uintBitsToFloat(pad.xy),float(int(pad.z)>>8)/8.);
     vec2 axis=vec2((pad.ww>>uvec2(10,20))&1023u)/511.-1.;
     vec2 uv=mat2(axis.x,-axis.y,axis.y,axis.x)*(p+origin-site.xy);
     vec2 size=vec2(pad.w&31u,(pad.w>>5)&31u);
+    if(decorate && (pad.z&7u)>0u){
+      float depth=float((pad.z>>3)&31u),v=uv.y-size.y-.05;
+      float margin=min(size.x-.4-abs(uv.x),min(v,depth-v));
+      if(margin>=0.)yard=vec4(uv.x,v/depth,margin,float(pad.z&7u));
+    }
     vec2 gap=abs(uv)-size;
     float edge=max(gap.x,gap.y);
     if(edge<nearest){
@@ -194,7 +217,8 @@ float height(vec2 p,float water,out vec3 slope){
   if(d>=7800.)return mix(bedrock(p),distantLevel(distant,p)-256.,smoothstep(7800.,9950.,d));
   vec4 lot;
   float kind;
-  vec2 pad=foundation(p,lot,kind);
+  vec4 unused;
+  vec2 pad=foundation(p,false,lot,kind,unused);
   if(pad.y>=1.)return pad.x;
   if(d>=2450.)return mix(bedrock(p),pad.x,pad.y);
   float amplitude=textureLod(climateMap,uv(p),0.).a;
@@ -534,7 +558,8 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     vec3 gap=sqrt(streets);
     c=mix(c,light*vec3(.76,.67,.53),1.-smoothstep(2.5-aa,2.5+aa,gap.z));
     float curb=min(gap.x-3.2,gap.y-8.);
-    c=mix(c,light*vec3(.57,.545,.49),1.-smoothstep(2.4-aa,2.4+aa,curb));
+    vec3 walk=mix(vec3(.74,.698,.61),vec3(.91,.855,.74),1.-smoothstep(.09,.22+aa,abs(curb-.24)));
+    c=mix(c,light*walk,1.-smoothstep(2.85-aa,2.85+aa,curb));
     float stripe=1.-smoothstep(.15,.16+aa,min(gap.y,abs(gap.y-7.5)));
     vec3 pavement=vec3(.245,.254,.26)+stripe*vec3(.59,.51,.28);
     c=mix(c,light*pavement,1.-smoothstep(-aa,aa,curb));
@@ -547,40 +572,7 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
   return mix(c,light*ballast,1.-smoothstep(3.1-aa,3.1+aa,d.y));
 }
 vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float light,float fleck){
-  if(plot.z < -32.){
-    float code=round(-plot.z/16.),angle=plot.z+16.*code;
-    float a=cos(angle),b=sin(angle);
-    vec2 p=abs(plot.xy+mat2(a,-b,b,a)*offset);
-    float aa=clamp(pixel*.4,.09,2.);
-    float pattern=floor((code-4.)/32.),r=mod(code-4.,32.);
-    float edge=pattern==1.?length(p):max(p.x,p.y);
-    float walk=pattern==0.||pattern>=4.?min(p.x,p.y):pattern==2.?p.x:p.y;
-    vec3 stone=vec3(.69,.61,.49)*(.97+.32*fleck);
-    vec3 lawn=vec3(.294,.4,.18)*(.95+fleck+.21*noise(pos.xz/26.));
-    vec3 yard=lawn;
-    if(r>=5.){
-      // Alternate walled beds, circular walks, vegetable rows and open groves.
-      float path=walk-1.1;
-      if(pattern!=3.)path=min(path,abs(edge-r+1.)-1.);
-      vec3 beds=mix(vec3(.135,.265,.092),lawn,smoothstep(.35-aa,1.35+aa,path));
-      if(pattern==2.){
-        float row=cos(p.y*1.6);
-        beds=mix(vec3(.44,.315,.18),vec3(.251,.367,.12),.5+.5*row);
-      }
-      if(pattern>=4.){
-        float planter=length(p-.66*r)-r*.16;
-        beds=mix(vec3(.128,.32,.115),vec3(.556,.45,.36),smoothstep(-aa,aa,planter));
-        float centre=pattern==4.?length(p):edge;
-        beds=mix(stone,beds,smoothstep(-aa,aa,centre-r*.32));
-        beds=mix(pattern==4.?vec3(.16,.44,.47):lawn,beds,smoothstep(-aa,aa,centre-r*.22));
-        yard=mix(stone,lawn,smoothstep(r,r+18.,edge));
-        if(edge<r-2.)path=2.;
-      }
-      yard=mix(yard,beds,1.-smoothstep(r-1.-aa,r-1.+aa,edge));
-      yard=mix(yard,stone,(1.-smoothstep(-aa,aa,path))*(1.-smoothstep(r+10.,r+24.,edge)));
-    }
-    c=mix(c,yard*light,smoothstep(.1,.55,useMask.y));
-  }else if(plot.z < -10.){
+  if(plot.z < -10.){
     float angle=plot.z+16.,a=cos(angle),b=sin(angle);
     vec2 at=plot.xy+mat2(a,-b,b,a)*offset;
     float lane=1.-smoothstep(5.,7.,abs(at.x+29.));
@@ -634,21 +626,40 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
   if(pixel<9.){
     vec4 lot;
     float kind;
-    vec2 pad=foundation(pos.xz,lot,kind);
+    vec4 yard;
+    vec2 pad=foundation(pos.xz,true,lot,kind,yard);
+    float aa=clamp(pixel*.4,.08,1.4);
+    vec2 seam=abs(fract((pos.xz+origin)/1.35)-.5);
+    float tile=(1.-smoothstep(.41,.5,max(seam.x,seam.y)))*(1.-smoothstep(.2,1.4,pixel));
+    vec3 stone=light*vec3(.748,.715,.653)*(.89+.105*fleck+.11*tile);
+    if(yard.w==8.){
+      float bars=step(.49,fract(yard.y*9.));
+      return mix(corridor(c,plot,offset,pixel,light),vec3(.92,.9,.845)*light,bars*(1.-smoothstep(.48,2.,pixel)));
+    }
+    vec3 lawn=light*vec3(.31,.445,.182)*(.92+fleck+.23*noise(pos.xz/26.));
+    if(yard.w>0.){
+      float x=abs(yard.x),y=yard.y;
+      c=yard.w==1.?lawn:yard.w==2.?stone*.925:stone;
+      if(yard.w>=4.){
+        c=mix(lawn,stone,smoothstep(.78,.93,1.-x*.2));
+        if(yard.w==5. && x>1.3 && yard.z>1.1){
+          float row=smoothstep(.3,.52,fract(y*5.));
+          c=mix(vec3(.402,.282,.15),vec3(.285,.475,.13),row)*light;
+        }
+        if(yard.w==6. && y<.47)c=stone;
+        if(yard.w==7.){
+          float line=min(min(abs(yard.z-1.),x),abs(length(vec2(x,(y-.5)*16.))-2.8));
+          c=light*mix(vec3(.81,.8,.69),vec3(.55,.264,.14),smoothstep(.09,.12+aa,line));
+        }
+      }
+    }
     if(kind>=0.){
       vec2 gap=abs(lot.xy)-lot.zw;
       float edge=max(gap.x,gap.y);
       // A coarse terrain triangle can cross the pad between mesh vertices.
       if(edge<-.05 && pos.y>pad.x+.04 && distance(pos.xz,eye.xz)<6000.)discard;
-      float aa=clamp(pixel*.4,.08,1.4);
-      float path=min(edge-(kind==0.?1.:1.8),abs(lot.x)-1.);
-      if(kind==0. && lot.y>lot.w+2.)path=edge-1.;
-      vec3 paving=vec3(.69,.626,.51)*(.97+fleck*.24);
-      if(kind==0. && lot.y>lot.w+1.){
-        float beds=max(abs(abs(lot.x)-lot.z*.51)-lot.z*.32,abs(gap.y-3.3)-1.4);
-        c=mix(c,light*vec3(.18,.31,.095)*(1.+fleck),1.-smoothstep(-aa,aa,beds));
-      }
-      c=mix(c,light*paving,(1.-smoothstep(-aa,aa,path))*(1.-smoothstep(5.,6.,edge)));
+      float path=min(edge-(kind==0.?.9:1.55),abs(lot.x)-1.);
+      if(yard.w<4.)c=mix(c,stone,(1.-smoothstep(-aa,aa,path))*(1.-smoothstep(5.,6.,edge)));
     }
   }
   return corridor(c,plot,offset,pixel,light);
@@ -2217,7 +2228,7 @@ flat out float light;
 void main(){
   vec2 root=lot.xy-origin;
   float d=distance(root,eye.xz);
-  if(d>8000.){gl_Position=vec4(2.,2.,2.,1.);return;}
+  if(d>(building.w>=13.?1350.:8000.)){gl_Position=vec4(2.,2.,2.,1.);return;}
   float y=building.w>=9.?building.z:building.w>=5.?0.:bedrock(root);
   vec4 clip=vp*vec4(curved(vec3(root.x,y,root.y)),1.);
   if(abs(clip.x)>clip.w+230. || abs(clip.y)>clip.w+230.){
@@ -2228,7 +2239,7 @@ void main(){
   float u=k==1 || k==2 || k==4?1.:0.;
   float v=k==0 || k==1 || k==3?0.:1.;
   style=building.w;
-  float pitch=style<1.?.35:0.;
+  float pitch=style<1.?.46:style<2. && fract(style)<.68?.33:0.;
   vec3 n;
   vec2 corner;
   if(face<2){
@@ -2242,17 +2253,28 @@ void main(){
     n=normalize(vec3(side*pitch,1.,0.));
     v=1.;
   }
-  float top=building.z+pitch*(1.-abs(corner.x))*lot.z;
+  bool turn=pitch>0. && fract(style)<.37;
+  float top=building.z+pitch*(1.-abs(corner.x))*(turn?lot.w:lot.z);
+  if(turn){corner=vec2(-corner.y,corner.x);n.xz=vec2(-n.z,n.x);}
   mat2 axis=mat2(building.xy,-building.y,building.x);
   n.xz=axis*n.xz;
   light=(.5+.68*max(0.,dot(n,sun))*smoothstep(-.01,.1,sun.y))*(.6+.4*textureLod(field,uv(root),0.).b);
   float shrink=1.-smoothstep(6000.,8000.,d);
-  float h=style>=9.?top-(style==11.?7.:1.4)*(1.-v):mix(style>=8.?30.*shrink:-9.,top*shrink,v);
+  float h=mix(style>=8.?30.*shrink:-9.,top*shrink,v);
+  if(style>=9.)h=top-(style==11.?7.:1.4)*(1.-v);
+  if(style>=13.){
+    bool canopy=style>=17.&&style<18.||style>=19.&&style<20.;
+    h=mix(canopy?top-.42:style>=21.?top-3.:-2.,top,v);
+    if(style>=18.&&style<20.)corner*=inversesqrt(1.+.45*min(abs(corner.x),abs(corner.y)));
+  }
   vec2 p=root+axis*(corner*lot.zw);
-  where=vec3(p.x,(style>=5.?0.:height(root))+h,p.y);
-  local=vec3((face<2?corner.y*lot.w:corner.x*lot.z), h,float(face>=6));
+  float base=style>=13.?height(style<14.?p:root):style>=5.?0.:height(root);
+  where=vec3(p.x,base+h,p.y);
+  local=vec3(((face<2)!=turn?corner.y*lot.w:corner.x*lot.z), h,float(face>=6));
+  if(face>=6 && style<2.)local.xy=corner*lot.zw;
   if(style>4.3 && style<5. && face>=6)local.xy=corner*lot.zw;
   if(style>=9. && face>=6)local.xy=vec2(corner.y*lot.w,lot.w);
+  if(style>=13.)local=vec3(corner.xy,face>=6?1.:0.);
   gl_Position=vp*vec4(curved(where),1.);
 }`
 
@@ -2269,16 +2291,26 @@ void main(){
   float lamp=0.;
   vec3 c;
   if(local.z>.5){
-    c=style<1.?mix(vec3(.29,.295,.286),vec3(.67,.272,.144),t):
+    c=style<1.||style<2.&&t<.68?(fract(t*7.)<.23?vec3(.265,.288,.314):mix(vec3(.48,.178,.092),vec3(.846,.342,.159),fract(t*11.))):
       mix(vec3(.36,.38,.38),vec3(.76,.725,.68),t);
-    c*=1.+close*.038*sin(local.x*3.);
+    c*=1.+close*(.06*sin(local.x*17.)+.034*sin(local.y*23.));
+    if(style<1.68){
+      vec2 roof=t<.37?local.yx:local.xy;
+      if(abs(roof.x)<.21)c*=1.24;
+      c*=1.+close*.066*sin(roof.y*13.);
+    }
   }else{
     c=mix(vec3(.56,.473,.387),vec3(.88,.81,.72),t);
     if(style>=2.)c=mix(vec3(.32,.44,.49),vec3(.74,.76,.76),t);
+    else c=mix(vec3(.935,.861,.681),vec3(.773,.456,.307),fract(t*5.));
     vec2 pane=abs(fract(local.xy/vec2(3.2,3.55))-.5);
     float glass=step(max(pane.x,pane.y),style>=2.?.38:.255)*step(.45,local.y);
     vec3 paneTint=style>=2.?mix(vec3(.145,.195,.211),vec3(.354,.479,.561),t):vec3(.15,.22,.278);
     c=mix(c,paneTint,mix(.24,glass,close));
+    if(style<2.){
+      if(pane.x<.025||pane.y<.024)c=mix(c,vec3(.82,.77,.676),close*glass*.7);
+      if(abs(local.x)<.92 && local.y<2.65)c=vec3(.223,.16,.122);
+    }
     if(style<4. && local.y>0.){
       float lit=step(.51,fract(t*47.+dot(floor(local.xy/vec2(3.2,3.55)),vec2(.37,.73))));
       lamp=mix(.073,glass*lit,close)*(1.-smoothstep(1800.,5000.,range));
@@ -2317,6 +2349,16 @@ void main(){
       c=style==11.?vec3(.81,.71,.56):vec3(.55,.38,.23);
       if(abs(local.x)>local.y-.75)c*=.65;
     }
+  }
+  if(style>=13.){
+    c=style<14.?vec3(.175,.312,.082):style<15.?mix(vec3(.48,.31,.16),vec3(.22,.257,.244),local.z):vec3(.58,.349,.17);
+    if(style>=16.)c=local.z>.5&&max(abs(local.x),abs(local.y))<.84?vec3(.277,.393,.129):vec3(.65,.571,.47);
+    if(style>=17.){
+      c=t<.2?vec3(.9,.298,.165):t<.45?vec3(.16,.555,.542):t<.7?vec3(.976,.633,.185):vec3(.416,.606,.74);
+      c=mix(c,vec3(.98,.926,.796),.86*step(.5,fract(local.x*3.)));
+    }
+    if(style>=18.&&style<19.)c=length(local.xy)<.77?vec3(.178,.549,.625):vec3(.82,.764,.65);
+    if(style>=20.)c=style>=21.?vec3(.42,.295,.235):vec3(.51,.349,.23);
   }
   color=vec4(fog(c*light,where)+lamp*vec3(.97,.64,.29)*(1.-smoothstep(-.11,.03,sun.y)),1.);
 }`

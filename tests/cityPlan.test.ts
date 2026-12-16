@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cityPlan, contains, lots } from '../src/cityPlan.ts'
+import { cityPlan, contains, lots, overlaps, type Plot } from '../src/cityPlan.ts'
+import { landscape, garden, patio, crossing, path, play, type Home } from '../src/neighbourhood.ts'
 
 const site = {
   x: 0,
@@ -126,4 +127,61 @@ test('shallow ground alone cannot create a waterfront without a waterline', () =
   assert.ok(inland.blocks.length)
   assert.equal(inland.fronts.length, 0)
   assert.ok(inland.blocks.every((b) => b.zone !== 'Waterfront'))
+})
+
+test('private gardens fit behind houses and public paths meet the street', () => {
+  const materials = new Set<number>()
+  for (const block of survey().blocks) {
+    const homes: Home[] = []
+    lots(block, site.town.population, (x, z, a, d, c, s, _, style) => homes.push({ x, z, a, d, c, s, style }))
+    const occupied: Plot[] = [...homes]
+    const entries: Plot[] = []
+    landscape(
+      block,
+      homes,
+      () => true,
+      (points, material) => {
+        materials.add(material)
+        const [p, q, , r] = points
+        const a = Math.hypot(q.x - p.x, q.z - p.z) / 2,
+          d = Math.hypot(r.x - p.x, r.z - p.z) / 2
+        const plot = {
+          x: (p.x + points[2].x) / 2,
+          z: (p.z + points[2].z) / 2,
+          a,
+          d,
+          c: (q.x - p.x) / (a * 2),
+          s: (q.z - p.z) / (a * 2),
+        }
+        if (material >= garden && material <= patio) {
+          assert.ok(points.every((t) => contains(block, t.x, t.z)))
+          assert.ok(occupied.every((other) => !overlaps(plot, other)))
+          assert.ok(
+            homes.some(
+              (h) =>
+                Math.hypot(plot.x - h.x + h.s * (h.d + d + 0.05), plot.z - h.z - h.c * (h.d + d + 0.05)) <
+                0.001,
+            ),
+          )
+          occupied.push(plot)
+        }
+        if (material === path) entries.push(plot)
+        if (material === crossing) {
+          assert.ok(entries.some((e) => Math.hypot(e.x - e.a * e.c - plot.x, e.z - e.a * e.s - plot.z) < 11))
+          assert.ok(
+            block.corners.some((p, i) => {
+              const q = block.corners[(i + 1) % 4]
+              return (
+                p.links.some((l) => l.a === q || l.b === q) &&
+                Math.abs((q.x - p.x) * (plot.z - p.z) - (q.z - p.z) * (plot.x - p.x)) < 0.001
+              )
+            }),
+          )
+        }
+      },
+      () => {},
+      () => {},
+    )
+  }
+  for (const kind of [garden, patio, play, crossing]) assert.ok(materials.has(kind))
 })
