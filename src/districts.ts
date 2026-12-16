@@ -1,5 +1,6 @@
 import { fieldMargin, localPoint, type Airport } from './airports.ts'
 import { convergence, project, type Atlas } from './chart.ts'
+import { cityPlan, contains, lots, type Block } from './cityPlan.ts'
 import { planetSample } from './planetTerrain.ts'
 import { civilisation, townRadius } from './civilisation.ts'
 import { clamp, hash, mix, noise, smooth, tau } from './noise.ts'
@@ -273,12 +274,50 @@ export function districts(atlas: Atlas, fields: Airport[]) {
     if (key & 8192) build(-15 * mirror, 18, 11, 6, 6, 3.3)
     if (key & 16384) for (const a of [12, 22]) build(a * mirror, -22, 4, 4, 15, 3.85)
   }
+  // Streets are materialised on first approach. Query only the regional
+  // survey for zoning so loading a neighbouring town first changes nothing.
+  const plans = new Map<number, ReturnType<typeof cityPlan>>()
+  function plan(p: (typeof places)[number]) {
+    const saved = plans.get(p.town.cell)
+    if (saved) return saved
+    const reach = 1.5 * p.radius + 320
+    const sites = works.filter((b) => Math.hypot(b.x - p.x, b.z - p.z) < reach + b.radius)
+    const strips = fields.filter((a) => Math.hypot(a.x - p.x, a.z - p.z) < reach + a.halfLength + 1900)
+    const adjacent = places.filter((b) => Math.hypot(b.x - p.x, b.z - p.z) < reach + b.extent)
+    function blocked(x: number, z: number) {
+      return (
+        nearest(adjacent, x, z).plot !== p ||
+        strips.some((a) => reserved(a, x, z)) ||
+        sites.some((b) => occupies(b, x, z))
+      )
+    }
+    const result = cityPlan(p, sample, blocked, (x, z) => {
+      let d = Infinity
+      for (const l of nearby(x, z, 190)) if (!l.street && !l.track) d = Math.min(d, separation(l, x, z))
+      return Math.sqrt(d)
+    })
+    // A wet or steep regional junction can push the first usable block
+    // off centre. Survey a connector to it with the same airport exclusions.
+    if (result.hub && Math.hypot(result.hub.x - p.x, result.hub.z - p.z) > 1) access(p, result.hub, 'avenue')
+    for (const { a, b, avenue } of result.streets)
+      line(a, b, false, false, a.h, b.h, avenue ? 'avenue' : 'local')
+    plans.set(p.town.cell, result)
+    return result
+  }
+  function occupies(b: (typeof works)[number], x: number, z: number) {
+    const dx = x - b.x,
+      dz = z - b.z
+    if (!b.quay) return dx * dx + dz * dz < b.radius ** 2
+    return Math.abs(dx * b.c + dz * b.s - 70) < 235 && Math.abs(dz * b.c - dx * b.s) < b.quay + 45
+  }
   // One integer texture. Its top half holds the lot coordinates as floats.
   // The lower half stores up to four complete road segments per sample.
   const pixels = new Uint32Array(8 * N * N)
   return {
     works,
     places,
+    plan,
+    occupies,
     lines,
     nearby,
     paths,
@@ -291,8 +330,16 @@ export function districts(atlas: Atlas, fields: Airport[]) {
   }
 }
 
-// Houses share a 96 m street grid with the ground shader. The eight values
-// per instance also describe the oriented box for the contact probes.
+function reserved(airport: Airport | undefined, x: number, z: number) {
+  if (!airport) return false
+  const { across, aft } = localPoint(airport, x, z)
+  return (
+    fieldMargin(airport, across, aft) < 46 ||
+    (across > -205 && across < (airport.parallel ?? 0) + 205 && Math.abs(aft) < airport.halfLength + 1900)
+  )
+}
+
+// Eight floats per instance describe both the mesh and the collision box.
 export const stride = 8
 
 export function* develop(w: World, page: Page, airport: Airport | undefined, width: number, halo: number) {
@@ -306,6 +353,13 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   const plots = city.places.filter(
     (p) => Math.max(Math.abs(p.x - midX), Math.abs(p.z - midZ)) < p.extent + span / 2 + 150,
   )
+  const parcels: Block[] = []
+  for (const p of plots) {
+    if (Math.hypot(p.x - midX, p.z - midZ) > p.radius * 1.35 + span * 0.71 + 240) continue
+    for (const b of city.plan(p).blocks)
+      if (Math.max(Math.abs(b.x - midX), Math.abs(b.z - midZ)) < span / 2 + 110) parcels.push(b)
+    yield
+  }
   const roads = city.nearby(midX, midZ, span * 0.71 + 60)
   const {
     maps,
@@ -318,28 +372,54 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   const works = city.works.filter(
     (p) => Math.max(Math.abs(p.x - midX), Math.abs(p.z - midZ)) < span / 2 + p.radius + 32,
   )
-  for (const p of works)
-    for (let k = 0; k < p.lots.length; k += stride) {
-      const x = p.lots[k] - west,
-        z = p.lots[k + 1] - north
-      if (x >= 0 && z >= 0 && x < span && z < span) houses.push(...p.lots.slice(k, k + stride))
-    }
-  function reserved(x: number, z: number) {
-    if (!airport) return false
-    const { across, aft } = localPoint(airport, x, z)
-    return (
-      fieldMargin(airport, across, aft) < 46 ||
-      (across > -205 && across < (airport.parallel ?? 0) + 205 && Math.abs(aft) < airport.halfLength + 1900)
-    )
-  }
   // Cover a segment's entire footprint in every tile it touches. Endpoints
   // are rounded in chart space, so both sides of a cell edge agree exactly.
   const roadDistance = new Float32Array(tile * tile).fill(Infinity)
   const gradeDistance = roadDistance.slice()
   const grade = new Float32Array(tile * tile)
-  const kinds = new Uint8Array(tile * tile)
+  const street = new Uint8Array(tile * tile)
+  const kinds = new Uint16Array(tile * tile)
   const scores = new Float32Array(4 * tile * tile)
+  // Sample the original bed through the page halo. Emit each short span
+  // only on the page owning its midpoint, without filling the water below.
   for (const l of roads) {
+    const length = Math.hypot(l.dx, l.dz)
+    const count = Math.ceil(length / 14)
+    if (!l.track)
+      for (let i = 0; i < count; i++) {
+        const t = (i + 0.5) / count,
+          x = l.x + t * l.dx,
+          z = l.z + t * l.dz
+        if (x < west || z < north || x >= west + span || z >= north + span) continue
+        // Include a short abutment on either bank, but never span a dry
+        // floodplain just because its water table is close to the surface.
+        let level = -Infinity
+        for (const offset of [-1, 0, 1]) {
+          const u = (x - west + (offset * l.dx) / count) / cell,
+            v = (z - north + (offset * l.dz) / count) / cell
+          const k = Math.floor(u) + halo + (Math.floor(v) + halo) * width
+          const at = (data: Float32Array) =>
+            mix(
+              mix(data[k], data[k + 1], u - Math.floor(u)),
+              mix(data[k + width], data[k + width + 1], u - Math.floor(u)),
+              v - Math.floor(v),
+            )
+          const water = at(datum)
+          if (at(base) <= water) level = Math.max(level, water)
+        }
+        if (!Number.isFinite(level)) continue
+        const half = l.rail ? 4 : l.street === 'avenue' ? 9 : l.street ? 4 : 5.5
+        houses.push(
+          x,
+          z,
+          length / (2 * count) + 0.45,
+          half,
+          l.dx / length,
+          l.dz / length,
+          level + 2.5,
+          l.rail ? 10 : 9,
+        )
+      }
     const x0 = Math.max(0, Math.ceil((Math.min(l.x, l.x + l.dx) - west - 54) / cell))
     const z0 = Math.max(0, Math.ceil((Math.min(l.z, l.z + l.dz) - north - 54) / cell))
     const x1 = Math.min(tile - 1, Math.floor((Math.max(l.x, l.x + l.dx) - west + 54) / cell))
@@ -353,20 +433,21 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         roadDistance[n] = Math.min(roadDistance[n], d)
         if (d < gradeDistance[n] && Number.isFinite(l.y)) {
           gradeDistance[n] = d
+          street[n] = Number(!!l.street)
           const t = clamp(((x - l.x) * l.dx + (z - l.z) * l.dz) / (l.dx * l.dx + l.dz * l.dz))
           grade[n] = l.y + t * l.dy
         }
         if (d > 26 ** 2) continue
         const k = ((page.x * tile + i) & (N - 1)) + ((page.z * tile + j) & (N - 1)) * N
-        let slot = kinds[n] < 1 ? 0 : kinds[n] < 4 ? 1 : kinds[n] < 16 ? 2 : 3
+        let slot = kinds[n] < 1 ? 0 : kinds[n] < 8 ? 1 : kinds[n] < 64 ? 2 : 3
         // At a crowded junction retain the four closest approaches.
-        if (kinds[n] >= 64) {
+        if (kinds[n] >= 512) {
           for (let r = 0; r < 3; r++) if (scores[4 * n + r] > scores[4 * n + slot]) slot = r
           if (d >= scores[4 * n + slot]) continue
-          kinds[n] &= ~(3 << (slot * 2))
+          kinds[n] &= ~(7 << (slot * 3))
         }
         scores[4 * n + slot] = d
-        kinds[n] |= (l.rail ? 2 : l.track ? 3 : 1) << (slot * 2)
+        kinds[n] |= (l.rail ? 2 : l.track ? 3 : l.street === 'avenue' ? 5 : l.street ? 4 : 1) << (slot * 3)
         pavement[4 * k + slot] =
           (Math.round(l.x) - x + 128) |
           ((Math.round(l.z) - z + 128) << 8) |
@@ -374,23 +455,24 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
           ((Math.round(l.z + l.dz) - z + 128) << 24)
       }
   }
-  // Sample the centre of each 96 m street block once. Keep the same
-  // platform height when a block straddles two streamed pages.
-  const platforms = new Map<number, number>()
-  function terrace(p: (typeof plots)[number], u: number, v: number) {
-    const across = u - 38 * Math.sin(v / 230)
-    const i = Math.floor(across / 96)
-    const j = Math.floor((v - 22 * Math.sin(across / 210)) / 96)
-    const id = p.town.cell * 65536 + i * 256 + j
-    let level = platforms.get(id)
-    if (level === undefined) {
-      const b = (j + 0.5) * 96 + 22 * Math.sin(((i + 0.5) * 96) / 210)
-      const a = (i + 0.5) * 96 + 38 * Math.sin(b / 230)
-      const q = planetSample(w.atlas!, p.x + a * p.c - b * p.s, p.z + a * p.s + b * p.c)
-      level = Math.max(q.water + 3, 3 * Math.round(q.h / 3))
-      platforms.set(id, level)
+  // Decks stay first so freight can stop searching at the first building.
+  for (const p of works)
+    for (let k = 0; k < p.lots.length; k += stride) {
+      const x = p.lots[k] - west,
+        z = p.lots[k + 1] - north
+      if (x >= 0 && z >= 0 && x < span && z < span) houses.push(...p.lots.slice(k, k + stride))
     }
-    return level
+  // Rasterise the same footprints on either side of a page boundary.
+  const pads = new Array<Block | undefined>(tile * tile)
+  for (const b of parcels) {
+    const col = Math.round((b.x - west) / cell),
+      row = Math.round((b.z - north) / cell)
+    for (let j = Math.max(0, row - 5); j <= Math.min(tile - 1, row + 5); j++)
+      for (let i = Math.max(0, col - 5); i <= Math.min(tile - 1, col + 5); i++) {
+        const x = west + i * cell,
+          z = north + j * cell
+        if (contains(b, x, z)) pads[i + j * tile] = b
+      }
   }
   for (let j = 0; j < tile; j++) {
     if (j % 16 === 0) yield
@@ -401,12 +483,16 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       const t = k * 4
       landUse[t + 1] = landUse[t + 2] = landUse[t + 3] = 0
       layout[t] = layout[t + 1] = layout[t + 2] = 0
-      layout[t + 3] = kinds[j * tile + i]
+      // Bit 2 of each three-bit slot indicates a local street or avenue.
+      // Negate these codes so rural samples still have two bytes for yards.
+      const code = kinds[j * tile + i]
+      layout[t + 3] =
+        code & 0x924 ? -code : (code & 3) | ((code >> 1) & 12) | ((code >> 2) & 48) | ((code >> 3) & 192)
       if (roadDistance[j * tile + i] < 29 ** 2) maps.suitability[k] = 0
       const n = j * tile + i
       const untouched = w.h[k]
       const clearance = untouched - w.water[k]
-      const protectedSite = reserved(x, z)
+      const protectedSite = reserved(airport, x, z)
       let waterfront = false
       for (const b of works) {
         const d2 = (b.x - x) ** 2 + (b.z - z) ** 2
@@ -432,7 +518,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
           }
           maps.suitability[k] = 0
           // The high two bytes locate a farmyard relative to this sample.
-          if (b.radius === farmRadius)
+          if (b.radius === farmRadius && layout[t + 3] >= 0)
             layout[t + 3] += ((Math.round(b.x) - x + 128) << 8) | ((Math.round(b.z) - z + 128) << 16)
           if (b.mine) {
             const u = (x - b.x) * b.c + (z - b.z) * b.s
@@ -447,7 +533,8 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       }
       if (waterfront) continue
       const dry = protectedSite ? 0 : smooth(0.5, 3, clearance)
-      const shoulder = dry * (1 - smooth(21, 54, Math.sqrt(gradeDistance[n])))
+      const shoulder =
+        dry * (1 - smooth(street[n] ? 7 : 21, street[n] ? 25 : 54, Math.sqrt(gradeDistance[n])))
       if (shoulder > 0) {
         w.h[k] = mix(untouched, Math.max(w.water[k] + 1.5, grade[n]), shoulder)
         w.climate[t + 3] *= 1 - shoulder
@@ -469,11 +556,11 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       const slope =
         Math.hypot(base[idx + 1] - base[idx - 1], base[idx + width] - base[idx - width]) / (2 * cell)
       if (slope > 0.27) continue
-      const dist = Math.hypot(dx, dz) * (1 + 0.26 * noise(u, v, 410, seed))
-      const urban = 1 - smooth(0.68, 1, dist / p.radius)
-      if (urban > 0 && dry && shoulder < 1 && !landUse[t + 3]) {
-        const weight = dry * (1 - shoulder) * smooth(0, 0.45, urban)
-        const pad = terrace(p, u, v)
+      const block = pads[n]
+      const urban = !block || block.zone === 'Park' || protectedSite ? 0 : 0.54 + 0.46 * block.density
+      if (block && urban > 0 && dry && shoulder < 1 && !landUse[t + 3]) {
+        const weight = dry * (1 - shoulder)
+        const pad = block.level
         w.h[k] += weight * clamp(pad - untouched, -Math.min(8, clearance - 1.5), 8)
         w.climate[t + 3] *= 1 - weight
       }
@@ -481,85 +568,75 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         cultivation(p, u, v, w.climate[t + 1] / 255, w.climate[t] / 255) *
         (1 - smooth(0.045, 0.15, slope)) *
         smooth(20, 92, margin)
-      landUse[t + 1] = 255 * farm
+      landUse[t + 1] = 255 * (block ? 0 : farm)
       landUse[t + 2] = 255 * urban
       if (urban > 0.2 || farm > 0.38) maps.suitability[k] = 0
     }
   }
 
-  for (const p of plots) {
-    if (Math.hypot(p.x - midX, p.z - midZ) > p.radius * 1.25 + 0.71 * span) continue
-    const { c, s, town, radius } = p
-    const u0 = Math.floor(((midX - p.x) * c + (midZ - p.z) * s) / 32)
-    const v0 = Math.floor(((midZ - p.z) * c - (midX - p.x) * s) / 32)
-    const n = Math.ceil((span * 0.71 + 60) / 32)
-    for (let j = v0 - n; j <= v0 + n; j++) {
-      if ((j & 15) === 0) yield
-      for (let i = u0 - n; i <= u0 + n; i++) {
-        // Invert the shader's two street bends before placing each lot.
-        const key = hash(i, j, seed ^ town.cell)
-        const v = (j + 0.5) * 32 + 22 * Math.sin(((i + 0.5) * 32) / 210) + ((key >> 16) & 3) - 1.5
-        const u = (i + 0.5) * 32 + 38 * Math.sin(v / 230) + ((key >> 18) & 3) - 1.5
-        const x = p.x + c * u - s * v,
-          z = p.z + s * u + c * v
-        if (x < west || x >= west + span || z < north || z >= north + span) continue
-        const r = Math.hypot(u, v) / radius
-        if (r > 1.25 || nearest(plots, x, z).plot !== p || reserved(x, z)) continue
-        if (
-          works.some((b) => {
-            const dx = x - b.x,
-              dz = z - b.z
-            if (!b.quay) return dx * dx + dz * dz < b.radius ** 2
-            return Math.abs(dx * b.c + dz * b.s - 70) < 235 && Math.abs(dz * b.c - dx * b.s) < b.quay + 45
-          })
-        )
-          continue
-        const shape = r * (1 + 0.26 * noise(u, v, 410, seed))
-        if (shape > 0.97) continue
-        const dense = 1 - smooth(0.08, 0.96, shape)
-        if (
-          (key & 255) / 255 > 0.16 + 0.8 * dense ||
-          roads.some((l) => separation(l, x, z) < (l.rail ? 29 : 21) ** 2)
-        )
-          continue
-        const col = Math.floor((x - west) / cell),
-          row = Math.floor((z - north) / cell)
-        const at = col + halo + (row + halo) * width
-        const k = ((page.x * tile + col) & (N - 1)) + ((page.z * tile + row) & (N - 1)) * N
-        if (!w.dryFooting[k]) continue
-        let min = Infinity,
-          max = -Infinity,
-          water = -Infinity
-        for (let b = -1; b <= 2; b++)
-          for (let a = -1; a <= 2; a++) {
-            const index = at + a + b * width
-            min = Math.min(min, base[index])
-            max = Math.max(max, base[index])
-            water = Math.max(water, datum[index])
-          }
-        if (max - min > 12 || min < water + 2.5) continue
-        const quarter = noise(u, v, 210, seed)
-        const industry =
-          (town.port || town.mine || town.industry > 0) && u > 0.28 * radius && v > 0 && quarter > -0.1
-        const tier = smooth(6000, 180000, town.population) + 0.43 * smooth(180000, 900000, town.population)
-        const variation = ((key >> 8) & 255) / 255
-        const high = dense * tier * clamp(0.82 + quarter)
-        const tower = high > 0.38 && variation > 0.78
-        const h = industry ? 9 + 7 * variation : 5 + 6 * variation + high * (tower ? 23 + 23 * variation : 11)
-        const a = industry ? 10 : 4 + 3 * dense + ((key >> 10) & 3)
-        const b = industry ? 11 : 5 + 2 * dense + ((key >> 12) & 3)
-        const style = (industry ? 3 : tower ? 2 : h > 13 ? 1 : 0) + (key >>> 20) / 4096
-        houses.push(x, z, a, b, c, s, h, style)
-        for (let y = -1; y <= 1; y++)
-          for (let x = -1; x <= 1; x++) {
-            const px = col + x,
-              pz = row + y
-            if (px >= 0 && pz >= 0 && px < tile && pz < tile) maps.suitability[k + x + y * N] = 0
-          }
-      }
-    }
+  for (const [index, block] of parcels.entries()) {
+    if (index % 32 === 0) yield
+    const p = nearest(plots, block.x, block.z).plot
+    if (!p) continue
+    const streets = city.nearby(block.x, block.z, 135)
+    lots(block, p.town.population, (x, z, a, b, c, s, h, style) => {
+      if (x < west || x >= west + span || z < north || z >= north + span) return
+      if (
+        reserved(airport, x, z) ||
+        nearest(plots, x, z).plot !== p ||
+        works.some((site) => city.occupies(site, x, z))
+      )
+        return
+      if (
+        streets.some((l) => {
+          const length = Math.hypot(l.dx, l.dz)
+          const edge = (a * Math.abs(l.dz * c - l.dx * s) + b * Math.abs(l.dx * c + l.dz * s)) / length
+          const setback = l.street === 'local' ? 4 : l.street === 'avenue' ? 9 : 7
+          return separation(l, x, z) < (edge + setback) ** 2
+        })
+      )
+        return
+      const col = Math.floor((x - west) / cell),
+        row = Math.floor((z - north) / cell)
+      const at = col + halo + (row + halo) * width
+      const k = ((page.x * tile + col) & (N - 1)) + ((page.z * tile + row) & (N - 1)) * N
+      if (!w.dryFooting[k]) return
+      let min = Infinity,
+        max = -Infinity
+      for (let v = -1; v <= 2; v++)
+        for (let u = -1; u <= 2; u++) {
+          const index = at + u + v * width
+          min = Math.min(min, base[index])
+          max = Math.max(max, base[index])
+          if (base[index] < datum[index] + 1) return
+        }
+      if (max - min > 17) return
+      houses.push(x, z, a, b, c, s, h, style)
+      for (let v = -1; v <= 1; v++)
+        for (let u = -1; u <= 1; u++) {
+          if (col + u >= 0 && col + u < tile && row + v >= 0 && row + v < tile)
+            maps.suitability[k + u + v * N] = 0
+        }
+    })
   }
   city.blocks[pageIndex(page.x, page.z)] = Float32Array.from(houses)
+}
+
+// Freight follows the same short deck sections as the collision probes.
+export function deckHeight(w: World, x: number, z: number) {
+  const side = tile * cell
+  for (let j = Math.floor((z - 13) / side); j <= Math.floor((z + 13) / side); j++)
+    for (let i = Math.floor((x - 13) / side); i <= Math.floor((x + 13) / side); i++) {
+      const b = w.districts?.blocks[pageIndex(i, j)]
+      if (!b) continue
+      for (let n = 0; n < b.length && b[n + 7] >= 9; n += stride) {
+        const dx = x - b[n],
+          dz = z - b[n + 1],
+          c = b[n + 4],
+          s = b[n + 5]
+        if (Math.abs(dx * c + dz * s) <= b[n + 2] && Math.abs(dz * c - dx * s) <= b[n + 3]) return b[n + 6]
+      }
+    }
 }
 
 // Test only the pages whose lots can contain this point, even when the
@@ -583,6 +660,10 @@ export function hitsHouse(w: World, x: number, z: number, y: number) {
         if (u > blocks[n + 2] || v > blocks[n + 3]) continue
         const pitch = blocks[n + 7] < 1 ? 0.35 * (blocks[n + 2] - u) : 0
         const level = blocks[n + 7] >= 5 ? 0 : ground(w, blocks[n], blocks[n + 1])
+        if (blocks[n + 7] >= 9) {
+          if (y >= blocks[n + 6] - 1.4 && y <= blocks[n + 6]) return true
+          continue
+        }
         if (blocks[n + 7] >= 8 && y < 30) continue
         if (y <= level + blocks[n + 6] + pitch) return true
       }
@@ -600,6 +681,7 @@ export function castShadows(w: World, page: Page) {
   const west = page.x * tile * cell,
     north = page.z * tile * cell
   for (let k = 0; k < blocks.length; k += stride) {
+    if (blocks[k + 7] >= 9) continue
     const x = blocks[k] - west,
       z = blocks[k + 1] - north
     const a = blocks[k + 2],

@@ -472,25 +472,36 @@ ivec2 districtCell(){return ivec2(floor((pos.xz+12.)/24.)) & 1023;}
 vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
   if(plot.w==0.)return c;
   uvec4 lines=texelFetch(districtMap,districtCell()+ivec2(0,1024),0);
-  uint code=uint(plot.w), types=code&255u;
+  bool city=plot.w<0.;
+  uint code=uint(max(0.,plot.w)), types=city?uint(-plot.w):code&255u;
   if(code>255u){
     vec2 yard=vec2((uvec2(code)>>uvec2(8,16))&255u)-128.-offset;
     float rim=length(yard)+8.*(noise(pos.xz/17.)-.5);
     c=mix(c,light*mix(vec3(.58,.47,.32),vec3(.29,.38,.16),smoothstep(20.,34.,rim)),1.-smoothstep(35.,41.,rim));
   }
-  vec3 distances=vec3(100.);
+  vec3 distances=vec3(225.);
+  vec2 streets=vec2(225.);
   for(int j=0;j<4;j++){
     if(types==0u)break;
     vec4 p=vec4((uvec4(lines[j])>>uvec4(0,8,16,24))&255u)-128.;
     vec2 a=offset-p.xy, b=p.zw-p.xy;
     vec2 delta=a-b*clamp(dot(a,b)/max(1.,dot(b,b)),0.,1.);
-    int k=int(types&3u)-1;
-    distances[k]=min(distances[k],dot(delta,delta));
-    types>>=2;
+    int k=int(types&(city?7u:3u))-1;
+    if(k>=3)streets[k-3]=min(streets[k-3],dot(delta,delta));
+    else distances[k]=min(distances[k],dot(delta,delta));
+    types>>=city?3u:2u;
   }
   vec3 d=sqrt(distances);
   float aa=clamp(pixel*.4,.09,3.5);
   c=mix(c,light*vec3(.59,.48,.326),1.-smoothstep(2.-aa,2.+aa,d.z));
+  if(city){
+    vec2 gap=sqrt(streets);
+    float curb=min(gap.x-3.2,gap.y-8.);
+    c=mix(c,light*vec3(.57,.545,.49),1.-smoothstep(1.-aa,1.+aa,curb));
+    float stripe=1.-smoothstep(.15,.16+aa,min(gap.y,abs(gap.y-7.5)));
+    vec3 pavement=vec3(.245,.254,.26)+stripe*vec3(.59,.51,.28);
+    c=mix(c,light*pavement,1.-smoothstep(-aa,aa,curb));
+  }
   float stripe=1.-smoothstep(.06,.11+aa,min(d.x,abs(d.x-3.82)));
   vec3 asphalt=vec3(.24,.25,.255)+.28*stripe*(1.-smoothstep(.45,2.,aa));
   c=mix(c,light*asphalt,1.-smoothstep(4.5-aa,4.5+aa,d.x));
@@ -540,12 +551,8 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
       c=mix(c,crop*light,smoothstep(.18,.58,useMask.x)*.97);
     }
     if(useMask.y>.03){
-      u.x-=38.*sin(u.y/230.);
-      u.y-=22.*sin(u.x/210.);
-      vec2 block=abs(mod(u+48.,96.)-48.);
-      float lane=1.-smoothstep(3.8-aa,3.8+aa,min(block.x,block.y));
       vec3 yard=mix(vec3(.255,.334,.188),vec3(.479,.447,.385),.65+fleck);
-      c=mix(c,mix(yard,vec3(.22,.235,.243),lane)*light,useMask.y);
+      c=mix(c,yard*light,useMask.y);
     }
   }
   if(useMask.z>.01){
@@ -849,10 +856,6 @@ void main(){
       water=waterColor(waterDepth,range,surfaceLevel);
       // At walking height keep the actual lit bed visible through thin water.
       transmission=contact*(1.-smoothstep(.0,.54,waterDepth));
-    }
-    if(plot.w!=0.){
-      vec3 tint=illumination(solarHeight(pos));
-      water=mix(water,tint*corridor(water/tint,plot,lotOffset,footprint,.92),1.-smoothstep(7600.,9900.,range));
     }
     if(overlayIndex!=0 && discrete && !cellCentered && range<9900.){
       float category=texture(overlayMap,uv(pos.xz)).r*float(stops-1);
@@ -2132,7 +2135,7 @@ void main(){
   vec2 root=lot.xy-origin;
   float d=distance(root,eye.xz);
   if(d>8000.){gl_Position=vec4(2.,2.,2.,1.);return;}
-  float y=building.w>=5.?0.:bedrock(root);
+  float y=building.w>=9.?building.z:building.w>=5.?0.:bedrock(root);
   vec4 clip=vp*vec4(curved(vec3(root.x,y,root.y)),1.);
   if(abs(clip.x)>clip.w+230. || abs(clip.y)>clip.w+230.){
     gl_Position=vec4(2.,2.,2.,1.);return;
@@ -2161,10 +2164,12 @@ void main(){
   n.xz=axis*n.xz;
   light=(.5+.68*max(0.,dot(n,sun))*smoothstep(-.01,.1,sun.y))*(.6+.4*textureLod(field,uv(root),0.).b);
   float shrink=1.-smoothstep(6000.,8000.,d);
-  float h=mix(style>=8.?30.*shrink:-9.,top*shrink,v);
+  float h=style>=9.?top-1.4*(1.-v):mix(style>=8.?30.*shrink:-9.,top*shrink,v);
   vec2 p=root+axis*(corner*lot.zw);
   where=vec3(p.x,(style>=5.?0.:height(root))+h,p.y);
   local=vec3((face<2?corner.y*lot.w:corner.x*lot.z), h,float(face>=6));
+  if(style>=4.9 && style<5. && face>=6)local.xy=corner*lot.zw;
+  if(style>=9. && face>=6)local.xy=vec2(corner.y*lot.w,lot.w);
   gl_Position=vp*vec4(curved(where),1.);
 }`
 
@@ -2198,8 +2203,20 @@ void main(){
     c*=.77+.23*smoothstep(-1.,3.,local.y);
   }
   if(style>=4.)c=mix(vec3(.52,.384,.264),vec3(.777,.657,.511),local.z);
+  if(style>=4.9 && style<5.){
+    c=vec3(.855,.86,.81);
+    vec2 r=abs(local.xy);
+    if(style>4.95 && local.z>.5 && r.x<6. && r.y<7. && (r.x>3. || r.y<1.5))c=vec3(.12,.35,.72);
+  }
   if(style>=5.)c=vec3(.47,.481,.467);
   if(style>=6.)c=t<.3?vec3(.62,.226,.11):t<.6?vec3(.188,.317,.4):vec3(.879,.67,.242);
   if(style>=7.)c=vec3(.991,.577,.071);
+  if(style>=9.){
+    c=vec3(.57,.54,.49);
+    if(local.z>.5 && abs(local.x)<local.y-.58){
+      c=style>=10.?vec3(.42,.36,.3):vec3(.24,.25,.255);
+      if(abs(abs(local.x)-(style>=10.?.88:0.))<.15)c+=.35;
+    }
+  }
   color=vec4(fog(c*light,where)+lamp*vec3(.97,.64,.29)*(1.-smoothstep(-.11,.03,sun.y)),1.);
 }`

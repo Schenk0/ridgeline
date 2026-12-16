@@ -4,7 +4,7 @@ import { approachStart, fieldMargin, gradeSite, localPoint, runwayPair } from '.
 import { hitsBuilding } from '../src/airportBuildings.ts'
 import { civilisation, generations, industry } from '../src/civilisation.ts'
 import { countries, migration, readSociety } from '../src/societyMap.ts'
-import { hitsHouse, stride } from '../src/districts.ts'
+import { deckHeight, hitsHouse, stride } from '../src/districts.ts'
 import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
 import { departure, Flight, input } from '../src/flight.ts'
 import { plant } from '../src/forest.ts'
@@ -16,7 +16,7 @@ import { alignment } from '../src/roads.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
-import { cell, N, createWorld, frozenWater, generatePage, ground, pages, tile } from '../src/terrain.ts'
+import { cell, N, createWorld, frozenWater, generatePage, ground, pageIndex, pages, sample, tile } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
 
@@ -273,6 +273,28 @@ test('a rural bend draws both connected approaches and its farm lane reaches the
   const asphalt = pavement.slice(k,k+4).filter((_,j) => ((layout[k+3] >> (2*j)) & 3) === 1)
   assert.ok(asphalt.some(line => (line >>> 16) === joint))
   assert.ok(asphalt.some(line => (line & 65535) === joint))
+})
+
+test('freight and contact probes share a raised deck across the river west of Himeles', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  generatePage(w, { x: -1, z: 0 })
+  const blocks = w.districts!.blocks[pageIndex(-1, 0)]!
+  for (let k = 0; k < blocks.length; k += stride) {
+    if (blocks[k + 7] !== 9) continue
+    const x = blocks[k], z = blocks[k + 1]
+    const water = sample(w.water, x, z)
+    if (ground(w, x, z) >= water) continue
+    const top = deckHeight(w, x, z)
+    assert.ok(top && top > water + 1)
+    assert.ok(hitsHouse(w, x, z, top - 0.5))
+    assert.ok(!hitsHouse(w, x, z, top + 0.5))
+    assert.ok(!hitsHouse(w, x, z, water))
+    return
+  }
+  assert.fail('Expected a road bridge above open water')
 })
 
 test('city collision follows a lot across a rotated terrain chart and clears a reused page', () => {
