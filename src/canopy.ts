@@ -1,9 +1,9 @@
 import { noise, random, tau } from './noise.ts'
 
-// Each layer contains a light value and its coverage. Paired layers are
-// conifer/broadleaf views of a bough, a whole tree and the crown from above.
+// Each conifer/broadleaf pair stores light and coverage for a bough,
+// a full crown, a raised crown and the shared overhead silhouette.
 export const leafSize = 256
-export const leafLayers = 6
+export const leafLayers = 8
 
 export function treeMesh() {
   const shape = random(71591)
@@ -32,6 +32,7 @@ export function treeMesh() {
       const t = i / leafSize
       dab(broad, 0.5, t, 0.014 * (1 - t), 0.36)
       dab(2 + broad, 0.5, t * (broad ? 0.72 : 0.97), 0.029 * (1 - t), 0.25)
+      dab(4 + broad, 0.5, t * (broad ? 0.8 : 0.97), 0.023 * (1 - t), 0.3)
     }
     for (let i = 0; i < twigs; i++) {
       const t = i / twigs
@@ -107,14 +108,15 @@ export function treeMesh() {
             const r = 0.004 + speckle() * (broad ? 0.018 : 0.064 * axis)
             const shade = light * (0.59 + 0.33 * speckle())
             const width = broad ? 1.06 : 0.69
-            dab(
-              2 + broad,
-              0.5 + (x * u + dx) / width,
-              (station + (y - station) * u + dz) / (broad ? 1.11 : 1.02),
-              r,
-              shade,
-            )
-            dab(4 + broad, 0.5 + (x * u + dx) / width, 0.5 + (z * u + dz) / width, r, shade)
+            const across = 0.5 + (x * u + dx) / width
+            const height = station + (y - station) * u
+            const tall = broad ? 1.11 : 1.02
+            // Same lift as the detailed branches in firVert. Old pines
+            // keep a tuft of needles high on the trunk, savanna trees a fan.
+            const lift = 0.48 * (1 - height) * (broad ? 1 : 1 + height)
+            dab(2 + broad, across, (height + dz) / tall, r, shade)
+            dab(4 + broad, across, (height + lift + 0.6 * dz) / tall, r, shade)
+            dab(6 + broad, across, 0.5 + (z * u + dz) / width, r, shade)
           }
         }
         vertices.push(0.5 + 0.5 * side, end, light)

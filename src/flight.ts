@@ -9,18 +9,21 @@ import {
   forces,
   type Kind,
 } from './aerodynamics.ts'
+import { guide } from '../scripts/guide.ts'
+import { advanceOnSphere, convergence, radiusM } from './chart.ts'
 import { mix, smooth } from './noise.ts'
 import { quat, vec3 } from 'gl-matrix'
-import { sag, tailDown, contact, finalApproach, groundReaction, landingHint } from './landing.ts'
+import { sag, tailDown, contact, groundReaction } from './landing.ts'
 import { approachStart, finalDistance } from './airports.ts'
 import { cell, survey, clamp, surface, river, tau, wrap, type World } from './terrain.ts'
 
 export { profiles, type Kind }
 
+declare const __BENCHMARK__: boolean
+
 export const input = { bank: 0, pitch: 0, yaw: 0, throttle: 0, brake: false }
 const approach = (a: number, b: number, rate: number, dt: number) =>
   a + (b - a) * (1 - Math.exp(-rate * dt))
-const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 // Ramp digital inputs for fine taps. Releasing stops the turn faster than reversing it.
 function deflect(value: number, target: number, travel: number) {
   if (value * target < 0) {
@@ -34,17 +37,23 @@ function deflect(value: number, target: number, travel: number) {
 
 const command = (v: number) => v * (0.65 + 0.35 * v * v)
 
-export type Start = 'runway' | 'valley' | 'approach' | 'forest' | 'desert' | 'grassland'
+export type Start = 'runway' | 'valley' | 'approach' | 'forest' | 'desert' | 'grassland' | 'globe'
 
-// Survey unbounded, un-eroded terrain before choosing which pages to load.
+// Allow room for the Blackbird's takeoff roll and a delayed pull at high fields.
+export const minimumRunway = (kind: Kind) => kind === 'blackbird' ? 1600 : 0
+
+// Scout a start before choosing the local pages to load.
 export function departure(world: World, start: Start, kind: Kind) {
   if (start === 'runway') {
-    // Allow room for the Blackbird's takeoff roll and a delayed pull at high fields.
-    const a = world.airports.nearest(0, 0, kind === 'blackbird' ? 1600 : 0)
+    const a = world.airports.nearest(0, 0, minimumRunway(kind))
     const d = a.halfLength - 115
     return { x: a.x - d * a.sin, z: a.z + d * a.cos, y: a.y, heading: a.heading }
   }
   if (start === 'approach') return approachStart(world.airports.nearest(0, 0))
+  if (world.atlas || start === 'globe') {
+    const { h, water } = survey(world, 0, 0)
+    return { x: 0, z: 0, y: Math.max(h, water) + (start === 'globe' ? 350 : 210), heading: 0 }
+  }
   if (start === 'valley') return { x: river(1780, world.seed), z: 1780, y: 795, heading: 0 }
   const affinity = ({ wet, dry, terrain, h, water, temp }: ReturnType<typeof survey>) => {
     if (h < 12 || h > 770 || h <= water + 7) return -1
@@ -135,13 +144,11 @@ export class Flight {
   gearDown: boolean
   gearExtension: number
   alpha = 0
-  guided = true
   agl = 0
   status: 'flying' | 'landed' | 'crashed' = 'flying'
   reason = ''
   impactDetail = ''
   impact?: { effect: 'explosion' | 'splash'; x: number; y: number; z: number }
-  approachHint = ''
   // -Z points out the nose. These axes stay continuous even when
   // heading and bank are ambiguous at the top of a vertical climb.
   readonly orientation = quat.create()
@@ -149,6 +156,15 @@ export class Flight {
   readonly right = vec3.create()
   readonly up = vec3.create()
   private readonly delta = quat.create()
+  private frame?: number[]
+
+  get northOffset() {
+    return this.frame ? convergence(this.frame, this.x + this.originX, this.z + this.originZ) : 0
+  }
+
+  get trueHeading() {
+    return this.heading + this.northOffset
+  }
 
   // Start with the nose and velocity aligned in heading.
   private alignTrack() {
@@ -202,10 +218,10 @@ export class Flight {
     kind: Kind = 'cub',
     site = departure(world, start, kind),
   ) {
+    this.frame = world.atlas?.frame
     this.kind = kind
     const p = (this.profile = profiles[kind])
     this.speed = p.cruise
-    this.guided = start === 'valley'
     this.gearDown = kind === 'cub' || start === 'runway' || start === 'approach'
     this.gearExtension = Number(this.gearDown)
     Object.assign(this, site)
@@ -227,7 +243,15 @@ export class Flight {
       this.speed = p.approach / Math.sqrt(densityRatio(site.y))
       this.path = -Math.min(0.047, 2.6 / this.speed)
       this.y = site.y + p.gear - (finalDistance + 108) * Math.tan(this.path)
-    } else if (!this.guided) {
+    } else if (world.atlas) {
+      if (start !== 'valley') this.speed = Math.max(p.stall * 1.6, p.cruise * 0.68)
+      const clearance = kind === 'cub' ? 180 : kind === 'raptor' ? 450 : 760
+      for (let d = 0; d <= Math.max(2400, 22 * this.speed); d += 36) {
+        const floor = surface(world, this.x + d * Math.sin(this.heading), this.z - d * Math.cos(this.heading))
+        this.y = Math.max(this.y, floor + clearance)
+      }
+      this.speed = Math.max(this.speed, p.stall * 1.65 / Math.sqrt(densityRatio(this.y)))
+    } else if (start !== 'valley') {
       for (let d = 0; d <= 2400; d += 36)
         this.y = Math.max(
           this.y,
@@ -236,9 +260,7 @@ export class Flight {
       this.speed = Math.max(p.stall * 1.6, p.cruise * 0.68)
     } else {
       this.y = kind === 'blackbird' ? 2520 : kind === 'raptor' ? 1510 : site.y
-      // Match the guide's initial course so the first control input starts
-      // with level wings rather than inheriting the turn into the valley.
-      const ahead = this.lookAhead()
+      const ahead = kind === 'cub' ? clamp(this.speed * 4.7, 220, 530) : clamp(this.speed * 5, 220, 4200)
       this.heading = Math.atan2(river(this.z - ahead, world.seed) - this.x, ahead)
     }
     const density = densityRatio(this.y)
@@ -265,42 +287,35 @@ export class Flight {
     this.throttle = this.power = 0
   }
 
-  private lookAhead() {
-    return this.kind === 'cub' ? clamp(this.speed * 4.7, 220, 530) : clamp(this.speed * 5, 220, 4200)
+  private relocate(x: number, z: number, yaw: number) {
+    this.x = wrap(x)
+    this.z = wrap(z)
+    this.originX = x - this.x
+    this.originZ = z - this.z
+    if (!yaw) return
+    quat.setAxisAngle(this.delta, [0, 1, 0], -yaw)
+    quat.multiply(this.orientation, this.delta, this.orientation)
+    vec3.transformQuat(this.track, this.track, this.delta)
   }
 
-  private guidance(world: World) {
-    const jet = this.kind !== 'cub'
-    const ahead = this.lookAhead()
-    const z = this.z + this.originZ - ahead
-    const x = this.x + this.originX
-    const dx = river(z, world.seed, Math.round(x / 20480)) - x
-    const turn = angle(Math.atan2(dx, ahead) - Math.atan2(this.track[0], -this.track[2]))
-    const bank = clamp(Math.atan((0.52 * this.speed * turn) / gravity), -0.84, 0.84)
-    let target = jet ? (this.kind === 'raptor' ? 1510 : 2520) : 615 + 145 * Math.sin(z * 0.00051)
-    for (let d = 0; d <= ahead; d += jet ? 150 : 45) {
-      target = Math.max(
-        target,
-        surface(world, this.x + d * Math.sin(this.heading), this.z - d * Math.cos(this.heading)) + 165,
-      )
-    }
-    const path = clamp(Math.atan2(target - this.y, Math.hypot(dx, ahead)), -0.25, 0.15)
-    // Ask the same surfaces for enough lift to hold altitude in a turn.
-    const extra = 1 / Math.max(0.5, Math.cos(this.bank)) - 1
-    return {
-      bank: clamp(angle(bank - this.bank) * 1.8 - this.rollRate * 0.32, -1, 1),
-      pitch: clamp((path - this.path) * 2.4 + extra * 0.32 - this.pitchRate * 0.12, -1, 1),
-    }
+  changeFrame(frame: number[]) {
+    if (!this.frame) return
+    const { x, z, yaw } = advanceOnSphere(this.frame, this.x + this.originX, this.z + this.originZ, 0, 0, frame)
+    this.relocate(x, z, yaw)
+    this.frame = frame
+    this.readAxes()
   }
 
   private move(dt: number) {
     const step = this.speed * dt
-    const nextX = this.x + step * this.track[0],
-      nextZ = this.z + step * this.track[2]
-    this.x = wrap(nextX)
-    this.z = wrap(nextZ)
-    this.originX += nextX - this.x
-    this.originZ += nextZ - this.z
+    const east = this.x + this.originX, south = this.z + this.originZ
+    if (this.frame) {
+      // Flight dynamics are local-level. Project horizontal speed at
+      // altitude onto the smaller sphere used for ground distances.
+      const arc = step * radiusM / (radiusM + this.y)
+      const next = advanceOnSphere(this.frame, east, south, arc * this.track[0], arc * this.track[2])
+      this.relocate(next.x, next.z, next.yaw)
+    } else this.relocate(east + step * this.track[0], south + step * this.track[2], 0)
     this.y += this.climb * dt
 
     const x = this.pitchRate,
@@ -336,8 +351,7 @@ export class Flight {
 
   private step(world: World, dt: number, controls: typeof input) {
     this.gearExtension = clamp(this.gearExtension + (this.gearDown ? dt : -dt) / 1.6)
-    if (controls.bank || controls.pitch || controls.yaw || controls.brake) this.guided = false
-    const stick = this.guided ? this.guidance(world) : controls
+    const pilot = typeof __BENCHMARK__ !== 'undefined' && __BENCHMARK__ ? guide(this, world) : undefined
     const p = this.profile
     // Evaluate tire and aerodynamic forces together at the middle of the step.
     this.move(dt / 2)
@@ -349,8 +363,8 @@ export class Flight {
     this.throttle = clamp(this.throttle + controls.throttle * 0.46 * dt)
     this.power = approach(this.power, this.throttle, 2.8, dt)
     const thrust = propulsion(p, this.speed, density) * this.power
-    // Scale by indicated airspeed squared. The guide supplies its own rate feedback.
-    const pressure = this.guided ? 0 : q / loading(p, p.stall, 1)
+    // Benchmark steering supplies its own rate feedback.
+    const pressure = pilot ? 0 : q / loading(p, p.stall, 1)
     const assist = smooth(1, 1.2 ** 2, pressure)
     // Blend to cruise handling as the wheels retract, independently of touchdown.
     const cruise = (1 - gear) * smooth(1.4 ** 2, 2 ** 2, pressure)
@@ -360,8 +374,8 @@ export class Flight {
     this.aileron = deflect(this.aileron, controls.bank, rollTravel)
     this.elevator = deflect(this.elevator, controls.pitch, pitchTravel)
     this.rudder = deflect(this.rudder, controls.yaw, yawTravel)
-    const bank = this.guided ? stick.bank : mix(command(this.aileron), this.aileron, cruise)
-    const pitch = this.guided ? stick.pitch : command(this.elevator)
+    const bank = pilot?.bank ?? mix(command(this.aileron), this.aileron, cruise)
+    const pitch = pilot?.pitch ?? command(this.elevator)
     const yaw = command(this.rudder)
     const incidence = this.alpha + p.incidence
     const ratio = Math.abs(incidence) / (p.critical + (incidence > 0 ? p.incidence : 0))
@@ -389,34 +403,24 @@ export class Flight {
     vec3.scale(loads.lift, loads.lift, aero.lift)
     vec3.zero(loads.support)
     vec3.zero(loads.friction)
-    this.approachHint = ''
     let touching = false
-    if (this.agl <= 160) {
+    if (this.agl <= 67) {
       const site = world.airports.at(this.x + this.originX, this.z + this.originZ)
-      if (this.agl > 3 && this.climb <= 0.5 && site)
-        this.approachHint = finalApproach(this, site) ?? ''
-      if (this.agl <= 67) {
-        const hit = contact(world, this, site)
-        if (hit.obstacle) return this.crash(hit, hit.obstacle)
-        if (this.y <= hit.height) {
-          if (hit.water) return this.crash(hit, 'Water impact')
-          // Keep the horizontal stick usable for taxiing on touchscreens.
-          const steering = clamp(yaw + bank, -1, 1)
-          const moment = groundReaction(world, this, hit, steering, controls.brake, dt)
-          if (moment.reason !== undefined) return this.crash(hit, moment.reason, moment.detail)
-          touching = hit.tires.length > 0
-          aero.pitch += moment.pitch
-          aero.roll += moment.roll
-          aero.yaw += moment.yaw
-        } else if (this.climb <= 0.5) {
-          this.approachHint ||= landingHint(this, hit)
-          if (this.gearExtension < 1 && this.climb < 0 && this.speed < 1.4 * this.landingSpeed)
-            this.approachHint = this.gearDown ? 'Gear extending' : 'Lower gear · G'
-        }
+      const hit = contact(world, this, site)
+      if (hit.obstacle) return this.crash(hit, hit.obstacle)
+      if (this.y <= hit.height) {
+        if (hit.water) return this.crash(hit, 'Water impact')
+        // Keep the horizontal stick usable for taxiing on touchscreens.
+        const steering = clamp(yaw + bank, -1, 1)
+        const moment = groundReaction(world, this, hit, steering, controls.brake, dt)
+        if (moment.reason !== undefined) return this.crash(hit, moment.reason, moment.detail)
+        touching = hit.tires.length > 0
+        aero.pitch += moment.pitch
+        aero.roll += moment.roll
+        aero.yaw += moment.yaw
       }
     }
     this.status = touching ? 'landed' : 'flying'
-    if (this.status === 'landed') this.guided = false
     this.pitchRate += dt * aero.pitch
     this.rollRate += dt * aero.roll
     this.yawRate += dt * aero.yaw

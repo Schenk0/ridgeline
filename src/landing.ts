@@ -3,10 +3,9 @@ import { gravity, profiles } from './aerodynamics.ts'
 import { clamp } from './noise.ts'
 import { hitsBuilding } from './airportBuildings.ts'
 import { hitsTree } from './forest.ts'
-import { localPoint, runwayNumber, type Airport } from './airports.ts'
+import { localPoint, type Airport } from './airports.ts'
 import type { Flight } from './flight.ts'
-import { sample, surface, type World } from './terrain.ts'
-import { speedKmh } from './units.ts'
+import { frozenWater, sample, surface, type World } from './terrain.ts'
 
 // Wheel locations in the aircraft mesh, measured forward and right in metres.
 // The bush plane rides on a smaller tailwheel instead of a nosewheel.
@@ -26,6 +25,7 @@ type Tire = {
   right: number
   up: number
   compression: number
+  ice: boolean
   x: number
   z: number
 }
@@ -71,7 +71,6 @@ export function contact(world: World, f: Flight, site?: Airport) {
   }
   let water = false
   let priority = -1
-  let rotation = 0
   let obstacle: 'Tree strike' | 'Building strike' | undefined
   function probe(name: Part, ahead: number, right: number, up: number) {
     if (obstacle) return
@@ -85,11 +84,14 @@ export function contact(world: World, f: Flight, site?: Airport) {
       const { across, aft } = localPoint(site, x + f.originX, z + f.originZ)
       if (hitsBuilding(site, across, aft, y - site.y)) obstacle = 'Building strike'
     }
+    // Sample each contact separately. The wheels can straddle the ice edge.
+    const flooded = floor <= sample(world.water, x, z)
+    const frozen = flooded && frozenWater(world, x, z, floor)
+    const wet = flooded && !frozen
     if (name === 'Wheel' && y <= floor) {
-      tires.push({ ahead, right, up, x, z, compression: floor - y })
+      tires.push({ ahead, right, up, x, z, compression: floor - y, ice: frozen })
     }
     // A compressed strut must never mask a simultaneous hull or water strike.
-    const wet = floor <= sample(world.water, x, z)
     const rank = y > floor ? 0 : wet ? 3 : name === 'Wheel' ? 1 : 2
     if (!obstacle && (rank < priority || (rank === priority && floor - dy <= height))) return
     priority = rank
@@ -99,11 +101,6 @@ export function contact(world: World, f: Flight, site?: Airport) {
     point.y = obstacle ? y : floor
     point.z = z
     water = !obstacle && wet
-    // Downward component of the point's velocity as the airframe rotates.
-    rotation =
-      (right * f.rollRate - ahead * f.pitchRate) * f.up[1] -
-      (ahead * f.yawRate + up * f.rollRate) * f.right[1] +
-      (up * f.pitchRate + right * f.yawRate) * f.forward[1]
   }
   if (leg > 0) {
     probe('Wheel', main, -halfTrack, -leg)
@@ -115,50 +112,11 @@ export function contact(world: World, f: Flight, site?: Airport) {
     if (right) probe(name, ahead, -right, up)
   }
 
-  // Measure slope in horizontal heading axes, even when the aircraft is inverted.
-  const sin = Math.sin(f.heading),
-    cos = Math.cos(f.heading)
-  const ground = (ahead: number, right = 0) =>
-    surface(world, f.x + ahead * sin + right * cos, f.z - ahead * cos + right * sin)
-  const span = Math.abs(third - main)
-  const cross = (ground(main, halfTrack) - ground(main, -halfTrack)) / (2 * halfTrack)
-  const grade = (ground(span) - ground(-span)) / (2 * span)
-  const normal = Math.hypot(1, grade, cross)
-  const pitch = Math.atan(grade)
-  const bank = -Math.atan(cross * Math.cos(pitch))
-  const alongSpeed = f.speed * (f.track[0] * sin - f.track[2] * cos)
-  const acrossSpeed = f.speed * (f.track[0] * cos + f.track[2] * sin)
-  const sink = Math.max(0, (alongSpeed * grade + acrossSpeed * cross - f.climb + rotation) / normal)
-  return { height, ...point, water, obstacle, pitch, bank, sink, acrossSpeed, tires }
+  return { height, ...point, water, obstacle, tires }
 }
 
 const gearLimit = 5.5
 const rate = (speed: number) => speed.toFixed(1) + ' m/s'
-
-// A slope under the approach path can give a false sink-rate warning.
-// When lined up and clear of the ground, reference the runway instead.
-export function finalApproach(f: Flight, site: Airport) {
-  const { across, aft } = localPoint(site, f.x + f.originX, f.z + f.originZ)
-  const distance = Math.abs(aft) - site.halfLength
-  if (distance <= 0 || distance > 1600 || Math.abs(across) > site.halfWidth + 0.12 * distance) return
-  if (Math.cos(f.heading - site.heading) * Math.sign(aft) < 0.94) return
-  if (f.speed > f.landingSpeed) return 'Slow to ' + speedKmh(f.landingSpeed) + ' km/h'
-  if (f.climb < -3.2) return 'Reduce descent · ' + rate(-f.climb)
-  const number = String(runwayNumber(site, aft < 0)).padStart(2, '0')
-  return site.name + ' · RWY ' + number + ' · ' + Math.ceil(distance) + ' m'
-}
-
-export function landingHint(f: Flight, surface: ReturnType<typeof contact>) {
-  if (surface.water) return 'Water below'
-  if (Math.hypot(surface.pitch, surface.bank) > 0.27) return 'Steep ground'
-  if (Math.abs(surface.acrossSpeed) > 8) return 'Align with the flight path'
-  if (surface.sink > 3.2) return 'Reduce descent · ' + rate(surface.sink)
-  if (surface.part === 'Wing' || Math.abs(f.bank - surface.bank) > 0.16) return 'Level the wings'
-  if (f.pitch - surface.pitch < -0.1) return 'Raise the nose'
-  if (surface.part === 'Tail' || f.pitch - surface.pitch > 0.28) return 'Lower the nose'
-  if (f.speed > f.landingSpeed) return 'Slow to ' + speedKmh(f.landingSpeed) + ' km/h'
-  return 'Gentle approach'
-}
 
 const normal = vec3.create()
 const along = vec3.create()
@@ -193,7 +151,7 @@ export function groundReaction(
   let pitch = 0,
     roll = 0,
     turn = 0
-  for (const { ahead, right, up, x, z, compression } of hit.tires) {
+  for (const { ahead, right, up, x, z, compression, ice } of hit.tires) {
     // Surface normal and velocity at the tire, including airframe rotation.
     vec3.set(
       normal,
@@ -231,7 +189,7 @@ export function groundReaction(
     if (!load) continue
     vec3.scaleAndAdd(loads.support, loads.support, normal, load)
     const speed = vec3.dot(velocity, along)
-    const grip = 0.72 * load
+    const grip = (ice ? 0.12 : 0.72) * load
     const resistance = brake ? grip : 0.025 * load
     // Limit low-speed resistance to the impulse needed to stop this wheel.
     const drive = vec3.dot(loads.thrust, along) + vec3.dot(loads.weight, along)

@@ -1,15 +1,65 @@
+import { latitudeGLSL } from './climate.ts'
 import { lifetime, samples } from './trails.ts'
-import { sectorOffset, sectorSize } from './airports.ts'
+import { radiusM } from './chart.ts'
+import { iceShading } from './ice.ts'
 import { reliefGLSL } from './relief.ts'
 import { overlayShader } from './overlays.ts'
+
+// Keep height above sea level for terrain lookups and collision. Only bend
+// the geometry at projection time, in a tangent frame under the camera.
+export const curvatureGLSL = `
+const float radiusM=${radiusM}.;
+vec3 arcOffset(vec2 offset){
+  vec2 a=offset/radiusM;
+  float q=dot(a,a);
+  // sin(angle)/angle and cos(angle)-1 without subtracting nearly equal
+  // numbers at runway distances. The outermost ring ends below one radian.
+  vec2 s=a*(1.-q*(1./6.-q*(1./120.-q*(1./5040.-q/362880.))));
+  return vec3(s.x,-q*(.5-q*(1./24.-q*(1./720.-q/40320.))),s.y);
+}
+vec3 arc(vec2 p){return arcOffset(p-eye.xz);}
+vec3 curved(vec3 p){
+  return vec3(eye.x,p.y,eye.z)+(radiusM+p.y)*arc(p.xz);
+}`
+
 const common = `#version 300 es
 precision highp float;
 precision highp int;
 uniform highp sampler2D stoneMap;
 uniform mat4 vp;
 uniform vec3 eye;
+// Retain the original fog branch at WebGL's default false. Folding it out
+// alters GPU rounding on distant terrain even in ordinary flight.
 uniform bool survey;
 uniform vec2 origin;
+${curvatureGLSL}
+uniform vec2 horizon;
+uniform mat3 planetFrame;
+uniform highp samplerCube planetTerrain;
+uniform highp sampler3D planetGrain;
+vec3 planetDirection(vec2 p){
+  vec3 r=arc(p);
+  return planetFrame*vec3(r.x,-r.z,1.+r.y);
+}
+// Share the two broadest octaves, terrain warp and crest shapes with
+// planetTerrain.ts. Local erosion and small channels stop at the cache.
+const mat3 twist=mat3(.00,.80,.60, -.80,.36,-.48, -.60,-.48,.64);
+vec4 octave3(vec3 p){
+  vec3 t=fract(p);
+  return textureLod(planetGrain,(floor(p)+t*t*(3.-2.*t)+.5)/64.,0.)*2.-1.;
+}
+vec4 outerTerrain(vec3 q,out vec4 hill,out vec4 spur){
+  vec3 point=twist*(radiusM*q);
+  hill=octave3(point/1100.);
+  spur=octave3(twist*point/390.+.33*hill.xyz);
+  vec4 geo=textureLod(planetTerrain,q+(152.*hill.xyz+57.*spur.xyz)/radiusM,0.);
+  float rough=smoothstep(35.,950.,geo.b);
+  float mountain=smoothstep(500.,2500.,geo.b)*(.4+.6*smoothstep(60.,1500.,geo.r));
+  float gain=1.1+47.*rough+112.*mountain;
+  float crest=hill.x*.32+.34-abs(hill.w+.27*spur.y)+.24*spur.w;
+  float h=geo.r+gain*mix(.55*hill.x+.24*spur.y,crest,rough);
+  return vec4(h,max(0.,geo.r+geo.g),rough,geo.a+.1*spur.x);
+}
 uniform highp sampler2D field;
 uniform highp sampler2D geography;
 uniform highp sampler2D distant;
@@ -20,17 +70,20 @@ uniform sampler2D grain;
 uniform sampler2D climateMap;
 ${reliefGLSL}
 uniform sampler2D shadows;
-// Two records per sector: centre and orientation, dimensions and designators.
+// A projected airport can straddle chart sectors, especially after recentering.
 uniform vec4 fields[32];
 vec4 runwayAt(vec2 p,out float number){
-  vec2 shifted=p+mod(origin,${4 * sectorSize}.)+${sectorOffset}.;
-  ivec2 id=ivec2(floor(shifted/${sectorSize}.))&3;
-  int i=2*(id.x+4*id.y);
-  vec4 a=fields[i], b=fields[i+1];
-  vec2 d=p-a.xy;
-  vec2 local=vec2(dot(d,a.zw),dot(d,vec2(-a.w,a.z)));
-  number=local.y>=0.?b.z:b.w;
-  return b.x>0.?vec4(local,b.xy):vec4(1e6,1e6,0.,0.);
+  for(int i=0;i<32;i+=2){
+    vec4 a=fields[i], b=fields[i+1];
+    if(b.x==0.)break;
+    vec2 d=p-a.xy;
+    if(max(abs(d.x),abs(d.y))>b.y+1800.)continue;
+    vec2 local=vec2(dot(d,a.zw),dot(d,vec2(-a.w,a.z)));
+    number=local.y>=0.?b.z:b.w;
+    return vec4(local,b.xy);
+  }
+  number=0.;
+  return vec4(1e6,1e6,0.,0.);
 }
 bool cleared(vec2 p){
   float number;
@@ -46,21 +99,22 @@ const vec3 sun = normalize(vec3(-.75,.47,-.375));
 const float span = 24576.;
 const float cell = 24.;
 vec2 uv(vec2 xz){return (xz+12.)/span;}
-float datum(vec2 bytes){return dot(bytes,vec2(256.,1.))*(255./32.);}
+float datum(vec2 bytes){return dot(bytes,vec2(256.,1.))*(255./8.);}
 float bankRelief(vec2 p){return .14+.86*textureLod(hydrology,uv(p),0.).g;}
-float waterLevel(vec2 p){return datum(textureLod(geography,uv(p),0.).rg);}
-float level(vec4 t){return dot(t.rg,vec2(256.,1.))*(255./12.)-256.;}
+float level(vec4 t){return datum(t.rg)-256.;}
 vec2 distantUV(vec2 p){return (p+mod(origin,span*2.)+48.)/(span*2.);}
-// Decode the packed high and low bytes before interpolation. Filtering
-// them separately can quantize cliffs into visible steps on some GPUs.
-float bedrock(vec2 p){
-  vec2 q=p/cell;
+// Decode before filtering both sides of the shoreline. A step in the
+// high byte represents 32 m, enough to split a shallow stream into stripes.
+float sampleDatum(highp sampler2D map,vec2 q,int mask){
   ivec2 i=ivec2(floor(q));
   vec2 f=fract(q);
-  float a=level(texelFetch(field,i&1023,0)),b=level(texelFetch(field,(i+ivec2(1,0))&1023,0));
-  float c=level(texelFetch(field,(i+ivec2(0,1))&1023,0)),d=level(texelFetch(field,(i+1)&1023,0));
+  float a=datum(texelFetch(map,i&mask,0).rg),b=datum(texelFetch(map,(i+ivec2(1,0))&mask,0).rg);
+  float c=datum(texelFetch(map,(i+ivec2(0,1))&mask,0).rg),d=datum(texelFetch(map,(i+1)&mask,0).rg);
   return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
 }
+float waterLevel(vec2 p){return sampleDatum(geography,p/cell,1023);}
+float bedrock(vec2 p){return sampleDatum(field,p/cell,1023)-256.;}
+float distantLevel(highp sampler2D map,vec2 p){return sampleDatum(map,distantUV(p)*512.-.5,511);}
 // Interpolating the two packed elevation bytes separately can produce
 // whole-cell steps in the lighting. Differentiate a quadratic B-spline
 // of the decoded elevations, with continuous slopes across cell edges.
@@ -83,11 +137,12 @@ vec2 fallLine(highp sampler2D map,vec2 q,int mask,float spacing,float rounding,o
   vec3 dz=vec3(1.-f.y,2.*f.y-1.,-f.y);
   return vec2(dot(dx,h*vec3(a.y,b.y,c.y)),dot(vec3(a.x,b.x,c.x),h*dz))/spacing;
 }
-float height(vec2 p,out vec3 slope){
+float height(vec2 p,float water,out vec3 slope){
   slope=vec3(0.);
   float d=distance(p,eye.xz);
-  if(d>=9950.)return level(textureLod(distant,distantUV(p),0.));
-  if(d>=2450.)return mix(bedrock(p),level(textureLod(distant,distantUV(p),0.)),smoothstep(7800.,9950.,d));
+  if(d>=9950.)return distantLevel(distant,p)-256.;
+  if(d>=7800.)return mix(bedrock(p),distantLevel(distant,p)-256.,smoothstep(7800.,9950.,d));
+  if(d>=2450.)return bedrock(p);
   float amplitude=textureLod(climateMap,uv(p),0.).a;
   float rounding=smoothstep(.04,.44,amplitude)*(1.-smoothstep(1600.,2450.,d));
   float h;
@@ -99,7 +154,7 @@ float height(vec2 p,out vec3 slope){
     slope=r.yzw;
     h+=r.x;
   }
-  float margin=1.-smoothstep(1.,6.,abs(h-waterLevel(p)));
+  float margin=1.-smoothstep(1.,6.,abs(h-water));
   if(margin>0. && d<2450.){
     vec3 shore=shoreRelief(p+origin,d/124.)*bankRelief(p)*margin*(1.-smoothstep(1600.,2450.,d));
     slope.xy+=shore.yz;
@@ -107,7 +162,7 @@ float height(vec2 p,out vec3 slope){
   }
   return h;
 }
-float height(vec2 p){vec3 unused;return height(p,unused);}
+float height(vec2 p){vec3 unused;return height(p,waterLevel(p),unused);}
 float noise(vec2 p){return texture(grain,p/256.).r;}
 vec4 scatter(vec2 cellID){
   uvec2 c=uvec2(ivec2(cellID));
@@ -129,17 +184,72 @@ vec3 air(vec3 ray){
   float light=pow(max(0.,dot(ray,sun)),6.);
   return vec3(.825,.878,.916)+vec3(.32,.194,.083)*light;
 }
+vec3 skyColor(vec3 ray){
+  float height=max(0.,ray.y+horizon.x);
+  vec3 zenith=mix(vec3(.09,.38,.65),vec3(.025,.088,.22),smoothstep(4500.,22000.,eye.y));
+  return mix(air(ray),zenith,1.-exp(-3.85*height));
+}
 vec3 fog(vec3 col,vec3 p){
-  float d=length(p-eye);
-  vec3 ray=(p-eye)/d;
+  vec3 offset=curved(p)-eye;
+  float d=length(offset);
+  vec3 ray=offset/d;
   if(survey)d*=.46;
-  float haze=exp(-d*.000093*exp(-max(0.,p.y)*.00029));
+  float haze=exp(-d*.000077*exp(-max(0.,eye.y+p.y)*.000105));
   col=mix(vec3(.334,.516,.711),col,haze);
   float mist=exp(-max(0.,p.y)/530.)*smoothstep(600.,6900.,d);
   col=mix(col,vec3(.681,.788,.886),.306*mist);
   col+=vec3(.27,.155,.05)*pow(max(0.,dot(ray,sun)),5.)*(1.-haze);
-  vec3 horizon=mix(air(ray),vec3(.09,.38,.65),1.-exp(-3.85*max(0.,ray.y)));
-  return mix(col,horizon,smoothstep(10500.,20600.,length(p.xz-eye.xz)));
+  return mix(col,skyColor(ray),smoothstep(.38,1.,length(p.xz-eye.xz)/horizon.y));
+}
+`
+
+// Ice near the aircraft must use the absolute flight chart, even when
+// the camera has moved or the rolling textures have wrapped.
+const waterIce = iceShading + `
+uniform mat3 chartFrame;
+vec3 chartDirection(vec2 p){
+  vec3 r=arcOffset(p+origin);
+  return chartFrame*vec3(r.x,-r.z,1.+r.y);
+}
+`
+const distantShading = waterIce + latitudeGLSL + `
+// A one-cell baseline at the planetary resolution keeps the distant
+// mountain light continuous even where the mesh crosses a cube edge.
+float gradient(vec3 q,vec3 axis){
+  vec3 stepDir=axis*(800./radiusM);
+  return (textureLod(planetTerrain,q-stepDir,0.).x-textureLod(planetTerrain,q+stepDir,0.).x)/1600.;
+}
+vec3 outerLand(vec3 p){
+  vec3 q=planetDirection(p.xz);
+  vec4 hill,spur;
+  vec4 geo=outerTerrain(q,hill,spur);
+  vec3 point=twist*(radiusM*q);
+  vec4 ledge=octave3(point/132.+.47*spur.xyz);
+  vec3 surface=vec3(p.x,geo.r+ledge.x*geo.b*24.,p.z);
+  vec3 dx=dFdx(surface),dy=dFdy(surface);
+  float footprint=max(length(dx),length(dy));
+  vec3 n=normalize(vec3(gradient(q,planetFrame[0]),1.,-gradient(q,planetFrame[1])));
+  vec3 local=cross(dx,dy);
+  n=normalize(mix(n,normalize(local)*sign(local.y),.79*(1.-smoothstep(230.,970.,footprint))));
+  float graininess=.18*hill.w*(1.-smoothstep(600.,1800.,footprint))
+    +.22*spur.x*(1.-smoothstep(190.,710.,footprint))+.19*ledge.z*(1.-smoothstep(60.,218.,footprint));
+  float temp=.96-(geo.r+latitudeCooling(q.y))/3700.+graininess*.09;
+  float wet=geo.a+.07*ledge.x;
+  float dry=smoothstep(.29,.55,temp)*(1.-smoothstep(.105,.365,wet));
+  vec3 c=mix(vec3(.53,.44,.28),vec3(.15,.26,.15),smoothstep(.29,.72,wet)*smoothstep(.13,.35,temp));
+  c=mix(c,vec3(.76,.55,.3),dry);
+  c=mix(c,vec3(.36,.34,.31),smoothstep(.04,.21,1.-n.y));
+  float snow=(1.-smoothstep(.04,.16,temp))*smoothstep(.61,.85,n.y);
+  c=mix(c,vec3(.832,.882,.921),snow);
+  c*=vec3(.298,.397,.516)+vec3(1.16,1.04,.936)*max(0.,dot(n,sun));
+  c*=1.+graininess*.56;
+  vec3 sea=mix(vec3(.073,.159,.219),vec3(.105,.373,.435),.7*smoothstep(-212.,0.,geo.r-geo.g));
+  if(geo.r<geo.g+2.){
+    float cover=iceCover(q,geo.g);
+    if(cover>=.5)sea=iceColor(q,cover);
+  }
+  c=mix(sea,c,smoothstep(-2.,2.,geo.r-geo.g));
+  return fog(c,p);
 }
 `
 export const skyVert =
@@ -171,8 +281,8 @@ void main(){
   vec3 r=normalize(direction);
   float glare=max(0.,dot(r,sun));
   float h=max(0.,r.y);
-  vec3 c=mix(air(r),vec3(.09,.38,.65),1.-exp(-3.85*h));
-  if(h>.025){
+  vec3 c=skyColor(r);
+  if(h>.025 && eye.y<5900.){
     // Integrate an illuminated bank of clouds, front to back.
     vec3 origin3=vec3((eye.x+origin.x+time*11.)/2040.,0.,(eye.z+origin.y)/2040.);
     float base=max(.24,(4200.-eye.y)/2040.);
@@ -190,7 +300,7 @@ void main(){
       bank+=(1.-bank.a)*vec4(light,1.)*density*.82;
       if(bank.a>.988)break;
     }
-    c+=(bank.rgb-bank.a*c)*smoothstep(.035,.25,h);
+    c+=(bank.rgb-bank.a*c)*smoothstep(.035,.25,h)*(1.-smoothstep(3900.,5900.,eye.y));
   }
   c+=vec3(1.,.79,.5)*(.23*pow(glare,8.)+.42*pow(glare,180.)+.83*smoothstep(.99944,.99984,glare));
   color=vec4(c,1.);
@@ -208,14 +318,26 @@ out float depth;
 // Morph the bed and its shoreline together. One grid can carry every
 // water elevation without drawing a second landscape or a plane per lake.
 vec2 surface(vec2 p,out vec3 slope){
-  float bed=height(p,slope);
-  float water=waterLevel(p);
   float d=distance(p,eye.xz);
+  // Blend into the same six faces used for the planet view before the
+  // outer edge of the rolling cache. Both water and rock move together.
+  vec2 farBed=vec2(0.);
+  if(d>15000.){
+    vec4 hill,spur;
+    farBed=outerTerrain(planetDirection(p),hill,spur).rg;
+    if(d>=19500.){
+      slope=vec3(0.);
+      return vec2(max(farBed.r,farBed.g),farBed.g-farBed.r);
+    }
+  }
+  float water=d<9950.?waterLevel(p):0.;
   if(d>7800.){
-    float farLevel=datum(textureLod(farWater,distantUV(p),0.).rg);
+    float farLevel=distantLevel(farWater,p);
     water=mix(water,farLevel,smoothstep(7800.,9950.,d));
   }
-  return vec2(max(bed,water),water-bed);
+  float bed=height(p,water,slope);
+  vec2 profile=mix(vec2(bed,water),farBed,smoothstep(15000.,19500.,d));
+  return vec2(max(profile.r,profile.g),profile.g-profile.r);
 }
 out vec3 pos;
 void main(){
@@ -243,19 +365,21 @@ void main(){
   }
   depth=y.y;
   pos=vec3(xz.x,y.x,xz.y);
-  gl_Position=vp*vec4(pos,1.);
+  gl_Position=vp*vec4(curved(pos),1.);
 }`
 
 // Water distortion and the reduced target resolution hide the fine
 // material layers. Keep the terrain silhouette and broad lighting.
 export const reflectedFrag =
   common +
+  distantShading +
   `
 in vec3 pos;
 in float depth;
 out vec4 color;
 void main(){
   if(depth>0.)discard;
+  if(distance(pos.xz,eye.xz)>15000.){color=vec4(outerLand(pos),1.);return;}
   vec2 tex=uv(pos.xz);
   vec3 n=normalize(vec3(
     level(textureOffset(field,tex,ivec2(-1,0)))-level(textureOffset(field,tex,ivec2(1,0))),
@@ -264,13 +388,14 @@ void main(){
   vec4 climate=texture(climateMap,tex);
   vec3 base=mix(vec3(.237,.287,.175),vec3(.39,.38,.37),smoothstep(.05,.25,1.-n.y));
   base=mix(base,vec3(.76,.49,.28),climate.b);
-  base=mix(base,vec3(.88,.9,.98),smoothstep(1020.,1350.,pos.y-480.*climate.r-710.*(1.-n.y)));
+  base=mix(base,vec3(.88,.9,.98),1.-smoothstep(.04,.16,climate.r+.31*(1.-n.y)));
   vec3 light=vec3(.34,.46,.61)+max(0.,dot(n,sun))*texture(field,tex).b;
   color=vec4(fog(base*light,pos),1.);
 }`
 
 export const groundFrag =
   common +
+  distantShading +
   `
 // Project along each axis independently to avoid stretching on cliffs.
 // Return a world-space perturbation and a cavity / mineral value.
@@ -383,7 +508,7 @@ vec3 skyline(vec3 pos){
   float temp=farTex.b;
   float mid=noise(p*.012+warp);
   float broad=noise((p+warp*140.)*.0025);
-  float loading=pos.y-976.-853.*temp+210.*(broad-.5)+128.*(mid-.5);
+  float loading=3700.*(.1-temp)+210.*(broad-.5)+128.*(mid-.5);
   float incline=1.-land.y;
   float ridge=outcrops(incline,.17*(mid-.5)+.22*(land.y-n.y));
   float mineral=smoothstep(.04,.21,incline+.055*smoothstep(-460.,120.,loading));
@@ -508,23 +633,41 @@ vec3 waterColor(float waterDepth, float range){
 void main(){
   vec4 t=texture(field,uv(pos.xz));
   float range=distance(pos.xz,eye.xz);
-  if(range>20600.){color=vec4(fog(vec3(0.),pos),1.);return;}
+  if(range>=19500.){color=vec4(outerLand(pos),1.);return;}
   // A triangle can span a whole cove. Resolve sub-grid spits from the
   // same bed and signed displacement used for the contact surface.
   float waterDepth=depth;
+  float surfaceLevel=0.;
+  if(range>7800.){
+    surfaceLevel=distantLevel(farWater,pos.xz);
+    float shore=surfaceLevel-(distantLevel(distant,pos.xz)-256.);
+    waterDepth=mix(depth,shore,smoothstep(7800.,9900.,range));
+  }
+  if(range>=9900.){
+    vec3 c;
+    if(waterDepth>0.){
+      vec3 q=chartDirection(pos.xz);
+      float cover=iceCover(q,surfaceLevel);
+      c=fog(cover>=.5?iceColor(q,cover):vec3(.072,.157,.216),pos);
+    }else c=skyline(pos);
+    if(range>15000.)c=mix(c,outerLand(pos),smoothstep(15000.,19500.,range));
+    color=vec4(c,1.);
+    return;
+  }
   float distanceToEye=length(pos-eye);
   float contact=1.-smoothstep(8.,24.,distanceToEye);
   vec3 beachSlope=vec3(0.);
   float footprint=max(length(dFdx(pos)),length(dFdy(pos)));
   if(range<9900.){
-    float shore=waterLevel(pos.xz)-level(t);
+    float localWater=waterLevel(pos.xz);
+    surfaceLevel=mix(localWater,surfaceLevel,smoothstep(7800.,9900.,range));
+    float shore=localWater-bedrock(pos.xz);
     if(abs(shore)<6.){
-      shore=waterLevel(pos.xz)-bedrock(pos.xz);
       beachSlope=shoreRelief(pos.xz+origin,footprint)*bankRelief(pos.xz)*(1.-smoothstep(1.,6.,abs(shore)));
       shore-=beachSlope.x;
     }
-    waterDepth=mix(depth,shore,smoothstep(42.,225.,distanceToEye)*(1.-smoothstep(7800.,9900.,range)));
-    if(contact>0. && abs(depth)<1.){
+    waterDepth=mix(waterDepth,shore,smoothstep(42.,225.,distanceToEye)*(1.-smoothstep(7800.,9900.,range)));
+    if(contact>0. && abs(depth)<1. && iceCover(chartDirection(pos.xz),surfaceLevel)<.5){
       // Resolve the last few centimetres between mesh vertices. Use the
       // same stone grains as the wet ground on the other side of the edge.
       float grit=texture(stoneMap,mat2(1.25,1.,-1.,1.25)*pos.xz).a-.5;
@@ -535,13 +678,20 @@ void main(){
   vec3 water=vec3(0.);
   float transmission=0.;
   if(waterDepth>0.){
-    water=waterColor(waterDepth,range);
+    vec3 q=chartDirection(pos.xz);
+    float cover=iceCover(q,surfaceLevel);
+    if(cover>=.5){
+      float light=mix(.66+.34*t.b,1.,smoothstep(7600.,9900.,range));
+      water=fog(iceColor(q,cover)*light,pos);
+    }else{
+      water=waterColor(waterDepth,range);
+      // At walking height keep the actual lit bed visible through thin water.
+      transmission=contact*(1.-smoothstep(.0,.54,waterDepth));
+    }
     if(overlayIndex!=0 && discrete && !cellCentered && range<9900.){
       float category=texture(overlayMap,uv(pos.xz)).r*float(stops-1);
       water=mix(water,ramp[int(round(category))],opacity*(1.-smoothstep(4200.,10500.,range)));
     }
-    // At walking height keep the actual lit bed visible through thin water.
-    transmission=contact*(1.-smoothstep(.0,.54,waterDepth));
     if(transmission<=0. || overlayIndex!=0){
       color=vec4(water,1.);
       return;
@@ -550,7 +700,6 @@ void main(){
   vec2 p=pos.xz+origin;
   vec4 climate=texture(climateMap,uv(pos.xz));
   float temp=climate.r, wet=climate.g, dry=climate.b;
-  if(range>=9900.){color=vec4(skyline(pos),1.);return;}
   float flow=texture(runoff,uv(pos.xz)).r;
   vec2 tex=uv(pos.xz);
   vec2 region=texture(geography,tex).ba;
@@ -601,7 +750,7 @@ void main(){
   // Treeline, talus and the snowline all respond to the local climate.
   // Sheltered aspects keep their soil and snow longer than the sunlit ribs.
   vec3 land=normalize(vec3(broadSlope.x,1.,broadSlope.y));
-  float loading=pos.y-976.-853.*temp+210.*(broad-.5)+128.*(mid-.5)+89.*fleck;
+  float loading=3700.*(.1-temp)+210.*(broad-.5)+128.*(mid-.5)+89.*fleck;
   float variation=.12*(mid-.5)+.18*fleck+.22*(slope-steepness)+.076*(t.a-.65);
   float stony=steepness+clamp(variation,-.058,.058);
   float alpine=smoothstep(-430.,190.,loading);
@@ -609,7 +758,7 @@ void main(){
   float tropical=smoothstep(.65,.82,temp);
   float canopy=textureLod(shadows,pos.xz/span,2.5).r;
   float trees=(1.-smoothstep(-295.,25.,loading))*(1.-smoothstep(.08,.27,stony))*
-    smoothstep(.47,.81,wet+.16*(broad-.5)+.2*(mid-.5))*(1.-tundra);
+    smoothstep(.43,.69,wet+.1*(broad-.5)+.14*(mid-.5))*(1.-tundra);
   float growth=smoothstep(.1,.77,wet+.25*(mid-.5)+.3*(broad-.5)-.14*exposure+.21*fleck);
   vec3 meadow=mix(vec3(.596,.491,.299),vec3(.32,.39,.19),growth);
   float steppe=smoothstep(.16,.41,wet)*(1.-smoothstep(.38,.54,wet))*(1.-tundra);
@@ -629,13 +778,13 @@ void main(){
   float tone=clamp(.81*ridge+.19*broad+.32*(t.a-.6)+.21*fleck,0.,1.);
   vec3 granite=mix(vec3(.195,.183,.182),vec3(.53,.487,.427),tone);
   vec3 basalt=mix(vec3(.13,.144,.158),vec3(.35,.245,.188),smoothstep(.43,.88,tone));
-  vec3 sand=mix(vec3(.753,.532,.293),vec3(.965,.786,.51),.45*broad+.55*mid);
+  vec3 sand=mix(vec3(.82,.531,.245),vec3(.969,.747,.438),.7*broad+.3*mid);
   vec3 mesa=mix(vec3(.42,.202,.125),vec3(.79,.489,.267),ridge);
   float talus=smoothstep(.26,.69,mid+.32*fleck+.22*(broad-.5));
   c=mix(c,vec3(.46,.416,.356),scree*(.72+.28*talus));
   float desert=smoothstep(.26,.96,dry);
   c=mix(c,sand,desert);
-  stone=max(stone,desert*smoothstep(.09,.212,stony));
+  stone=mix(stone,smoothstep(.19,.36,stony)*highland,desert);
   c=mix(c,basalt*(.96+.12*mid),volcanic);
   c=mix(c,mix(mix(granite,mesa,desert),basalt,volcanic),stone);
   c*=1.+stone*(.36+.64*dry)*((seam-.5)*.24+(band-.5)*.15);
@@ -721,7 +870,7 @@ void main(){
   float bed=texture(runoff,drainUV).r;
   float sideA=texture(runoff,drainUV+across*14./span).r;
   float sideB=texture(runoff,drainUV-across*14./span).r;
-  float incised=smoothstep(.03,.24,steepness)*(1.-.77*snow);
+  float incised=smoothstep(.03,.24,steepness)*(1.-.77*snow)*(1.-desert);
   normal=normalize(normal+vec3(across.x,0.,across.y)*(sideA-sideB)*incised*.51);
   float channel=smoothstep(.05,.4,bed-.5*(sideA+sideB)+.105*fleck);
   c*=1.+incised*(.14*(ridge-.5)-.28*channel);
@@ -748,7 +897,7 @@ void main(){
   diffuse*=1.-.93*ridgeShadow*(1.-smoothstep(7600.,9000.,range));
   c*=occlusion*ambient+vec3(1.153,1.061,.942)*diffuse*(1.-.19*snow);
   c*=1.-.14*stone*(1.-snow);
-  c*=1.+(fleck*.34+.13*(ridge-.5)+.14*(mid-.5))*(1.-.86*snow)*(1.-.4*highland);
+  c*=1.+(fleck*.34+.13*(ridge-.5)+.14*(mid-.5))*(1.-.86*snow)*(1.-.4*highland)*(1.-.7*desert);
   float aerial=smoothstep(1390.,2880.,distanceToEye);
   float leaves=textureLod(shadows,pos.xz/span,clamp(log2(distanceToEye/3000.),0.,2.)).r;
   vec3 woodland=forest*.9;
@@ -833,73 +982,6 @@ void main(){
   }
   if(range>7600.)shaded=mix(shaded,skyline(pos),smoothstep(7600.,9900.,range));
   color=vec4(shaded,1.);
-}`
-
-// North-up relief drawn directly from the rolling flight textures. The
-// derivatives set the contour width in screen pixels at every zoom level.
-export const mapFrag =
-  common +
-  `
-uniform vec2 viewport;
-uniform vec4 mapArea;
-uniform sampler2D resident;
-out vec4 color;
-float contour(float elevation,float interval,float change){
-  float distanceToLine=abs(fract(elevation/interval+.5)-.5)*interval;
-  return (1.-smoothstep(.2,1.1,distanceToLine/change))*(1.-smoothstep(.14,.46,change/interval));
-}
-void main(){
-  vec2 p=mapArea.xy+(gl_FragCoord.xy/viewport-.5)*mapArea.zw;
-  vec2 tex=uv(p);
-  vec4 climate=texture(climateMap,tex);
-  vec4 light=texture(field,tex);
-  float h;
-  vec2 slope=fallLine(field,p/cell,1023,cell,smoothstep(.04,.44,climate.a),h);
-  float water=waterLevel(p);
-  float grade=length(slope);
-  vec3 n=normalize(vec3(slope.x,1.,slope.y));
-  float change=max(.005,fwidth(h));
-  float shore=h-water;
-  float edge=max(.08,fwidth(shore));
-
-  // Elevation tints, a northwest light, and the same stands of trees
-  // that cast shadows in flight. Low valleys stay greener than dry ridges.
-  float forest=textureLod(shadows,p/span,2.).r;
-  vec3 low=mix(vec3(.56,.64,.405),vec3(.27,.487,.374),smoothstep(.27,.79,climate.g));
-  low=mix(low,vec3(.558,.503,.361),1.-smoothstep(.155,.28,climate.r));
-  low=mix(low,vec3(.145,.315,.26),min(.93,forest*2.7));
-  low=mix(low,vec3(.84,.687,.445),climate.b);
-  vec3 land=mix(low,vec3(.716,.664,.469),smoothstep(370.,1200.,h));
-  land=mix(land,vec3(.63,.554,.471),smoothstep(.32,1.15,grade)*.74);
-  land=mix(land,vec3(.685,.662,.615),smoothstep(1050.,1580.,h));
-  float snow=max(1.-smoothstep(.04,.13,climate.r),smoothstep(1250.,1810.,h-610.*climate.r));
-  land=mix(land,vec3(.91,.947,.96),snow*(1.-.52*smoothstep(.65,1.5,grade)));
-  float sunward=dot(n,normalize(vec3(-.72,.83,-.64)));
-  land*=clamp(.65+.57*sunward,.43,1.22)*(.79+.32*light.a)*(.82+.18*light.b);
-  float interval=max(mapArea.z,-mapArea.w)<5200.?50.:100.;
-  float ink=.16*contour(h,interval,change)+.22*contour(h,5.*interval,change);
-  land=mix(land,vec3(.12,.115,.076),ink);
-  float depth=max(0.,-shore);
-  vec3 lake=mix(vec3(.215,.653,.729),vec3(.052,.302,.45),smoothstep(0.,35.,depth));
-  lake=mix(lake,vec3(.037,.178,.317),smoothstep(32.,190.,depth));
-  vec3 col=mix(lake,land,smoothstep(-.5,.5,shore/edge));
-  col=mix(col,vec3(.81,.939,.854),.65*(1.-smoothstep(.0,1.05,abs(shore)/edge)));
-  float number;
-  vec4 runway=abs(runwayAt(p,number));
-  float pixel=mapArea.z/viewport.x;
-  float width=max(runway.z,2.6*pixel);
-  // Extend the centreline on the approach chart to help pilots line up.
-  float ext=runway.y-runway.w;
-  if(runway.z>0. && ext>0. && ext<1700. && runway.x<pixel && pixel<10. && mod(ext/pixel,16.)<9.)
-    col=mix(col,vec3(1.),.78);
-  if(runway.x<width && runway.y<runway.w)
-    col=mix(vec3(.08,.14,.18),vec3(1.),max(step(width*.61,runway.x),step(runway.w-width,runway.y)));
-  // Never show terrain from a previous location as the cache rolls.
-  if(textureLod(resident,p/span,0.).r<.5){
-    float hatch=step(.93,fract((gl_FragCoord.x+gl_FragCoord.y)/18.));
-    col=vec3(.106,.151,.166)+.023*hatch;
-  }
-  color=vec4(col,1.);
 }`
 
 // Resolve terrain edges before compositing the independently sampled
@@ -1267,7 +1349,7 @@ uniform bool reflectedTree;
 uniform float treeRange;
 out vec3 tint;
 out vec2 leaf;
-flat out float species;
+flat out vec2 species;
 flat out float transition;
 flat out float overhead;
 flat out float trunk;
@@ -1291,16 +1373,22 @@ void main(){
     gl_Position=vec4(2.,2.,2.,1.);
     return;
   }
-  float broad=step(1.,instance.w);
-  species=broad;
+  float broad=step(1.,instance.w), trait=fract(instance.w);
   trunk=0.;
   overhead=0.;
   vec2 climate=textureLod(climateMap,uv(root),0.).rg;
   float humid=smoothstep(.64,.81,climate.r)*smoothstep(.45,.71,climate.g);
-  float width=mix(.91+.54*fract(instance.w*8.6),.92+.49*fract(instance.w*7.7)-.21*humid,broad);
+  float warm=smoothstep(.22,.62,climate.r), dry=1.-smoothstep(.31,.67,climate.g);
+  // Cold slopes favor low, tapering spruce. Warmer sites mix in open
+  // pines, and dry broadleaf woodland develops spreading umbrella crowns.
+  float chance=mix(.06+.36*warm+.26*dry,.08+.65*dry+.09*humid,broad);
+  float raised=step(fract(trait*4.9),chance);
+  species=vec2(nearTree?broad:2.+broad+2.*raised,6.+broad);
+  float width=.86+.53*fract(trait*9.7)+.18*raised-.18*humid;
   float light;
   if(nearTree){
     vec3 limb=mix(pine,broadleaf,broad);
+    if(limb.y>0.)limb.y+=raised*.48*(1.-limb.y)*(1.+(1.-broad)*limb.y);
     float a=instance.w*6.283185;
     limb.xz=mat2(cos(a),sin(a),-sin(a),cos(a))*limb.xz;
     float facing=dot(limb.xz,sun.xz)*inversesqrt(dot(limb.xz,limb.xz)+.0001);
@@ -1322,18 +1410,19 @@ void main(){
     overhead=smoothstep(.49,.95,abs(toEye.y));
     float breadth=width*mix(.69,1.06,broad)*(1.+.23*smoothstep(220.,930.,d));
     float tall=mix(1.02,1.11,broad);
-    pos.y+=scale*mix(.49,.59,overhead);
+    pos.y+=scale*mix(.49,.59+.22*raised,overhead);
     pos+=scale*(right*(.5*side*breadth)+up*((top-.5)*mix(tall,breadth,overhead)));
-    leaf=vec2(.5+side*(fract(instance.w)>.5 ? .5 : -.5),top);
+    leaf=vec2(.5+side*(trait>.5 ? .5 : -.5),top);
     light=.48+.68*top+.36*dot(right*side+up*(top-.5),sun);
   }
-  vec3 pineColor=mix(vec3(.087,.193,.162),vec3(.253,.369,.171),fract(instance.w));
-  vec3 leaves=mix(vec3(.119,.224,.111),vec3(.367,.426,.201),fract(instance.w));
-  leaves=mix(leaves,leaves*vec3(.63,.89,.87),humid);
+  vec3 pineColor=mix(vec3(.069,.165,.141),vec3(.218,.341,.204),trait);
+  pineColor+=vec3(.055,.014,-.044)*warm;
+  vec3 leaves=mix(vec3(.091,.20,.101),vec3(.32,.425,.187),trait);
+  leaves*=vec3(1.)+dry*vec3(.24,.012,-.15)-humid*vec3(.38,.09,-.03);
   vec3 c=trunk>.5?vec3(.275,.18,.115):mix(pineColor,leaves,broad);
   float litBySun=textureLod(field,uv(root),0.).b;
   tint=fog(c*light*mix(vec3(.55,.65,.76),vec3(1.13,1.07,.99),litBySun),pos);
-  gl_Position=vp*vec4(pos,1.);
+  gl_Position=vp*vec4(curved(pos),1.);
 }`
 export const firFrag =
   common +
@@ -1342,7 +1431,7 @@ uniform bool nearTree;
 uniform highp sampler2DArray canopy;
 in vec3 tint;
 in vec2 leaf;
-flat in float species;
+flat in vec2 species;
 flat in float transition;
 flat in float overhead;
 flat in float trunk;
@@ -1355,8 +1444,8 @@ void main(){
     color=vec4(tint*(.44+.91*bark),1.);
     return;
   }
-  vec2 mask=texture(canopy,vec3(leaf,species+(nearTree?0.:2.))).rg;
-  if(overhead>0.)mask=mix(mask,texture(canopy,vec3(leaf,species+4.)).rg,overhead);
+  vec2 mask=texture(canopy,vec3(leaf,species.x)).rg;
+  if(overhead>0.)mask=mix(mask,texture(canopy,vec3(leaf,species.y)).rg,overhead);
   if(mask.g<.32)discard;
   float detail=mask.r/mask.g;
   color=vec4(tint*(.26+1.34*detail),1.);
@@ -1388,7 +1477,7 @@ void main(){
   float tuft=.5+octave(p+origin,vec2(.155,.218),1.).x;
   float patchiness=.5+octave(p+origin,vec2(-.061,.039),1.).x;
   float growth=.35+.72*tuft+.56*patchiness-1.11*climate.b-.68*climate.a;
-  float highland=smoothstep(830.,1390.,base-climate.r*860.);
+  float highland=1.-smoothstep(.12,.28,climate.r);
   if(j.z>growth*(1.-highland)){
     gl_Position=vec4(2.,2.,2.,1.);return;
   }
@@ -1427,7 +1516,7 @@ void main(){
   float shade=textureLod(shadows,p/span,0.).r;
   straw=mix(straw,vec3(.62,.49,.266),smoothstep(.72,.99,cant)*.53);
   blade=straw*(.19+.23*j.z+.28*spread+.83*tip)*(.55+.45*textureLod(field,uv(p),0.).b)*(1.-.47*shade);
-  gl_Position=vp*vec4(pt,1.);
+  gl_Position=vp*vec4(curved(pt),1.);
 }`
 export const groundCoverFrag =
   common +
@@ -1694,7 +1783,7 @@ void main(){
   tint=rock*(base?.3:1.)*(.46+.54*textureLod(field,uv(p),0.).b);
   vec3 pt=center+scale*v;
   surface=vec3(pt.x+origin.x,pt.y,pt.z+origin.y);
-  gl_Position=vp*vec4(pt,1.);
+  gl_Position=vp*vec4(curved(pt),1.);
 }`
 export const rockFrag =
   common +

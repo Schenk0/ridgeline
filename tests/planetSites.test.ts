@@ -1,0 +1,170 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { approachStart, localPoint, runwayPair } from '../src/airports.ts'
+import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
+import { Flight, input } from '../src/flight.ts'
+import { plant } from '../src/forest.ts'
+import { contact, generatePlanet, rock } from '../src/geology.ts'
+import { iceCover } from '../src/ice.ts'
+import { ice, lake, landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
+import { planetSample } from '../src/planetTerrain.ts'
+import { mainTributaries } from '../src/riverSurface.ts'
+import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
+import { cellAt, sphere } from '../src/sphere.ts'
+import { cell, createWorld, frozenWater, generatePage, ground, pages, tile } from '../src/terrain.ts'
+
+const planet = generatePlanet(458, sphere(80))
+
+const world = generatePlanet(458)
+const sites = landmarks(world, mainTributaries(world))
+function siteFrame(site: number) {
+  const { x, y, z } = world.grid
+  const i = sites[site]
+  assert.ok(i >= 0)
+  return frameAt([x[i], y[i], z[i]])
+}
+
+test('forest roots stay off a cliff even when the planting cell starts on level ground', () => {
+  const w = createWorld(planet.seed, 0, { planet, frame: frameAt([0, 0, 1]) })
+  const sample = w.shape(0, 0)
+  // The foot of the rounded wall reaches back onto the previous page.
+  const edge = (tile + 1) * cell
+  w.shape = x => ({ ...sample, h: x < edge ? 140 : 500, temp: 0.65, dry: 0, wet: 0.8, water: 0, dune: 0 })
+  for (const x of [0, 1]) {
+    const page = { x, z: 0 }
+    generatePage(w, page)
+    plant(w, page)
+  }
+  let trees = 0
+  w.forest.forEach(patch => {
+    for (let k = 0; k < patch.length; k += 4) {
+      const x = patch[k], z = patch[k + 1]
+      if (Math.abs(x - edge) > 120 || z < 100 || z > tile * cell - 100) continue
+      assert.ok(Math.abs(ground(w, x + 3, z) - ground(w, x - 3, z)) < 6)
+      trees++
+    }
+  })
+  assert.ok(trees > 100)
+})
+
+test('lake shortcuts agree with the water surface sampled for flight', () => {
+  for (const site of [ice, lake]) {
+    const frame = siteFrame(site)
+    const { h, water } = planetSample({ planet: world, frame }, 0, 0)
+    assert.ok(h < water && water > 0)
+    assert.equal(iceCover(...direction(frame, 0, 0), water, world.seed) >= 0.5, site === ice)
+  }
+})
+
+test('the freezing line follows elevation and the absolute chart across a cache wrap', () => {
+  const lat = Math.PI / 3
+  const frame = frameAt([0, Math.sin(lat), -Math.cos(lat)])
+  const w = createWorld(world.seed, 0, { planet: world, frame })
+  assert.equal(frozenWater(w, 0, 0, 0), false)
+  assert.equal(frozenWater(w, 0, 0, 1800), true)
+  // The same texture address, now holding a page 49 km farther north.
+  w.slots[0] = { x: 0, z: -2 * pages }
+  assert.equal(frozenWater(w, 0, 0, 0), true)
+})
+
+test('volcanoes originate at opening rifts or converging arcs and the featured vent has a crater', () => {
+  for (let i = 0; i < world.vents.length; i++) {
+    if (!world.vents[i]) continue
+    const kind = world.kind[i]
+    if (kind === contact.rift) assert.ok(world.opening[i] > 0)
+    else assert.ok((kind === contact.subduction || kind === contact.arc) && world.opening[i] < 0)
+    assert.ok(world.volcanism[i] > 0 && world.bedrock[i] === rock.volcanic)
+  }
+  const atlas = { planet: world, frame: siteFrame(volcano) }
+  const floor = planetSample(atlas, 0, 0)
+  assert.ok(floor.crater > 0.9 && floor.h > 0)
+  for (const sign of [-1, 1]) {
+    let rim = -Infinity
+    for (let x = 120; x <= 1500; x += 60) rim = Math.max(rim, planetSample(atlas, sign * x, 0).h)
+    assert.ok(rim > floor.h + 100)
+  }
+})
+
+test('the open plains, steppe and runway shortcuts face distant high ground', () => {
+  const rad = Math.PI / 180
+  const frame = startingFrame(world, 'runway')
+  const home = planetAirports({ planet: world, frame }).nearest(0, 0)
+  const runway = frameAt(frame.slice(6), home.heading)
+  for (const view of [siteFrame(plain), siteFrame(steppe), runway]) {
+    const cell = (x: number, z: number) => cellAt(world.grid.size, ...direction(view, x, z))
+    const origin = cell(0, 0)
+    if (view !== runway) assert.ok(world.relief[origin] < 60 && world.height[origin] > 0 && !world.lakeDepth[origin])
+    const eye = radiusM + world.height[origin] + 145
+    let highest = -Infinity
+    for (let ray = -5; ray <= 5; ray++) {
+      for (let d = 6000; d <= 24000; d += 1000) {
+        const x = ray * d / 10
+        const r = radiusM + world.height[cell(x, -d)]
+        const angle = Math.hypot(x, d) / radiusM
+        highest = Math.max(highest, Math.atan2(r * Math.cos(angle) - eye, r * Math.sin(angle)))
+      }
+    }
+    assert.ok(highest > 3 * rad, `highest terrain ahead is ${highest / rad}° above horizontal`)
+  }
+})
+
+test('moving and rotating a chart preserves the runway and its practice approach', () => {
+  const fields = airfields(planet)
+  assert.equal(new Set(fields.map((a) => a.name)).size, fields.length)
+  const origin = startingFrame(planet, 'runway')
+  const home = planetAirports({ planet, frame: origin }).nearest(0, 0, 1600)
+  assert.ok(home.halfLength >= 800 && Math.hypot(home.x, home.z) < 1e-6)
+
+  const frame = frameAt(direction(origin, 18000, 25000), 2.4)
+  const airports = planetAirports({ planet, frame })
+  const { x, z } = project(frame, direction(origin, home.x, home.z))
+  const a = airports.nearest(x, z)
+  assert.equal(a.name, home.name)
+  assert.equal(a.y, home.y)
+  assert.equal(runwayPair(a), runwayPair(home))
+  assert.ok(Math.abs(a.heading + convergence(frame, x, z) - home.heading) < 1e-9)
+  const final = approachStart(a)
+  assert.equal(airports.at(final.x, final.z), a)
+  assert.ok(airports.nearby(final.x, final.z, 3000).includes(a))
+})
+
+test('the valley departure points along a connected downstream course', () => {
+  const frame = startingFrame(planet, 'valley')
+  const route = valleyCourse({ planet, frame })
+  assert.ok(route.length >= 2 && route[0].z < 0 && Math.abs(route[0].x) < 1e-6)
+  const cell = (x: number, z: number) => cellAt(planet.grid.size, ...direction(frame, x, z))
+  let previous = cell(0, 0)
+  for (const { x, z } of route) {
+    const next = cell(x, z)
+    assert.equal(next, planet.receiver[previous])
+    previous = next
+  }
+})
+
+test('all aircraft can take off and land on the graded planetary runway', () => {
+  const frame = startingFrame(planet, 'runway')
+  const world = createWorld(planet.seed, 220000, { planet, frame })
+  // Load just the runway and approaches, with the usual trees and erosion.
+  for (let z = -2; z < 2; z++) {
+    for (let x = -2; x < 2; x++) {
+      generatePage(world, { x, z })
+      plant(world, { x, z })
+    }
+  }
+  const site = world.airports.nearest(0, 0)
+  const power = { ...input, throttle: 1 }
+  const rotate = { ...power, pitch: 1 }
+  for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+    const f = new Flight(world, 'runway', kind)
+    for (let i = 0; i < 30 * 120 && f.status === 'landed'; i++)
+      f.advance(world, 1 / 120, f.speed < f.takeoffSpeed ? power : rotate)
+    assert.equal(f.status, 'flying', kind)
+    assert.ok(Math.abs(localPoint(site, f.x, f.z).aft) < site.halfLength)
+
+    const approach = new Flight(world, 'approach', kind)
+    for (let i = 0; i < 25 * 120 && approach.status === 'flying'; i++) approach.advance(world, 1 / 120)
+    assert.equal(approach.status, 'landed', kind)
+    const { across, aft } = localPoint(site, approach.x, approach.z)
+    assert.ok(Math.abs(across) < site.halfWidth && Math.abs(aft) < site.halfLength)
+  }
+})

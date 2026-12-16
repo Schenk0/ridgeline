@@ -5,6 +5,7 @@ export type Airport = {
   y: number
   z: number
   heading: number
+  trueHeading?: number
   sin: number
   cos: number
   halfWidth: number
@@ -30,7 +31,7 @@ export const sectorSize = 7680
 export const sectorOffset = 4608
 export const sector = (x: number) => Math.floor((x + sectorOffset) / sectorSize)
 export const runwayNumber = (a: Airport, reverse = false) =>
-  (Math.round((a.heading * 36) / tau) + (reverse ? 18 : 0)) % 36 || 36
+  (Math.round(((a.trueHeading ?? a.heading) * 36) / tau) + (reverse ? 18 : 0)) % 36 || 36
 export const runwayPair = (a: Airport) =>
   [runwayNumber(a), runwayNumber(a, true)].map((n) => String(n).padStart(2, '0')).join('/')
 
@@ -79,6 +80,11 @@ export function gradeSite(a: Airport, x: number, z: number, h: number, water: nu
   }
 }
 
+export function airportName(code: number) {
+  const letters = String.fromCharCode(65 + (code % 26), 65 + (Math.floor(code / 26) % 26))
+  return letters + String(Math.floor(code / 676) % 100).padStart(2, '0')
+}
+
 function* choose(
   seed: number,
   i: number,
@@ -90,9 +96,7 @@ function* choose(
   const rng = random(code)
   const cx = i * sectorSize - sectorOffset + sectorSize / 2
   const cz = j * sectorSize - sectorOffset + sectorSize / 2
-  const name =
-    String.fromCharCode(65 + (code % 26), 65 + (Math.floor(code / 26) % 26)) +
-    String(Math.floor(code / 676) % 100).padStart(2, '0')
+  const name = airportName(code)
   const candidates: { site: Airport; cost: number }[] = []
   // Scout on the original landform, before any construction or streaming.
   // Longer strips need a broader basin. Try different headings along the

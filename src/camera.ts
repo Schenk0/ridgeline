@@ -55,6 +55,10 @@ export class FlightCamera {
     this.targetPitch = clamp(this.targetPitch - dy, -1.16, 1.52)
   }
 
+  resetShot() {
+    this.shot = undefined
+  }
+
   private center() {
     this.mode = undefined
     this.yaw = this.lookPitch = this.targetYaw = this.targetPitch = this.idle = 0

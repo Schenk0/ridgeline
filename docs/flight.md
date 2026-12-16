@@ -16,8 +16,8 @@ The [flight tests](../tests/simulation.test.ts) compare angle changes at 500 and
 
 ### Airspeed and control authority
 
-- The same control model runs during taxi, takeoff, flight and landing. Low-speed trim fades as the wheels take the aircraft's weight. The guide supplies its own rate feedback.
-- Both jets blend into approach handling as the gear extends. At full extension the target pitch rate is 55% of the normal low-speed value. This tuning gives the Blackbird time to accelerate to about 210 kt when you pull at the cue. Pulling early can still bring the tail into the ground.
+- The same control model runs during taxi, takeoff, flight and landing. Low-speed trim fades as the wheels take the aircraft's weight.
+- Both jets blend into approach handling as the gear extends. At full extension the target pitch rate is 55% of the normal low-speed value. This tuning gives the Blackbird time to accelerate to about 210 kt during rotation. Pulling early can still bring the tail into the ground.
 - Blackbird runway starts use the nearest strip at least 1,600 m long. This simulation estimate allows for the 115 m starting offset and a delayed pull at higher elevations. Shorter fields remain available for landings. Airport length never changes the forces on the plane.
 - In manual flight, rate assistance fades in between 1 and 1.2 times the density-adjusted stall speed. A pull toward a stall softens as the wing approaches its critical angle. Pushing out of the stall keeps its authority.
 - Between 1.4 and 2 times stall speed the approach response blends into cruise handling. At cruise the wing develops lift more quickly around the level-flight trim point so the path follows the nose. The Raptor flies faster than the Lazer, so it gets up to 40% more peak lift at cruise to follow the same turns. This is a gameplay estimate. The stall angle and flow separation curve stay the same.
@@ -26,9 +26,9 @@ The [flight tests](../tests/simulation.test.ts) compare angle changes at 500 and
 
 The aircraft keeps moving and rotating through wheel contact. At each physics step the simulator samples the terrain under the left main, right main and nosewheel or tailwheel. Tires sharing a strut act as one contact. Each strut supplies its own spring force and damping. These act at the wheel, so a landing on one side rolls the airplane while a landing on both mains can pitch the nose down. A strut unloading on rebound can lose contact again. The aircraft is airborne when every wheel is clear.
 
-The springs compress by 4.5 cm at rest. Each tire can use up to 72% of its normal load for steering, resisting sideways slip and slowing down. These are simulation estimates. Rudder or horizontal stick input steers the nosewheel or tailwheel, with less deflection at speed. **B** applies aerodynamic drag and brakes the wheels that are touching the ground.
+The springs compress by 4.5 cm at rest. Each tire can use up to 72% of its normal load on land and 12% on [frozen water](planet.md#surface-ice) for steering, resisting sideways slip and slowing down. These are simulation estimates. Rudder or horizontal stick input steers the nosewheel or tailwheel, with less deflection at speed. **B** applies aerodynamic drag and brakes the wheels that are touching the ground.
 
-Aim for the indicated approach speed, line up with your direction of travel and ease the descent. Touchdown leaves the throttle where you set it. For a full stop, press **X** to idle the engine and hold **B** to brake. A fast, gentle touchdown can roll out or lift off again.
+Aim for the aircraft’s approach speed, line up with your direction of travel and ease the descent. Touchdown leaves the throttle where you set it. For a full stop, press **X** to idle the engine and hold **B** to brake. A fast, gentle touchdown can roll out or lift off again.
 
 ## Impacts
 
@@ -50,7 +50,7 @@ The arrows show whole-aircraft forces from the latest physics step in kilonewton
 
 ## Reference aircraft
 
-The simulator uses a fixed mass for each aircraft and still air. The following numbers anchor the [profiles](../src/aerodynamics.ts). Speeds in the code are metres per second. Takeoff and approach cues account for the difference between indicated and true speed as air density falls.
+The simulator uses a fixed mass for each aircraft and still air. The following numbers anchor the [profiles](../src/aerodynamics.ts). Speeds in the code are metres per second. Takeoff and approach speeds account for the difference between indicated and true speed as air density falls.
 
 | Aircraft | Published reference | Game calibration |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ The Raptor accelerates faster off the runway. For gameplay, the Blackbird gains 
 
 ## Tuning and checks
 
-- The renderer and force calculation share the same hinge angles. Tune `pitchSpeed` and `rollSpeed` in radians per second for manual flight. The guide supplies its own steering corrections.
+- The renderer and force calculation share the same hinge angles. Tune `pitchSpeed` and `rollSpeed` in radians per second for manual flight.
 - Dynamic pressure times wing area divided by mass scales the accelerations. Calibrate the lift slope with the clean 1 g stall speed. Change the critical angle to move the stall break. Separation builds and decays over time.
 - Lift acts across the velocity vector, drag opposes it and thrust follows the nose. Gravity always points down. A steep bank therefore costs altitude unless the pilot pulls to generate more lift.
 - The simulator samples forces halfway through each step. Near the ground it takes steps of at most 1/120 s and shortens them further at high speed so the aircraft travels at most two metres between collision checks.

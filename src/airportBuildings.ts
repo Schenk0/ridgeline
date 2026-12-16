@@ -1,6 +1,7 @@
 import type { mat4, vec3 } from 'gl-matrix'
 import type { Airport } from './airports.ts'
 import { random } from './noise.ts'
+import { curvatureGLSL } from './shaders.ts'
 
 // The same floor plan drives the scenery and collision probes. Keep all
 // buildings on the back of the apron, with doors facing the taxiway.
@@ -156,13 +157,14 @@ layout(location=1) in vec4 paint;
 uniform mat4 vp;
 uniform vec3 center;
 uniform vec3 eye;
+${curvatureGLSL}
 out vec3 offset;
 flat out vec4 tint;
 void main(){
   offset=local;
   vec3 pos=local+center;
   tint=paint;
-  gl_Position=vp*vec4(pos,1.);
+  gl_Position=vp*vec4(curved(pos),1.);
   if(paint.a>3.){
     float d=distance(pos,eye);
     gl_PointSize=clamp(2.6+320./max(1.,d),2.,19.);
@@ -198,7 +200,7 @@ void main(){
       c*=1.-.24*(1.-smoothstep(.01,.08,abs(fract(f)-.5)))*(1.-smoothstep(.02,.55,length(fwidth(offset.xz))*rate));
     }
   }
-  float haze=exp(-d*.000093*exp(-max(0.,pos.y)*.00029));
+  float haze=exp(-d*.000077*exp(-max(0.,eye.y+pos.y)*.000105));
   c=mix(vec3(.334,.516,.711),c,haze);
   c=mix(c,vec3(.681,.788,.886),.306*exp(-max(0.,pos.y)/530.)*smoothstep(600.,6900.,d));
   color=vec4(c,opacity);

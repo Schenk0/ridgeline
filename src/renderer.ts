@@ -1,7 +1,7 @@
-import { runwayNumber, sector } from './airports.ts'
+import { runwayNumber } from './airports.ts'
 import { airportBuildings } from './airportBuildings.ts'
-import { surveyFov, type SurveyCamera } from './survey.ts'
-import type { MapCamera } from './map.ts'
+import { direction, radiusM, transport, type Atlas } from './chart.ts'
+import { planetFields } from './planetTerrain.ts'
 import { makeStone, resolution } from './material.ts'
 import { FlightCamera, pilotSeat, type CameraMode } from './camera.ts'
 import { layers, palette } from './overlays.ts'
@@ -15,7 +15,6 @@ import { leafLayers, leafSize, treeMesh } from './canopy.ts'
 import {
   cell,
   N,
-  pages,
   random,
   sample,
   size,
@@ -26,12 +25,12 @@ import {
   type World,
 } from './terrain.ts'
 
-// Widen only the 24, 48 and 96 m rings to hold the skyline longer.
+// Widen only the 24, 48 and 96 m rings to cover the regional cache.
 // Each ring's inner edge must still meet the previous ring's outer edge.
 function terrainGrid(gl: WebGL2RenderingContext, factor: number) {
   const edge = 24 / factor
   const finest = (cell * factor) / 64,
-    coarsest = cell * 8 * factor
+    coarsest = cell * 64 * factor
   const mesh = gl.createVertexArray()
   gl.bindVertexArray(mesh)
   const indices = new Uint16Array(6 * edge * edge)
@@ -63,15 +62,20 @@ function terrainGrid(gl: WebGL2RenderingContext, factor: number) {
   gl.enableVertexAttribArray(1)
   gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0)
   gl.vertexAttribDivisor(1, 1)
-  // Test each patch against the four side planes. Use the full height
-  // range from sea level to the maximum encoded elevation plus relief.
-  const planes = new Float64Array(16)
-  function visible(x: number, z: number, half: number) {
-    for (let i = 0; i < 16; i += 4)
-      if (planes[i] * x + planes[i + 1] * z + planes[i + 2] + planes[i + 3] * half < 0) return false
+  // Extend the frustum bounds by the maximum drop of the globe under a
+  // patch, plus the horizontal shift from elevation and arc foreshortening.
+  const planes = new Float64Array(20)
+  function visible(x: number, z: number, half: number, eye: vec3, reach: number) {
+    const distance = Math.sqrt((x - eye[0]) ** 2 + (z - eye[2]) ** 2)
+    if (distance - Math.SQRT2 * half > reach) return false
+    const far = distance + Math.SQRT2 * half
+    const drop = (far * far) / (2 * radiusM)
+    const margin = half + (far * Math.max(8100, drop / 3)) / radiusM
+    for (let i = 0; i < 20; i += 5)
+      if (planes[i] * x + planes[i + 1] * z + planes[i + 2] + planes[i + 3] * margin + planes[i + 4] * drop < 0) return false
     return true
   }
-  return (altitude: number, eye: vec3, vp: mat4, innerRadius: number) => {
+  return (altitude: number, eye: vec3, vp: mat4, innerRadius: number, reach: number) => {
     const radius = (spacing: number) => {
       if (spacing < cell * factor) return innerRadius / factor
       return (spacing <= cell * 4 * factor ? 192 : 144) / factor
@@ -82,10 +86,11 @@ function terrainGrid(gl: WebGL2RenderingContext, factor: number) {
       const x = vp[3] + sign * vp[row],
         y = vp[7] + sign * vp[row + 4],
         z = vp[11] + sign * vp[row + 8]
-      planes[4 * k] = x
-      planes[4 * k + 1] = z
-      planes[4 * k + 2] = vp[15] + sign * vp[row + 12] + Math.max(0, 5300 * y)
-      planes[4 * k + 3] = Math.abs(x) + Math.abs(z)
+      planes[5 * k] = x
+      planes[5 * k + 1] = z
+      planes[5 * k + 2] = vp[15] + sign * vp[row + 12] + Math.max(0, 8100 * y)
+      planes[5 * k + 3] = Math.abs(x) + Math.abs(z)
+      planes[5 * k + 4] = Math.max(0, -y)
     }
     let step = finest,
       count = 0
@@ -102,7 +107,7 @@ function terrainGrid(gl: WebGL2RenderingContext, factor: number) {
           const x = (cx + i) * spacing,
             z = (cz + j) * spacing
           // Edge vertices can move one cell onto the parent grid.
-          if (!visible(x + half, z + half, half + spacing)) continue
+          if (!visible(x + half, z + half, half + spacing, eye, reach)) continue
           patches[count++] = x
           patches[count++] = z
           patches[count++] = spacing
@@ -134,7 +139,6 @@ export function renderer(gl: WebGL2RenderingContext) {
       p,
       vp: gl.getUniformLocation(p, 'vp'),
       eye: gl.getUniformLocation(p, 'eye'),
-      survey: gl.getUniformLocation(p, 'survey'),
       altitude: gl.getUniformLocation(p, 'altitude'),
       gridScale: gl.getUniformLocation(p, 'gridScale'),
       origin: gl.getUniformLocation(p, 'origin'),
@@ -147,6 +151,11 @@ export function renderer(gl: WebGL2RenderingContext) {
       viewport: gl.getUniformLocation(p, 'viewport'),
       grain: gl.getUniformLocation(p, 'grain'),
       distant: gl.getUniformLocation(p, 'distant'),
+      horizon: gl.getUniformLocation(p, 'horizon'),
+      planetFrame: gl.getUniformLocation(p, 'planetFrame'),
+      chartFrame: gl.getUniformLocation(p, 'chartFrame'),
+      planetTerrain: gl.getUniformLocation(p, 'planetTerrain'),
+      planetGrain: gl.getUniformLocation(p, 'planetGrain'),
       farWater: gl.getUniformLocation(p, 'farWater'),
       flow: gl.getUniformLocation(p, 'runoff'),
       climate: gl.getUniformLocation(p, 'climateMap'),
@@ -210,14 +219,12 @@ export function renderer(gl: WebGL2RenderingContext) {
   let bladeAngle = 0,
     lastTime = 0
   const drawAirports = airportBuildings(gl, program)
-  // Index directly by sector in the shaders, independent of how many
-  // airports are in sight. Four sectors cover the detailed chart on each axis.
+  // Projected airfields no longer fall neatly into square sectors.
   const fields = new Float32Array(16 * 8)
   function prepareFields(world: World, x: number, z: number, ox: number, oz: number) {
     const sites = world.airports.nearby(x, z, size / 2 - tile * cell)
     fields.fill(0)
-    for (const a of sites) {
-      const slot = (sector(a.x) & 3) + 4 * (sector(a.z) & 3)
+    for (const [slot, a] of sites.entries()) {
       fields.set(
         [
           a.x - ox,
@@ -353,8 +360,7 @@ export function renderer(gl: WebGL2RenderingContext) {
   let forest: Float32Array[] = []
   let lastBlock = -1,
     lastNear = -1,
-    nearCount = 0,
-    count = 0
+    nearCount = 0
   // Bound the nearest drawable terrain, including the displacement in
   // relief.ts. Recheck block heights only as the cache or camera moves.
   const peaks = new Float32Array(49)
@@ -373,7 +379,7 @@ export function renderer(gl: WebGL2RenderingContext) {
           for (let b = (z + j) * 16 - 1; b <= (z + j + 1) * 16 + 1; b++)
             for (let a = (x + i) * 16 - 1; a <= (x + i + 1) * 16 + 1; a++) {
               const index = (b & (N - 1)) * N + (a & (N - 1))
-              high = Math.max(high, world.initial[index], world.eroded[index], world.water[index])
+              high = Math.max(high, world.initial[index], world.h[index], world.water[index])
             }
           peaks[k] = high + 80
         }
@@ -385,13 +391,47 @@ export function renderer(gl: WebGL2RenderingContext) {
     return nearest
   }
   let data = new Float32Array(0)
+  const groves: { x: number; z: number; low: number; high: number; end: number }[] = []
+  // Reject whole forest blocks before their individual trees sample the
+  // terrain. Draw adjacent visible batches together from the same buffer.
+  function drawGroves() {
+    const half = blockSize * .5 + 60
+    let start = 0, end = 0
+    function flush() {
+      if (end > start) {
+        gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 16, start * 16)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, end - start)
+      }
+    }
+    for (const grove of groves) {
+      let visible = true
+      for (let k = 0; k < 4; k++) {
+        const row = k % 2, sign = k < 2 ? 1 : -1
+        const a = vp[3] + sign * vp[row]
+        const b = vp[7] + sign * vp[row + 4]
+        const c = vp[11] + sign * vp[row + 8]
+        const d = vp[15] + sign * vp[row + 12]
+        if (a * grove.x + c * grove.z + d + (Math.abs(a) + Math.abs(c)) * half +
+            b * (b > 0 ? grove.high : grove.low) < 0) {
+          visible = false
+          break
+        }
+      }
+      if (!visible) {
+        flush()
+        start = grove.end
+      }
+      end = grove.end
+    }
+    flush()
+  }
   // Group the full meshes around 96 m squares. Each square needs all trees
   // within the last LOD transition (280 m) plus its 68 m half-diagonal.
   const nearStep = blockSize / 4
   const padding = Math.ceil(nearStep * Math.SQRT1_2)
   const nearRadius = 280 + padding
   const nearData = new Float32Array(4 * treesPerCell * (Math.ceil((4 * nearRadius) / cell) + 2) ** 2)
-  function drawTrees(distance: number, mirror: boolean, treeRange: number) {
+  function drawTrees(world: World, distance: number, mirror: boolean, treeRange: number) {
     gl.uniform1f(fir.treeRange, treeRange)
     gl.uniform1i(fir.reflectedTree, Number(mirror))
     const x = Math.floor(eye[0] / blockSize),
@@ -399,6 +439,7 @@ export function renderer(gl: WebGL2RenderingContext) {
     if (lastBlock !== blockIndex(x, z)) {
       lastBlock = blockIndex(x, z)
       const batches: Float32Array[] = []
+      groves.length = 0
       let total = 0
       for (let j = -9; j <= 9; j++)
         for (let i = -9; i <= 9; i++) {
@@ -408,6 +449,16 @@ export function renderer(gl: WebGL2RenderingContext) {
           if (batch.length) {
             batches.push(batch)
             total += batch.length
+            const bx = x + i, bz = z + j
+            let low = Infinity, high = -Infinity
+            for (let row = bz * 16 - 1; row <= bz * 16 + 17; row++)
+              for (let col = bx * 16 - 1; col <= bx * 16 + 17; col++) {
+                const k = (col & (N - 1)) + (row & (N - 1)) * N
+                low = Math.min(low, world.initial[k], world.h[k])
+                high = Math.max(high, world.initial[k], world.h[k])
+              }
+            groves.push({ x: (bx + .5) * blockSize, z: (bz + .5) * blockSize,
+              low: low - 100, high: high + 120, end: total / 4 })
           }
         }
       if (data.length < total) data = new Float32Array(Math.ceil(total * 1.25))
@@ -416,7 +467,6 @@ export function renderer(gl: WebGL2RenderingContext) {
         data.set(batch, cursor)
         cursor += batch.length
       }
-      count = total / 4
       gl.bindBuffer(gl.ARRAY_BUFFER, instances)
       gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, total), gl.DYNAMIC_DRAW)
     }
@@ -448,9 +498,8 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.drawElementsInstanced(gl.TRIANGLES, tree.indices.length, gl.UNSIGNED_SHORT, 0, nearCount)
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, instances)
-    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 16, 0)
     gl.uniform1i(fir.nearTree, 0)
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count)
+    drawGroves()
   }
   function texture(unit: number, filter: number = gl.LINEAR) {
     const tex = gl.createTexture()
@@ -482,6 +531,38 @@ export function renderer(gl: WebGL2RenderingContext) {
   texture(12)
   texture(14)
   texture(3)
+  // The regional chart rolls with the aircraft. The six outer faces only
+  // change on regeneration, so retain them across chart changes.
+  const globe = gl.createTexture()
+  const grain = gl.createTexture()
+  let uploaded: Atlas['planet'] | undefined
+  function uploadGlobe({ planet }: Atlas) {
+    if (uploaded === planet) return
+    const { grid, height, relief, moisture } = planet
+    const { depth, grain: bytes } = planetFields(planet)
+    const n = grid.size
+    const pixels = new Float32Array(4 * n * n)
+    gl.activeTexture(gl.TEXTURE13)
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, globe)
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    for (let face = 0; face < 6; face++) {
+      for (let i = 0; i < n * n; i++) {
+        const k = face * n * n + i
+        pixels[4 * i] = height[k]
+        pixels[4 * i + 1] = depth[k]
+        pixels[4 * i + 2] = relief[k]
+        pixels[4 * i + 3] = moisture[k]
+      }
+      gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RGBA16F, n, n, 0, gl.RGBA, gl.FLOAT, pixels)
+    }
+    gl.activeTexture(gl.TEXTURE9)
+    gl.bindTexture(gl.TEXTURE_3D, grain)
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 64, 64, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes)
+    uploaded = planet
+  }
   function material(unit: number, pixels: Uint8ClampedArray) {
     texture(unit)
     gl.texImage2D(
@@ -680,61 +761,12 @@ export function renderer(gl: WebGL2RenderingContext) {
     gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
   }
   let marker: WebGLSync | null = null
-  // Allocate the map pass only when opened. It shares the flight textures
-  // and needs just one extra byte per page to mask pending replacements.
-  function prepareMap() {
-    const map = program(shader.presentVert, shader.mapFrag)
-    const area = gl.getUniformLocation(map.p, 'mapArea')
-    const ready = new Uint8Array(pages * pages)
-    texture(13, gl.NEAREST)
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, pages, pages)
-    gl.useProgram(map.p)
-    gl.uniform1i(gl.getUniformLocation(map.p, 'resident'), 13)
-    gl.uniform1i(map.climate, 3)
-    gl.uniform1i(map.geography, 11)
-    gl.uniform1i(map.shadows, 5)
-    return (view: MapCamera, w: World) => {
-      const { x, z, width, height, metresPerPixel } = view
-      const cx = Math.round(x / (tile * cell)),
-        cz = Math.round(z / (tile * cell))
-      for (let i = 0; i < ready.length; i++) {
-        const page = w.slots[i]
-        ready[i] =
-          page &&
-          page.x >= cx - pages / 2 &&
-          page.x < cx + pages / 2 &&
-          page.z >= cz - pages / 2 &&
-          page.z < cz + pages / 2
-            ? 255
-            : 0
-      }
-      gl.activeTexture(gl.TEXTURE13)
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pages, pages, gl.RED, gl.UNSIGNED_BYTE, ready)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
-      gl.bindVertexArray(null)
-      gl.useProgram(map.p)
-      gl.uniform2f(map.viewport, gl.drawingBufferWidth, gl.drawingBufferHeight)
-      gl.uniform4f(area, wrap(x), wrap(z), width * metresPerPixel, -height * metresPerPixel)
-      const ox = x - wrap(x),
-        oz = z - wrap(z)
-      prepareFields(w, x, z, ox, oz)
-      gl.uniform2f(map.origin, ox, oz)
-      gl.uniform4fv(map.fields, fields)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
-    }
-  }
-  let drawMap: ReturnType<typeof prepareMap> | undefined
   gl.enable(gl.DEPTH_TEST)
   gl.depthFunc(gl.LEQUAL)
   return {
     camera,
     trails,
     vp,
-    map(view: MapCamera, world: World) {
-      drawMap ??= prepareMap()
-      drawMap(view, world)
-    },
     // Check an older frame without ever waiting on the GPU. Animation
     // callbacks can stay at 60 Hz while the command queue grows behind them.
     gpuBehind() {
@@ -777,6 +809,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.uniform1f(overlay.opacity, amount)
     },
     region(world: World, shade: Uint8Array) {
+      if (world.atlas) uploadGlobe(world.atlas)
       gl.activeTexture(gl.TEXTURE7)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.far)
       gl.activeTexture(gl.TEXTURE12)
@@ -824,9 +857,9 @@ export function renderer(gl: WebGL2RenderingContext) {
         j += height
       }
     },
-    updateLayer(index: number, world: World, area: Region, live = false) {
+    updateLayer(index: number, world: World, area: Region) {
       const layer = layers[index - 1]
-      if (!layer?.data || (live && !layer.dynamic)) return
+      if (!layer?.data) return
       const factor = layer.cells ? 2 : 1
       const pixels = layer.data(world, area, layerPixels)
       patch(6, pixels, area, N * factor, gl.RED, factor)
@@ -869,7 +902,6 @@ export function renderer(gl: WebGL2RenderingContext) {
       time: number,
       world: World,
       impactTime: number,
-      survey?: SurveyCamera,
       economy = false,
     ) {
       const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight
@@ -877,36 +909,46 @@ export function renderer(gl: WebGL2RenderingContext) {
       const jet = f.kind !== 'cub'
       const fov = Math.max(0.94 + speed * (jet ? 0.32 : 0.12), 2 * Math.atan(0.65 / aspect))
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
-      const crash = survey ? undefined : f.impact
+      const crash = f.impact
       const splash = crash?.effect === 'splash'
       if (!jet && !crash) bladeAngle = spinPropeller(bladeAngle, f.power, Math.max(0, time - lastTime))
       lastTime = time
       if (crash) mode = 'chase'
-      if (survey) survey.update(world, eye, view)
-      else camera.update(f, mode, time, world, impactTime)
+      camera.update(f, mode, time, world, impactTime)
       mat4.perspective(
         projection,
-        survey
-          ? surveyFov
-          : mode === 'cinematic'
-            ? 2 * Math.atan(Math.tan(camera.flybyFov / 2) / Math.min(1, aspect))
-            : fov,
+        mode === 'cinematic'
+          ? 2 * Math.atan(Math.tan(camera.flybyFov / 2) / Math.min(1, aspect))
+          : fov,
         aspect,
-        survey ? Math.min(1.1, 0.055 * survey.distance) : 1.1,
-        34000,
+        1.1,
+        240000,
       )
-      const { originX, originZ } = survey ?? f
-      const sites = prepareFields(world, eye[0] + originX, eye[2] + originZ, originX, originZ)
+      const { originX, originZ } = f
+      const x = eye[0] + originX, z = eye[2] + originZ
+      const sites = prepareFields(world, x, z, originX, originZ)
+      const frame = world.atlas?.frame
+      const planetFrame = frame && transport(frame, direction(frame, x, z))
+      // The visible sea horizon is tangent to the sphere. Allow the peaks
+      // beyond that arc to rise into view before fading them into haze.
+      const dip = Math.acos(radiusM / (radiusM + Math.max(0, eye[1])))
+      const reach = Math.min(205000, 43000 + radiusM * dip)
       function use(program: typeof sky) {
         gl.useProgram(program.p)
         gl.uniformMatrix4fv(program.vp, false, vp)
         gl.uniform3fv(program.eye, eye)
         gl.uniform2f(program.origin, originX, originZ)
-        gl.uniform1i(program.survey, Number(!!survey))
         gl.uniform1f(program.time, time)
         gl.uniform1i(program.grain, 1)
         gl.uniform1i(program.distant, 7)
+        if (program.planetFrame && planetFrame) {
+          gl.uniformMatrix3fv(program.planetFrame, false, planetFrame)
+          gl.uniform1i(program.planetTerrain, 13)
+          gl.uniform1i(program.planetGrain, 9)
+        }
+        gl.uniform2f(program.horizon, Math.sin(dip), program === mirrorLand ? 24576 : reach)
         gl.uniform1i(program.farWater, 12)
+        if (frame && program.chartFrame) gl.uniformMatrix3fv(program.chartFrame, false, frame)
         gl.uniform1i(program.flow, 8)
         gl.uniform1i(program.climate, 3)
         gl.uniform1i(program.geography, 11)
@@ -918,22 +960,17 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniform1f(program.power, f.power)
         gl.uniform1f(program.jet, jet ? (f.kind === 'raptor' ? 1 : 1.55) : 0)
         const center = crash ?? f
-        gl.uniform4f(program.aircraftPos, center.x, survey ? -1e6 : center.y, center.z, f.heading)
+        gl.uniform4f(program.aircraftPos, center.x, center.y, center.z, f.heading)
       }
       const distance = clearance(world)
       // Above three metres of travel per frame, concentrate fine triangles
       // closer to the jet. The outer mountain rings keep their full density.
-      const fast = !survey && f.speed >= 180
+      const fast = f.speed >= 180
       const treeRange = economy ? 0.4 : fast ? 0.5 : 1
       // Skip sub-metre rings that would pass under the jet in one frame.
       // Ease back into them near the ground or when slowing for landing.
-      const motion = survey ? 0 : Math.min(360, 1.5 * f.agl, (f.speed - 110) * 0.85)
-      // Looking across a lake from a mountainside, the ground under the
-      // camera can belong to a different watershed from the water in view.
-      const mirrorLevel =
-        survey && survey.elevation <= sample(world.water, survey.x, survey.z) + 1
-          ? survey.elevation
-          : sample(world.water, eye[0], eye[2])
+      const motion = Math.min(360, 1.5 * f.agl, (f.speed - 110) * 0.85)
+      const mirrorLevel = sample(world.water, eye[0], eye[2])
       function landscape(mirror: boolean) {
         gl.clear(gl.DEPTH_BUFFER_BIT)
         mat4.multiply(vp, projection, view)
@@ -959,7 +996,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniform2f(surface.gridScale, coarse ? mirrorFactor : 1, 144 / innerRadius)
         const draw = coarse ? drawCoarse : drawLand
         if (!mirror) gl.enable(gl.CULL_FACE)
-        draw(altitude, eye, vp, innerRadius)
+        draw(altitude, eye, vp, innerRadius, mirror ? 24576 : reach)
         if (!mirror) gl.disable(gl.CULL_FACE)
       }
       function clouds(mirror: boolean) {
@@ -987,7 +1024,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       // The reduced reflection target only needs tree silhouettes.
       if (eye[1] - mirrorLevel < 360 * treeRange) {
         use(fir)
-        drawTrees(distance, true, treeRange)
+        drawTrees(world, distance, true, treeRange)
       }
       clouds(true)
       gl.bindFramebuffer(gl.FRAMEBUFFER, scenery)
@@ -996,7 +1033,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       drawAirports(sites, originX, originZ, vp, eye)
       if (eye[1] < 4900) {
         use(fir)
-        drawTrees(distance, false, treeRange)
+        drawTrees(world, distance, false, treeRange)
       }
       // The ground can be far below while the camera skims a cliff.
       if (distance < 345) {
@@ -1004,7 +1041,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.bindVertexArray(rockMesh)
         gl.drawElementsInstanced(gl.TRIANGLES, faces.length, gl.UNSIGNED_BYTE, 0, 128 * 128)
       }
-      if (survey ? distance < 44 : f.agl < 64) {
+      if (f.agl < 64) {
         use(cover)
         gl.bindVertexArray(grassMesh)
         gl.drawElementsInstanced(gl.TRIANGLES, blades.length, gl.UNSIGNED_BYTE, 0, 128 * 128 * 2)
@@ -1050,7 +1087,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.disable(gl.BLEND)
       }
       const aircraft = planes[f.kind]
-      if (mode === 'pilot' && !survey) {
+      if (mode === 'pilot') {
         // A separate depth range keeps the nearby cabin and the distant terrain precise.
         gl.clear(gl.DEPTH_BUFFER_BIT)
         mat4.copy(mvp, view)
@@ -1073,7 +1110,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniform1f(plane.jet, 0)
         aircraft.drawCockpit()
       }
-      if (crash || mode === 'pilot' || survey) {
+      if (crash || mode === 'pilot') {
         background()
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
         return

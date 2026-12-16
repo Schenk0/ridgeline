@@ -1,8 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { regionalClimate } from '../src/climate.ts'
+import { regionalClimate, treeSuitability } from '../src/climate.ts'
 import { regionalErosion } from '../src/erosion.ts'
-import { findLandscape, landscapes } from '../src/explore.ts'
 import { plant } from '../src/forest.ts'
 import {
   biome,
@@ -129,6 +128,32 @@ test('the forest edge on seed 458 transitions through sparse conifers as warmth 
   }
 })
 
+test('mature trees close over a moist plain while dry ground stays open', () => {
+  const w = createWorld(458), half = tile / 2
+  // Two halves of the same gentle slope, crossed by a no-plant strip.
+  for (let z = 0; z < tile; z++) for (let x = 0; x < tile; x++) {
+    const k = x + z * N, wet = x < half ? 0.77 : 0.39
+    w.dryFooting[k] = Number(z !== half)
+    w.climate[4 * k] = 0.6 * 255
+    w.climate[4 * k + 1] = Math.round(wet * 255)
+    w.maps.suitability[k] = Math.round(255 * treeSuitability(0.6, wet, 0, 0, 120, 23))
+  }
+  plant(w, { x: 0, z: 0 })
+  // Count occupied ground cells so a few dense clumps cannot pass for a forest.
+  const mature = new Set<number>(), dry = new Set<number>()
+  w.forest.forEach((trees) => {
+    for (let i = 0; i < trees.length; i += 4) {
+      const x = Math.floor(trees[i] / cell), z = Math.floor(trees[i + 1] / cell)
+      assert.notEqual(z, half)
+      if (x >= half) dry.add(x + z * N)
+      else if (trees[i + 2] >= 12) mature.add(x + z * N)
+    }
+  })
+  const available = half * (tile - 1)
+  assert.ok(mature.size > 0.95 * available)
+  assert.ok(dry.size < 0.5 * available)
+})
+
 test('a fast crossing loads both visible rings before their distant corners', () => {
   const world = createWorld(458)
   const span = tile * cell
@@ -157,11 +182,7 @@ test('the starting river crosses multiple pages and descends from the divide', (
 
 test('inland lakes keep a level surface above the eroded bed when streamed in', () => {
   const world = createWorld(458)
-  const lake = landscapes.find(({ name }) => name === 'Lake')
-  assert.ok(lake)
-  const site = findLandscape(world, lake, { x: 0, z: 1600 })
-  assert.ok(site)
-  const { x, z } = site
+  const x = 28416, z = 8064
   const { water, h } = survey(world, x, z)
   assert.ok(water > 0 && water > h)
   const span = tile * cell

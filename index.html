@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Ridgeline • Alpine flight</title>
+    <title>Ridgeline · Planetary flight</title>
     <link rel="icon" href="/src/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -31,11 +31,8 @@
           <div id="runways"></div>
         </div>
         <nav>
-          <button id="inspect" title="God view (C)" aria-label="God view" aria-keyshortcuts="C">
-            <svg viewBox="0 0 24 24">
-              <path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5" />
-            </svg>
-            <span>God view</span>
+          <button id="map-button" title="3D map (M)" aria-label="3D map" aria-keyshortcuts="M">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
           </button>
           <button id="sound" title="Toggle sound (T)" aria-label="Sound" aria-keyshortcuts="T" aria-pressed="false">
             <svg viewBox="0 0 24 24">
@@ -117,25 +114,9 @@
             <span id="g-load"></span>
           </div>
         </section>
-        <div id="guide">
-          <div id="weather" hidden></div>
-          <button id="auto" title="Toggle guided flight (P)" aria-keyshortcuts="P">
-            <svg viewBox="0 0 20 20"><path d="m3 16 7-13 7 13-7-3z" /></svg
-            ><span id="mode">Guided flight</span>
-          </button>
-          <button hidden id="brake">Hold to brake</button>
-          <div id="notice"></div>
-          <div id="takeoff" hidden>
-            <span class="desktop"><kbd>Shift</kbd> throttle up · <kbd>S</kbd> pull back</span>
-            <span class="touch">Drag THR right to add power</span>
-          </div>
-          <div id="hint">
-            <span class="desktop"
-              ><span id="flight-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to fly · <span id="mouse-hint"></span></span
-              ><span id="cinematic-hint" hidden>Cinematic · <kbd>V</kbd>&nbsp;chase · <kbd>H</kbd>&nbsp;hide HUD</span></span
-            ><span class="touch">Drag to fly</span>
-          </div>
-        </div>
+        <button id="brake" hidden aria-label="Hold to brake" title="Hold to brake">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M5 4a11 11 0 0 0 0 16M19 4a11 11 0 0 1 0 16M12 8v5m0 2v1"/></svg>
+        </button>
         <button id="open-map" aria-label="Open terrain map" aria-keyshortcuts="M" aria-haspopup="dialog" title="Terrain map (M)">
           <canvas id="map" width="320" height="320"></canvas>
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -144,73 +125,6 @@
         </button>
       </footer>
     </main>
-    <div id="survey-hud" hidden>
-      <div id="crosshair"></div>
-      <div id="tools">
-        <button id="orient" title="Face north" aria-label="Face north">
-          <svg id="north" viewBox="0 0 28 28">
-            <path fill="#ffca44" stroke="none" d="M14 1 7 15l7-3 7 3z" />
-            <path fill="white" stroke="none" d="M14 27 7 15l7-3 7 3z" />
-          </svg>
-        </button>
-        <button id="closer" aria-label="Zoom in" title="Zoom in">+</button>
-        <button id="further" aria-label="Zoom out" title="Zoom out">−</button>
-      </div>
-      <div id="survey-readings">
-        <div id="survey-status"></div>
-        <strong id="land-type"></strong>
-        <div id="site-climate" hidden>
-          <div id="site-weather"></div>
-          <div id="site-growth"></div>
-        </div>
-        <span id="coordinates"></span>
-      </div>
-      <div id="scale"></div>
-    </div>
-    <aside id="inspector" hidden aria-label="Terrain settings">
-      <div class="row" id="survey-head">
-        <h2>God view</h2>
-        <button id="return" title="Return to flight (C)">
-          <svg viewBox="0 0 24 24"><path d="M20 12H4m6-6-6 6 6 6" /></svg>Flight <kbd>C</kbd>
-        </button>
-      </div>
-      <section>
-        <div class="row">
-          <label for="landscape">Explore</label>
-          <select id="landscape">
-            <option value="" disabled selected>Find landscape…</option>
-          </select>
-        </div>
-        <div class="row">
-          <h3>Camera</h3>
-          <button id="vertical">Top down</button><button id="recenter">Reset view</button>
-        </div>
-        <div class="row">
-          <label for="angle">Viewing angle</label><output id="angle-value" for="angle"></output>
-        </div>
-        <input type="range" min="5" max="90" value="37" id="angle" />
-        <div class="row">
-          <label for="bearing">Bearing</label><output id="bearing-value" for="bearing"></output>
-        </div>
-        <input type="range" min="-180" max="180" value="0" id="bearing" />
-        <p class="desktop">Drag to pan · Scroll to zoom<br />Right-drag or Shift-drag to orbit</p>
-        <p class="touch">Drag to pan · Pinch to zoom</p>
-      </section>
-      <section id="layers"></section>
-      <section>
-        <h3>Terrain</h3>
-        <div class="row">
-          <label for="blend">Erosion preview</label><output for="blend" id="blend-value"></output>
-        </div>
-        <input type="range" id="blend" value="100" min="0" max="100" />
-        <div class="row" id="compare">
-          <button id="raw">Before</button><button id="eroded">After</button>
-        </div>
-        <div id="generator"></div>
-        <p id="generation-note">Generating new terrain restarts your flight. The camera stays here.</p>
-      </section>
-    </aside>
-    <span id="fps" aria-label="Frames per second">0 FPS</span>
     <section id="crash" hidden role="alert">
       <h2>Flight ended</h2>
       <p id="reason"></p>
@@ -236,21 +150,17 @@
         <label for="forces">Force vectors <kbd>I</kbd></label>
         <input id="forces" type="checkbox" aria-keyshortcuts="I" />
       </div>
-      <div id="layer-slot">
-        <div id="layer-settings">
-          <div class="row">
-            <label for="overlay">Terrain overlay</label>
-            <select id="overlay">
-              <option>Off</option>
-            </select>
-          </div>
-          <div id="overlay-controls" hidden>
-            <div class="row">
-              <label for="opacity">Opacity</label><output id="opacity-value" for="opacity">85%</output>
-            </div>
-            <input id="opacity" type="range" min="0" max="100" step="1" value="85" />
-          </div>
+      <div class="row">
+        <label for="overlay">Terrain overlay</label>
+        <select id="overlay">
+          <option>Off</option>
+        </select>
+      </div>
+      <div id="overlay-controls" hidden>
+        <div class="row">
+          <label for="opacity">Opacity</label><output id="opacity-value" for="opacity">85%</output>
         </div>
+        <input id="opacity" type="range" min="0" max="100" step="1" value="85" />
       </div>
       <div class="row">
         <label for="start">Start flight</label>
@@ -260,6 +170,7 @@
           <option value="forest">Forest pass</option>
           <option value="desert">Desert mesas</option>
           <option value="grassland">Grasslands</option>
+          <option value="globe" id="custom-start" hidden>Map selection</option>
           <option value="approach">Landing practice</option>
         </select>
         <button id="fly">Fly</button>
@@ -285,30 +196,21 @@
           <output for="effects" id="effects-level">100%</output>
         </div>
       </section>
-      <div id="generation-slot">
-        <div id="generation-settings">
-          <div class="row">
-            <label for="seed">Terrain seed</label
-            ><input required id="seed" type="number" step="1" min="1" max="999999" />
-          </div>
-          <div class="row">
-            <label for="erosion">Hydraulic erosion</label><output id="rainfall" for="erosion"></output>
-          </div>
-          <input id="erosion" type="range" min="0" max="400000" step="10000" />
-          <label class="row" for="live"
-            >Play erosion during flight<input type="checkbox" id="live"
-          /></label>
-          <div class="actions">
-            <button id="random">Random seed</button><button id="apply">Generate terrain</button>
-          </div>
-        </div>
+      <div class="row">
+        <label for="seed">Terrain seed</label
+        ><input required id="seed" type="number" step="1" min="1" max="999999" />
+      </div>
+      <div class="row">
+        <label for="erosion">Hydraulic erosion</label><output id="rainfall" for="erosion"></output>
+      </div>
+      <input id="erosion" type="range" min="0" max="400000" step="10000" />
+      <div class="actions">
+        <button id="random">Random seed</button><button id="apply">Generate terrain</button>
       </div>
       <h3>Controls</h3>
       <dl>
-        <dt>Terrain map</dt>
+        <dt>3D map</dt>
         <dd>M</dd>
-        <dt>God view / flight</dt>
-        <dd>C</dd>
         <dt>Restart in another aircraft</dt>
         <dd>1 / 2 / 3</dd>
         <dt>Look around</dt>
@@ -329,16 +231,12 @@
         <dd>B · Num 0</dd>
         <dt>Landing gear (jets)</dt>
         <dd>G</dd>
-        <dt>Nearest airport approach</dt>
-        <dd>L</dd>
         <dt>Mute / unmute</dt>
         <dd>T</dd>
         <dt>Cycle cameras</dt>
         <dd>V</dd>
         <dt>Full screen</dt>
         <dd>F</dd>
-        <dt>Guided flight</dt>
-        <dd>P</dd>
         <dt>Toggle overlay</dt>
         <dd>O</dd>
         <dt>Previous / next overlay</dt>
@@ -360,53 +258,53 @@
         without banking. Look around with the mouse or right stick and release to recenter.
       </p>
       <p>Gamepad · Left stick to fly, bumpers for rudder, triggers for throttle.</p>
-      <p id="landing-help"></p>
       <button id="restart">Restart flight</button>
     </dialog>
-    <dialog id="terrain-map" aria-labelledby="map-title">
-      <canvas id="map-overview" hidden></canvas>
-      <div id="map-surface" tabindex="-1" aria-label="North-up terrain map. Drag to pan and scroll or pinch to zoom.">
-        <div id="map-airports"></div>
-        <div id="map-course">
-          <svg width="42" height="42" viewBox="0 0 64 64" aria-hidden="true">
-            <path d="M32 2L37 23L57 35V41L36 36L35 50L42 55V59L32 57L22 59V55L29 50L28 36L7 41V35L27 23Z"/>
-          </svg>
-        </div>
-        <div id="map-target"></div>
-        <div id="map-waypoint" hidden></div>
+    <dialog id="orbit" aria-label="3D map">
+      <canvas id="earth" tabindex="0" aria-label="Drag to pan, scroll or pinch to zoom, shift-drag to orbit. Tap a location to inspect it."></canvas>
+      <canvas id="earth-pins" aria-hidden="true"></canvas>
+      <div id="orbit-top">
+        <select id="geography" aria-label="Planet layer">
+          <option>Surface</option><option>Elevation</option><option>Plates</option>
+          <option>Crust</option><option>Uplift</option><option>Drainage</option>
+          <option>Bedrock</option><option>Erosion</option><option>Relief</option><option>Origins</option>
+          <option>Moisture</option>
+        </select>
+        <select id="destinations" aria-label="Explore the planet">
+          <option value="" selected disabled>Explore…</option>
+        </select>
+        <button id="orbit-fit">Globe</button>
+        <button id="orbit-tilt" aria-pressed="false" title="Toggle 3D terrain (T)">3D</button>
+        <span id="planet-seed"></span>
+        <button id="orbit-back" autofocus>Back <kbd>Esc</kbd></button>
       </div>
-      <div id="map-heading">
-        <h2 id="map-title">Terrain map</h2>
-        <span id="map-flight"></span>
-        <div class="map-actions">
-          <button id="map-nearest" title="Center on the airport nearest the map cursor">Nearest airport</button>
-          <button id="clear-waypoint" hidden>Clear waypoint</button>
-        </div>
-        <div id="map-status" role="status"></div>
-      </div>
-      <button id="close-map" title="Close map (M or Esc)" aria-keyshortcuts="M Escape" autofocus>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg>
-        Back to flight <kbd class="desktop">M</kbd>
-      </button>
-      <div id="map-tools">
-        <div id="map-north">N<svg viewBox="0 0 20 24" width="20" height="24" aria-hidden="true">
-          <path fill="white" d="M10 1L18 22L10 17L2 22Z"/><path fill="#92a4ae" d="M10 1L18 22L10 17Z"/>
-        </svg></div>
-        <button id="map-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
-        <button id="map-out" aria-label="Zoom out" title="Zoom out (-)">−</button>
-        <button id="map-center" aria-label="Center on aircraft" title="Center on aircraft (Home)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="1"/></svg>
+      <div id="orbit-tools">
+        <button id="orbit-ground" title="Eye level (G)" aria-label="Eye level"><svg viewBox="0 0 24 24"><path d="M2 19 9 5l4 7 3-4 6 11ZM5 13l4-1 3 2"/></svg></button>
+        <button id="orbit-in" aria-label="Zoom in">+</button>
+        <button id="orbit-out" aria-label="Zoom out">−</button>
+        <button id="orbit-airport" title="Nearest airport" aria-label="Nearest airport">
+          <svg viewBox="0 0 24 24"><path d="M8 3h8v18H8zM12 5v2m0 4v2m0 4v2"/></svg>
+        </button>
+        <button id="orbit-center" title="Center on aircraft" aria-label="Center on aircraft">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="1"/></svg>
         </button>
       </div>
-      <div id="map-info">
+      <div id="orbit-hint"></div>
+      <div id="orbit-info">
+        <div id="orbit-location"></div>
+        <div id="orbit-distance"></div>
+        <div id="orbit-legend"></div>
+        <details id="formation">
+          <summary>How this region formed</summary>
+          <div id="processes"></div>
+          <button id="downstream">Follow downstream ↓</button>
+        </details>
         <div class="map-actions">
-          <button id="set-waypoint" title="Drag the map to center a point or select an airport">Set waypoint</button>
-          <button id="map-approach" hidden>Practice landing <kbd class="desktop">L</kbd></button>
+          <button id="orbit-waypoint">Set waypoint</button>
+          <button id="clear-waypoint">Clear waypoint</button>
+          <button id="orbit-fly">Fly here</button>
         </div>
-        <strong id="map-place"></strong>
-        <div id="map-position"></div>
       </div>
-      <div id="map-scale"></div>
     </dialog>
     <div id="loading" role="status">
       <h2>Ridgeline</h2>

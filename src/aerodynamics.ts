@@ -217,7 +217,6 @@ function wing(f: Flight, q: number, separation: number, cruise: number) {
 }
 
 // Moment derivatives include the appropriate lever arm and rotational inertia.
-// The guide already has rate feedback and commands the surfaces directly.
 export function forces(
   f: Flight,
   q: number,

@@ -43,7 +43,7 @@ function value(i: number, j: number, seed: number) {
   return (k >>> 8) / 16777216 - 0.5
 }
 
-function lattice(u: number, v: number, seed: number) {
+export function lattice(u: number, v: number, seed: number) {
   const i = Math.floor(u),
     j = Math.floor(v)
   const s = (u - i) ** 2 * (3 - 2 * (u - i)),
@@ -81,9 +81,7 @@ export function relief(x: number, z: number, seed: number, bedrock: number) {
   return height
 }
 
-// Compute analytic derivatives alongside the displacement. The lighting
-// follows the same creases at every mesh resolution.
-export const reliefGLSL = `
+export const latticeGLSL = `
 uniform highp uint terrainSeed;
 highp uvec4 scramble(highp uvec4 k){
   k=(k^(k>>16u))*0x7feb352du;
@@ -92,7 +90,11 @@ highp uvec4 scramble(highp uvec4 k){
 highp uvec4 lattice(vec2 p){
   highp uvec2 i=uvec2(ivec2(floor(p)));
   return scramble(((i.x+uvec4(0,1,0,1))*0x9e3779b1u)^((i.y+uvec4(0,0,1,1))*0x85ebca77u)^terrainSeed);
-}
+}`
+
+// Compute analytic derivatives alongside the displacement. The lighting
+// follows the same creases at every mesh resolution.
+export const reliefGLSL = latticeGLSL + `
 vec3 octave(vec2 p,vec2 axis,float gain){
   mat2 basis=mat2(axis,-axis.y,axis.x);
   // Stretch the folded bands into long ribs with broken shoulders.

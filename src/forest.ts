@@ -1,4 +1,5 @@
-import { N, cell, clamp, hash, noise, size, wrap, tile, type Page, type World } from './terrain.ts'
+import { clamp, hash, noise, smooth } from './noise.ts'
+import { N, cell, size, wrap, tile, type Page, type World } from './terrain.ts'
 
 export const blockSize = cell * 16
 const blocks = size / blockSize
@@ -43,30 +44,29 @@ export function* plantRows(world: World, page: Page) {
         const px = (col + 0.08 + (loc & 65535) * (0.84 / 65536)) * cell * 0.5,
           pz = (row + 0.08 + (loc >>> 16) * (0.84 / 65536)) * cell * 0.5
 
-        // Local gaps and groves vary within the site's growth limit.
-        const meadow = noise(px, pz, 455, world.seed + 317)
-        const grove = noise(px, pz, 128, world.seed + 311)
-        const clump = noise(px, pz, 36, world.seed + 313)
-        const shelter = 1.18 * grove + 0.63 * clump
-        const cover =
-          clamp((wet - 0.405) * 3.65 + shelter + 0.53 * meadow) *
-          clamp(1.14 + 1.94 * meadow + 0.49 * clump - world.maps.flow[k] * 0.0016) *
-          growth
-        world.maps.treeChance[slot] = Math.round(cover * 255)
+        // Moist slopes close over. Local gaps matter most where forest
+        // gives way to grassland, or runoff scours a gully.
+        const closed = smooth(0.41, 0.64, wet) * growth
+        const stand = noise(px, pz, 185, world.seed + 311)
+        const gap = noise(px, pz, 42, world.seed + 313)
+        const variation = (0.82 * stand + 0.32 * gap) * (1 - 0.82 * closed)
+        const cover = growth * clamp(0.38 + 0.63 * closed + variation - 0.16 * maps.flow[k] / 255)
+        maps.treeChance[slot] = Math.round(cover * 255)
         const key = hash(col, row, world.seed + 247)
         if ((key & 65535) / 65536 >= cover) continue
 
         const trait = (key >>> 16) / 65536
-        const broad =
-          temp + 0.14 * grove + 0.075 * meadow + 0.19 * (trait - 0.5) - 0.07 * (1 - growth) > 0.49
-        const age = clamp(0.55 + 0.23 * cover + 0.36 * grove + 0.18 * clump + 0.59 * (trait - 0.5))
+        // Stands share a growing season and age, with mixed species at
+        // their margins. Cooler, exposed slopes favour conifers.
+        const broad = temp + 0.15 * stand + 0.09 * (wet - 0.5) + 0.25 * (trait - 0.5) - 0.09 * (1 - growth) > 0.49
+        const age = clamp(0.52 + 0.18 * cover + 0.42 * stand + 0.31 * gap + 0.74 * (trait - 0.5))
         const tropics = clamp((temp - 0.64) * 6) * clamp((wet - 0.46) * 4)
         const mature = 5 + (broad ? 17 + 6 * tropics : 23) * age * (0.33 + 0.67 * growth)
         // Mature groves have a second, younger layer. Keep it across the
         // same dry cell from the parent, with space between the trunks.
         const dx = (col + 0.5) * cell - 2 * px,
           dz = (row + 0.5) * cell - 2 * pz
-        const pair = cover > 0.74 && dx * dx + dz * dz > 28
+        const pair = cover > 0.74 && dx * dx + dz * dz > 50
         for (let sibling = 0; sibling < (pair ? treesPerCell : 1); sibling++) {
           const u = px + sibling * dx,
             v = pz + sibling * dz
