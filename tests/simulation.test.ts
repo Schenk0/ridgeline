@@ -1021,6 +1021,48 @@ test('the chase camera stays continuous through a full loop', () => {
   }
 })
 
+test('exterior cameras keep orbiting through repeated turns in either direction', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  f.y = 5000
+  for (const mode of ['chase', 'horizon', 'tail', 'cinematic'] as const) {
+    for (const direction of [-1, 1]) {
+      const camera = new FlightCamera()
+      camera.update(f, mode, 0, world, 0)
+      const start = vec3.clone(camera.forward)
+      const heading = () => Math.atan2(camera.forward[0], -camera.forward[2])
+      for (let i = 1; i <= 480; i++) {
+        const before = heading()
+        camera.look(direction * Math.PI / 120, 0)
+        camera.update(f, mode, i / 60, world, 0)
+        const step = direction * Math.sin(heading() - before)
+        assert.ok(step > 0 && step < 0.03, `${mode} frame ${i}`)
+      }
+      camera.update(f, mode, 9, world, 0)
+      assert.ok(vec3.angle(start, camera.forward) < 0.001, mode)
+      if (mode === 'cinematic') {
+        camera.update(f, mode, 10, world, 0)
+        assert.ok(vec3.angle(start, camera.forward) > 0.1, 'flybys resume')
+      } else {
+        for (let i = 541; i <= 660; i++) {
+          camera.update(f, mode, i / 60, world, 0)
+          assert.ok(vec3.angle(start, camera.forward) < 0.001, 'return skips completed turns')
+        }
+      }
+    }
+  }
+})
+
+test('pilot look still stops at half a turn in either direction', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  for (const direction of [-1, 1]) {
+    const camera = new FlightCamera()
+    camera.update(f, 'pilot', 0, world, 0)
+    camera.look(direction * 2 * Math.PI, 0)
+    camera.update(f, 'pilot', 1, world, 0)
+    assert.ok(vec3.dot(camera.forward, f.forward) < -0.99)
+  }
+})
+
 test('mouse look leaves the flight alone and eases back in each follow view', () => {
   const f = new Flight(world, 'valley', 'raptor')
   for (const mode of ['chase', 'horizon', 'tail', 'pilot'] as const) {

@@ -83,12 +83,14 @@ To start in the air, open **Flight settings**, choose **Bush plane** and **Alpin
 | Restart in a bush plane, SR-71 Blackbird, F-22 Raptor or B-2 Spirit | 1, 2, 3 or 4 |
 | 3D map | M |
 | Cycle through chase, horizon, tail, pilot and cinematic views | V |
-| Look around, zoom in chase, horizon and tail views | Move the mouse, scroll |
+| Orbit in any exterior view | Mouse or right stick |
+| Look around in pilot view | Mouse |
+| Zoom in chase, horizon and tail views | Scroll |
 | Toggle force vectors in external views | I |
 | Hide instruments, toggle sound | H, T |
 | Pause, restart | Space, R |
 
-Press **V** once from chase to enter **Horizon**. The camera follows your flight path through turns and climbs while the horizon stays level. Look around with the mouse or the right stick. Let go and the camera eases back behind the plane.
+Press **V** once from chase to enter **Horizon**. The camera follows your flight path through turns and climbs while the horizon stays level. You can circle the plane continuously in any exterior view. Let go to ease back behind the plane or resume automatic flybys in cinematic view.
 
 **Num** means the numeric keypad. Tap **Z** or **X** to set the throttle to 100% or 0% instantly. Engine power still takes time to respond. At 0% the engine goes quiet, but you can still hear wind and rolling tires while moving.
 
