@@ -7,9 +7,11 @@ export type Front = Point & {
   c: number
   s: number
   half: number
+  roll: number
   water: number
   access?: Junction
   shop?: Point & { height: number; tone: number }
+  terrace?: Point
   pier?: boolean
 }
 
@@ -132,7 +134,7 @@ export function waterfront(
       }
     }
     if (!gate) continue
-    const front: Front = { x, z, c, s, half, water }
+    const front: Front = { x, z, c, s, half, water, roll }
     endpoint(front, -1).push(front)
     endpoint(front, 1).push(front)
     adjacentBlocks.set(
@@ -192,6 +194,26 @@ export function waterfront(
   for (const front of served) {
     for (const sign of [-1, 1]) for (const next of endpoint(front, sign)) served.add(next)
     for (const b of adjacentBlocks.get(front)!) lots.add(b)
+  }
+  // Fit a second frontage facing the promenade where the mesh stops
+  // short of the water. Reserve it before cutting the terrain into pages.
+  for (const f of served) {
+    if (f.access || busy < 0.2) continue
+    for (const d of [51, 74, 97]) {
+      const p = { x: f.x - f.s * d, z: f.z + f.c * d }
+      if (blocked(p.x, p.z) || shops.some((q) => near(p, q, 22))) continue
+      if (adjacentBlocks.get(f)!.some((b) => near(p, b, 44))) break
+      if (frontsNearBank(p)) continue
+      const h = sample(p.x, p.z).h
+      if (h < f.water + 1.8 || h > f.water + 14) continue
+      f.terrace = p
+      shops.push(p)
+      break
+    }
+  }
+  function frontsNearBank(p: Point) {
+    for (const q of served) if (near(p, q, 38)) return true
+    return false
   }
   return { fronts: [...served], lots }
 }

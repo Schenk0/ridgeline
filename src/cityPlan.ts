@@ -569,7 +569,40 @@ export function lots(
     }
   }
 
-  if (house || mill || !placed.length) return
+  if (!placed.length || house) return
+  if (mill) {
+    // Face the storage rows along the sheds. Keep a truck aisle behind each
+    // loading door and leave the centre of the yard open for turning.
+    const sheds = placed.length
+    for (let i = 0; i < sheds; i++) {
+      const p = placed[i]
+      const n = hash(i, 41, b.key)
+      if (n % 3 === 0) continue
+      const tanks = (n & 3) === 0
+      for (const u of tanks ? [-6, 6] : [-8, -3, 2, 7]) {
+        const v = p.d + 14
+        const x = p.x + p.c * u - p.s * v,
+          z = p.z + p.s * u + p.c * v
+        const a = tanks ? 5 : 2,
+          d = tanks ? 5 : 6
+        const slot = { ...p, x, z, a, d }
+        if (!fits(x, z, a + 7, d + 7, p.c, p.s) || placed.some((l) => overlaps(l, slot, 0.9))) continue
+        const roll = hash(u, i, n)
+        placed.push(slot)
+        build(
+          x,
+          z,
+          a,
+          d,
+          p.c,
+          p.s,
+          tanks ? 14 + (n & 4) : 3 + (roll % 3) * 3,
+          tanks ? 4.75 : 4.25 + (roll & 3) / 100,
+        )
+      }
+    }
+    return
+  }
   // On large blocks, line the inside of a missing street edge with a
   // lower row facing the common court. Leave gaps at both ends for access.
   for (const [j, p] of corners.entries()) {

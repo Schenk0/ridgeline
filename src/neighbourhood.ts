@@ -10,7 +10,9 @@ export const lawn = 1,
   vegetables = 5,
   patio = 6,
   play = 7,
-  crossing = 8
+  crossing = 8,
+  loading = 9,
+  parking = 10
 // Small scenery shares the building renderer. Its styles follow the wharf pieces.
 export const hedge = 13,
   shed = 14,
@@ -20,12 +22,14 @@ export const hedge = 13,
   fountain = 18,
   parasol = 19,
   counter = 20,
-  chimney = 21
+  chimney = 21,
+  trailer = 22,
+  cab = 23
 
 function local(p: Plot, u: number, v: number) {
   return { x: p.x + p.c * u - p.s * v, z: p.z + p.s * u + p.c * v }
 }
-function corners(p: Plot) {
+export function corners(p: Plot) {
   return [local(p, -p.a, -p.d), local(p, p.a, -p.d), local(p, p.a, p.d), local(p, -p.a, p.d)]
 }
 
@@ -42,7 +46,8 @@ export function landscape(
   const { zone, key } = block,
     park = zone === 'Park',
     dense = zone !== 'Houses' && !park
-  if (zone === 'Industry' || zone === 'Hospital' || (!park && !homes.length)) return
+  const industry = zone === 'Industry'
+  if (!park && !industry && zone !== 'Waterfront' && !homes.length) return
   const reserved: Plot[] = [...homes]
   const fits = (p: Plot, gap = 1) =>
     corners(p).every((q) => contains(block, q.x, q.z)) &&
@@ -54,7 +59,7 @@ export function landscape(
     if (style >= stall && style < 18) detail({ ...q, a: a * 0.76, d: d * 0.72 }, 1.24, counter)
     if (style >= parasol && style < 20) detail({ ...q, a: 0.16, d: 0.16 }, h, counter)
   }
-  paint(block.corners, dense ? paving : lawn)
+  paint(block.corners, industry ? loading : dense ? paving : lawn)
   // Fit each garden to its own rear wall. Shorten it at a neighbour, a
   // street, or the inside of a corner before giving up the plot.
   for (const p of homes) {
@@ -132,12 +137,12 @@ export function landscape(
   }
   // The biggest clear sites get market stalls, a play court or a fountain.
   // Leave the central approach open on both sides.
-  if (!axis && dense) {
+  if (!axis && dense && homes.length) {
     // A paved courtyard can also be entered between corner buildings.
     const { c, s } = homes[0]
     axis = { x: block.x, z: block.z, c, s, a: 0, d: 0 }
   }
-  if (axis) {
+  if (axis && !industry && zone !== 'Hospital') {
     const type = (key >>> 5) % 7
     for (const size of [16, 12, 8, 5]) {
       const p = { ...axis, a: size, d: size * 0.78 }
@@ -192,6 +197,29 @@ export function landscape(
       if (dense) put(plot, 0, 0, 1.8, 1.8, 0.5, planter)
       if (park && u % 2) put(plot, 0, 2.1, 1.5, 0.4, 0.7, bench)
     }
+  }
+  if (industry) {
+    // Fit marked lorry bays around the perimeter, leaving a turning aisle
+    // on the inner side. The cab faces the yard, clear of the street.
+    for (const [j, p] of sides.entries()) {
+      const q = sides[(j + 1) % 4]
+      const length = Math.hypot(q.x - p.x, q.z - p.z)
+      const c = (q.x - p.x) / length,
+        s = (q.z - p.z) / length
+      for (let u = 19; u < length - 14; u += 13) {
+        const row = { x: p.x + c * u - s * 25, z: p.z + s * u + c * 25, c, s, a: 10, d: 9 }
+        if (!fits(row, 2)) continue
+        reserved.push(row)
+        paint(corners(row), parking)
+        for (const offset of [-7.5, -2.5, 2.5, 7.5]) {
+          const roll = hash(u + offset, j, key)
+          if (roll % 3 === 0) continue
+          put(row, offset, -2, 1.4, 5.5, 3.9, trailer + (roll & 3) / 4)
+          put(row, offset, 5.1, 1.35, 1.4, 3.2, cab + ((roll >> 2) & 3) / 4)
+        }
+      }
+    }
+    return
   }
   // Plant in the remaining pockets, away from walks, buildings and each other.
   for (let i = 0; i < (park ? 68 : dense ? 24 : 28); i++) {
