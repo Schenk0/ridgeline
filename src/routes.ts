@@ -72,7 +72,7 @@ export function connect(p: Planet, towns: Town[], arrival: Uint16Array) {
       for (let k = j; k !== -1; k = parent[k]) path.push(k)
       const opened = Math.max(towns[from].founded, towns[to].founded,
         sea ? (cost > 18.5 ? 155 : 115) : 0, ...path.map(cell => arrival[cell]))
-      const route = { from, to, path, sea, opened, rail: false, traffic: 0,
+      const route = { from, to, path, sea, opened, rail: 0, traffic: 0,
         cargo: [0, 0, 0, 0, 0, 0], net: [0, 0, 0, 0, 0, 0] }
       routes.push(route)
       links[from].push({ to, cost, route })

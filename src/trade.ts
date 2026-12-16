@@ -8,7 +8,7 @@ type Farm = { food: number, wild: number, wood: number }
 // route crosses a border, it is the producer and final buyer that trade.
 export function commerce(towns: Town[], links: Network, routes: Route[], farms: Farm[],
   mineral: Uint8Array, grade: Float32Array) {
-  const shipments: Shipment[] = []
+  let shipments: Shipment[]
   const n = towns.length
   const need = new Int32Array(n), deliveries = new Int32Array(n)
   const stocks = Array.from({ length: 6 }, () => new Int32Array(n))
@@ -48,11 +48,11 @@ export function commerce(towns: Town[], links: Network, routes: Route[], farms: 
       if (good >= 1 && good <= 3) towns[from].mine = good
       if (from !== buyer) {
         const legs: Route[] = []
-        if (year === generations) shipments.push({ from, to: buyer, good, volume, legs })
+        shipments.push({ from, to: buyer, good, volume, legs })
         towns[from].traffic += volume
         for (let j = from; j !== buyer; j = next[j]) {
           const road = onward[j]
-          if (year === generations) legs.push(road)
+          legs.push(road)
           road.cargo[good] += volume
           road.net[good] += road.from === j ? volume : -volume
           road.traffic += volume
@@ -66,7 +66,7 @@ export function commerce(towns: Town[], links: Network, routes: Route[], farms: 
 
   function exchange(g: number) {
     year = g
-    shipments.length = 0
+    shipments = []
     for (const route of routes) {
       route.cargo.fill(0)
       route.net.fill(0)
@@ -124,9 +124,10 @@ export function commerce(towns: Town[], links: Network, routes: Route[], farms: 
     }
     if (g >= industry && g < generations) {
       for (const a of links) for (const { cost, route } of a) {
-        if (!route.sea && route.traffic > 100 + cost * 2.5) route.rail = true
+        if (!route.sea && route.traffic > 100 + cost * 2.5) route.rail ||= g
       }
     }
+    return shipments
   }
-  return { exchange, shipments, need, deliveries }
+  return { exchange, need, deliveries }
 }

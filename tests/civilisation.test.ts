@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { civilisation, generations, sailing } from '../src/civilisation.ts'
+import { civilisation, generations, independence, industry, sailing, statehood } from '../src/civilisation.ts'
 import { generatePlanet } from '../src/geology.ts'
 import { migrate, resources } from '../src/migration.ts'
+import { countries, readSociety, trade } from '../src/societyMap.ts'
 import { sphere } from '../src/sphere.ts'
 
 const p = generatePlanet(458, sphere(80))
@@ -23,8 +24,10 @@ test('seeded origins lead to settlements with traceable cultural ancestry', () =
     assert.ok(p.height[t.cell] > 0 && !p.lakeDepth[t.cell])
     assert.ok(s.culture[t.cell] && s.arrival[t.cell] && s.arrival[t.cell] <= t.founded)
     assert.equal(t.history[0], 0)
-    assert.equal(t.history[generations / 10], t.population)
-    assert.ok(t.peak >= Math.max(...t.history))
+    assert.equal(t.history[generations], t.population)
+    assert.equal(t.history[t.founded - 1], 0)
+    assert.ok(t.history[t.founded] > 0)
+    assert.equal(t.peak, Math.max(...t.history))
     assert.equal(s.owner[t.cell], t.country)
     assert.equal(s.towns[s.countries[t.country].capital].country, t.country)
   }
@@ -92,4 +95,21 @@ test('shipments account for every freight load and international trade balances'
   const imports = s.countries.reduce((sum,c) => sum+c.imports, 0)
   assert.ok(imports > 0)
   assert.equal(imports, s.countries.reduce((sum,c) => sum+c.exports, 0))
+})
+
+test('scrubbing the map uses the borders and shipments of the selected generation', () => {
+  const town = s.towns.find(t => t.firstCountry !== t.country && t.founded < statehood)
+  assert.ok(town)
+  const owner = (g: number) => readSociety(p, countries, town.cell, g).values.find(([k]) => k === 'Country')?.[1]
+  assert.equal(owner(statehood - 1), undefined)
+  assert.equal(owner(independence - 1), s.countries[town.firstCountry].name)
+  assert.equal(owner(independence), s.countries[town.country].name)
+  assert.equal(s.economy[industry - 1].mines.size, 0)
+  assert.ok(s.economy[industry].mines.size > 0)
+  assert.equal(s.economy[generations].shipments, s.shipments)
+  const first = s.economy.findIndex(e => e.shipments.length)
+  const largest = s.economy[first].shipments.reduce((a,b) => a.volume > b.volume ? a : b)
+  const buyer = s.towns[largest.to].cell
+  assert.equal(readSociety(p, trade, buyer, first - 1).story, '')
+  assert.ok(readSociety(p, trade, buyer, first).story.includes(s.towns[largest.from].name))
 })

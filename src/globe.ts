@@ -3,7 +3,7 @@ import { landscape, regionalGLSL, type CloseView } from './landscape.ts'
 import { rockTypes, type Planet, type Vector } from './geology.ts'
 import { iceGLSL } from './ice.ts'
 import { lakeFields } from './riverSurface.ts'
-import { civilisation, generations } from './civilisation.ts'
+import { civilisation, generations, independence, statehood } from './civilisation.ts'
 import { societyKeys } from './societyMap.ts'
 import { radius } from './sphere.ts'
 
@@ -191,6 +191,14 @@ vec3 surface(float h, float wet, float lat, float grain) {
 }
 ${overlays}
 ${regionalGLSL}
+float territory(vec3 p){
+  vec4 data=texture(people,p);
+  if(data.y>generation)return 0.;
+  if(layer==14)return data.z;
+  vec4 market=texture(resources,p);
+  if(generation<${statehood}. || generation<market.w)return 0.;
+  return generation<${independence}.?market.z:data.x;
+}
 vec3 societyColor(vec3 p,float h,float lake){
   vec4 data=texture(people,p);
   vec3 land=vec3(.195,.242,.268);
@@ -198,11 +206,10 @@ vec3 societyColor(vec3 p,float h,float lake){
   vec3 c=land;
   vec4 oreData=texture(resources,p);
   if(layer==11 || layer==14){
-    float id=layer==11?data.x:data.z;
+    float id=territory(p);
+    vec2 next=vec2(territory(p+dFdx(p)),territory(p+dFdy(p)));
     if(id>0.){
       c=.57+.25*cos(id*2.399963+vec3(0.,2.0944,4.1888));
-      vec4 a=texture(people,p+dFdx(p)), b=texture(people,p+dFdy(p));
-      vec2 next=layer==11?vec2(a.x,b.x):vec2(a.z,b.z);
       if(next.x!=id || next.y!=id)c*=.54;
     }
   }else if(layer==13 && data.y>0. && data.y<=generation){
@@ -332,7 +339,7 @@ export function globe(canvas: HTMLCanvasElement) {
     const texture = gl.createTexture()
     gl.activeTexture(gl.TEXTURE0 + unit)
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture)
-    const filter = name === 'ids' || unit === 11 ? gl.NEAREST : gl.LINEAR
+    const filter = name === 'ids' || name === 'people' || name === 'resources' ? gl.NEAREST : gl.LINEAR
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, filter)
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, filter)
     gl.uniform1i(uniform(name), unit)
@@ -393,7 +400,7 @@ export function globe(canvas: HTMLCanvasElement) {
               data[k + 1] = world.glacial[i]
               data[k + 2] = world.weathering[i]
               data[k + 3] = world.erosion[i] - world.deposition[i]
-            } else if (unit === 11) {
+            } else if (unit === 11 || unit === 12) {
               // Shorelines interpolate through cell edges. Extend the nearest
               // land colour into the water ring to avoid dark square gaps.
               let j = i
@@ -403,13 +410,18 @@ export function globe(canvas: HTMLCanvasElement) {
                   if (height[n] > 0 && !world.lakeDepth[n]) { j = n; break }
                 }
               }
-              data[k] = society.owner[j]+1
-              data[k+1] = society.arrival[j]
-              data[k+2] = society.culture[j]
-              data[k+3] = society.mineral[i]
-            } else if (unit === 12) {
-              data[k] = society.grade[i]
-              data[k+1] = society.fertility[i]
+              if (unit === 11) {
+                data[k] = society.owner[j]+1
+                data[k+1] = society.arrival[j]
+                data[k+2] = society.culture[j]
+                data[k+3] = society.mineral[i]
+              } else {
+                const town = society.towns[society.market[j]]
+                data[k] = society.grade[i]
+                data[k+1] = society.fertility[i]
+                data[k+2] = town ? town.firstCountry + 1 : 0
+                data[k+3] = town?.founded ?? 0
+              }
             } else {
               data[k] = world.ancient[i]
               data[k + 1] = world.volcanism[i]

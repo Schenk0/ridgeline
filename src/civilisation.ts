@@ -5,6 +5,7 @@ import { connect, type Network } from './routes.ts'
 import { reachLength } from './sphere.ts'
 import { commerce } from './trade.ts'
 
+export const statehood = 160, independence = 190
 export const minerals = ['None', 'Iron ore', 'Coal', 'Copper']
 export const goods = ['Grain', 'Iron ore', 'Coal', 'Copper', 'Steel', 'Timber']
 export { generations, agriculture, sailing, industry }
@@ -17,11 +18,12 @@ export type Town = {
   capital: boolean
   port: boolean
   country: number
+  firstCountry: number
   industry: number
   traffic: number
   mine: number // working mineral ID, zero if none
   fort: boolean
-  history: number[] // residents at generations 0, 10, ... 200
+  history: Uint32Array // residents at the end of each generation
 }
 export type Country = {
   name: string
@@ -37,13 +39,15 @@ export type Route = {
   path: number[] // ordered grid cells
   traffic: number
   opened: number
-  rail: boolean
+  rail: number // generation of rail upgrade, zero for roads and sea lanes
   sea: boolean
   net: number[] // signed cargo from the first town to the second
   cargo: number[] // volume by goods index, both directions combined
 }
 export type Shipment = { from: number, to: number, good: number, volume: number, legs: Route[] }
+type Exchange = { shipments: Shipment[], mines: Set<number>, mills: Set<number> }
 export type Society = {
+  economy: Exchange[] // generations between exchanges share the last ledger
   towns: Town[]
   countries: Country[]
   routes: Route[]
@@ -100,7 +104,7 @@ function settlements(p: Planet, land: Land, people: People) {
     const founded = Math.max(miningCamp ? industry : 0, arrival[i] + Math.round(9 * (1 - habitat[i])))
     if (founded > generations) continue
     towns.push({ cell: i, name: name(i, culture[i]), population: 0, peak: 0, founded, capital: false,
-      port, country: -1, industry: 0, traffic: 0, mine: 0, fort: false, history: [] })
+      port, country: -1, firstCountry: -1, industry: 0, traffic: 0, mine: 0, fort: false, history: new Uint32Array(generations + 1) })
     const spacing = 5.3 + 4.7 * (1 - fertility[i]) - river[i]
     queue.length = 0
     queue.push(i)
@@ -161,6 +165,7 @@ function states(p: Planet, towns: Town[], links: Network, people: People) {
   }
   // Old forts mark the first frontier even if a colony later separates.
   for (const [i, t] of towns.entries()) {
+    t.firstCountry = t.country
     const border = links[i].some(e => towns[e.to].country !== t.country)
     t.fort = border && (t.port || p.relief[t.cell] > 380 || p.flow[t.cell] > 12) && t.founded < industry
   }
@@ -193,15 +198,25 @@ function simulate(p: Planet): Society {
     farms[a].wild += area * land.habitat[i] * 8
     farms[a].wood += area * p.moisture[i] ** 2 * (1 - fertility[i]) * 6
   }
-  const { exchange, shipments, need, deliveries } = commerce(towns, links, routes, farms, mineral, grade)
+  const { exchange, need, deliveries } = commerce(towns, links, routes, farms, mineral, grade)
+  const economy: Exchange[] = []
+  let ledger: Exchange = { shipments: [], mines: new Set(), mills: new Set() }
   let politics: ReturnType<typeof states> | undefined
   const growth = new Float64Array(towns.length), settlers = new Float64Array(towns.length)
   const farming = towns.map(t => Math.max(agriculture, t.founded) + Math.round(12 * (1 - fertility[t.cell])))
   const limits = new Float64Array(towns.length)
   for (let g = 0; g <= generations; g++) {
-    if (g === 160) politics = states(p, towns, links, people)
-    if (g === 190) politics?.independence()
-    if (g >= 80 && (g % 10 === 0 || g === industry)) exchange(g)
+    if (g === statehood) politics = states(p, towns, links, people)
+    if (g === independence) politics?.independence()
+    if (g >= 80 && (g % 10 === 0 || g === industry)) {
+      const shipments = exchange(g)
+      ledger = { shipments, mines: new Set(), mills: new Set() }
+      for (const t of towns) {
+        if (t.mine) ledger.mines.add(t.cell)
+        if (t.industry) ledger.mills.add(t.cell)
+      }
+    }
+    economy.push(ledger)
     // Each tick first computes capacity, then moves people, then commits
     // population changes. Iteration order cannot move someone twice.
     for (let i = 0; i < towns.length; i++) {
@@ -240,9 +255,10 @@ function simulate(p: Planet): Society {
       t.population = Math.round(t.population + growth[i] + settlers[i])
       t.peak = Math.max(t.peak, t.population)
       settlers[i] = 0
-      if (g % 10 === 0) t.history.push(t.population)
+      t.history[g] = t.population
     }
   }
+  const { shipments } = ledger
   const countries = politics!.countries
   const owner = Int32Array.from(market, a => a < 0 ? -1 : towns[a].country)
   for (const t of towns) {
@@ -257,5 +273,5 @@ function simulate(p: Planet): Society {
       countries[b].imports += volume
     }
   }
-  return { towns, routes, countries, shipments, fertility, mineral, grade, arrival, origins, culture, cultures, owner, market }
+  return { towns, routes, countries, shipments, economy, fertility, mineral, grade, arrival, origins, culture, cultures, owner, market }
 }

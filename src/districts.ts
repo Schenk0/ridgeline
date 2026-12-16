@@ -50,9 +50,9 @@ export function districts(atlas: Atlas, fields: Airport[]) {
       const i = route.path[k - 1], j = route.path[k]
       const key = Math.min(i, j) * grid.x.length + Math.max(i, j)
       const shared = segments.get(key)
-      if (shared) shared.rail ||= route.rail
+      if (shared) shared.rail ||= !!route.rail
       else {
-        const segment = { ...a, dx: b.x - a.x, dz: b.z - a.z, rail: route.rail }
+        const segment = { ...a, dx: b.x - a.x, dz: b.z - a.z, rail: !!route.rail }
         segments.set(key, segment)
         lines.push(segment)
       }

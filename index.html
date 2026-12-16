@@ -275,6 +275,7 @@
         </select>
         <button id="orbit-fit">Globe</button>
         <button id="orbit-tilt" aria-pressed="false" title="Toggle 3D terrain (T)">3D</button>
+        <button id="orbit-history" title="Trace migration from the first human origin">History</button>
         <span id="planet-seed"></span>
         <button id="orbit-back" autofocus>Back <kbd>Esc</kbd></button>
       </div>
@@ -290,6 +291,17 @@
         </button>
       </div>
       <div id="orbit-hint"></div>
+      <section id="history" hidden aria-label="Civilisation history">
+        <label for="generation"><span id="era"></span><output id="epoch" for="generation"></output></label>
+        <div class="row">
+          <button id="play" aria-label="Play history" title="Play history">
+            <svg viewBox="0 0 24 24"><path d="M6 4l13 8L6 20z"/></svg>
+          </button>
+          <input type="range" id="generation" aria-label="Generation" />
+          <button id="present">Today</button>
+        </div>
+        <div id="population"></div>
+      </section>
       <div id="orbit-info">
         <div id="orbit-location"></div>
         <div id="orbit-distance"></div>

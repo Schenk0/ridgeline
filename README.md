@@ -35,7 +35,9 @@ On seed **458**, open **M → Explore → Largest city**. Select **Trade** and e
 
 Try **Explore → Airport hub**. Center either strip and choose **Take off left** or **Take off right**. **Set waypoint** also remembers which runway you picked.
 
-In `dist/Planet.html`, choose **Civilisation → Migration** and press play. Drag the slider to see which islands people reached, then switch to **Cultures** to trace the ancestry of a settlement. The other layers show the final generation.
+Choose **M → History** to center the globe on the first human origin. Press play or drag the slider through 200 generations. Switch between **Migration**, **Cultures**, **Countries**, **Trade**, **Fertility** and **Minerals** to compare the same generation. **Today** returns to the final generation. **Aviation** and flight always use the present day.
+
+The same slider is available under **Civilisation** in `dist/Planet.html`.
 
 ## First flight
 

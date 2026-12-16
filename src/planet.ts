@@ -1,4 +1,4 @@
-import { generations } from './civilisation.ts'
+import { timeline } from './timeline.ts'
 import { aviation, countries, destinations, drawSociety, migration, readSociety, societyLayers } from './societyMap.ts'
 import { velocity } from './deformation.ts'
 import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills, dunes, volcano, ice } from './landmarks.ts'
@@ -21,11 +21,7 @@ const switches = document.getElementById('switches')!
 const society = document.getElementById('society')!
 const land = document.getElementById('land')!
 const people = document.getElementById('people')!
-const timeline = document.getElementById('history')!
-const generation = document.querySelector<HTMLInputElement>('#generation')!
-const play = document.getElementById('play')!
-generation.max = String(generations)
-generation.value = String(generations)
+const history = timeline(() => inspect(selected))
 const icons = [
   'M5 22V3l5 2 6-2 5 2v10l-5-2-6 2-5-2',
   'M4 8h16l-5-5m5 13H4l5 5',
@@ -41,29 +37,7 @@ societyLayers.forEach((name, i) => {
   society.append(button)
 })
 const buttons = [...document.querySelectorAll<HTMLButtonElement>('#layers button, #society button')]
-const epoch = () => layer === migration ? generation.valueAsNumber : generations
 let hitMarker: ReturnType<typeof drawSociety> | undefined
-let timer = 0
-
-function playback(active: boolean) {
-  clearInterval(timer)
-  const label = active ? 'Pause migration' : 'Play migration'
-  play.setAttribute('aria-label', label)
-  play.title = label
-  play.querySelector('path')!.setAttribute('d', active ? 'M8 5v14m8-14v14' : 'M6 4l13 8L6 20z')
-  timer = active ? window.setInterval(() => {
-    generation.stepUp()
-    if (epoch() === generations) playback(false)
-    inspect(selected)
-  }, 120) : 0
-}
-play.onclick = () => {
-  if (!timer && epoch() === generations) generation.value = '1'
-  playback(!timer)
-  inspect(selected)
-}
-generation.min = '1'
-generation.oninput = () => { playback(false); inspect(selected) }
 land.onclick = () => choose(0)
 people.onclick = () => choose(countries)
 const faults = document.querySelector<HTMLInputElement>('#faults')!
@@ -225,12 +199,12 @@ function inspect(i: number) {
   const step = before.checked ? Number(stage.value) : 0
   let values: string[][]
   let description = descriptions[layer]
+  const generation = history.show(layer)
   if (layer >= countries) {
-    const data = readSociety(world, layer, i, epoch())
+    const data = readSociety(world, layer, i, generation)
     name.textContent = data.title
     values = data.values
     if (data.story) description = data.story
-    document.getElementById('epoch')!.textContent = 'Gen ' + epoch() + ' / ' + generations
     location.textContent = i < 0 ? 'Planet overview'
       : degrees(Math.asin(y[i])) + (y[i] < 0 ? ' S' : ' N') + '  ·  '
       + degrees(Math.atan2(x[i], z[i])) + (x[i] < 0 ? ' W' : ' E')
@@ -323,7 +297,6 @@ function updateLayers() {
   people.setAttribute('aria-pressed', String(human))
   layers.hidden = switches.hidden = human
   society.hidden = !human
-  timeline.hidden = layer !== migration
   terrain.setAttribute('aria-pressed', String(in3D()))
   map.setAttribute('aria-pressed', String(!in3D()))
   buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === visibleLayer())))
@@ -349,7 +322,6 @@ function choose(i: number, boundaries?: boolean) {
     arrows.checked = overlays.arrows
   }
   if (boundaries !== undefined) faults.checked = boundaries
-  if (layer === migration && i !== migration) playback(false)
   layer = i
   before.checked = false
   updateLayers()
@@ -487,8 +459,9 @@ function draw(moving = false) {
   local = opacity > 0
   const point: Vector | undefined = selected < 0 ? undefined : picked ?? [world.grid.x[selected], world.grid.y[selected], world.grid.z[selected]]
   const human = layer >= countries
+  const generation = history.value
   renderer.draw({ frame, scale: scale * ratio, layer: visibleLayer(), displacement, moving, faults: !human && faults.checked,
-    generation: epoch(),
+    generation,
     stage: before.checked ? Number(stage.value) : 0, grid: !human && grid.checked },
     local ? { span, tilt, bearing, opacity, selected: picked } : undefined)
   scaleBar.hidden = camera.zoom < 2 || (!!tilt && span < 300)
@@ -507,7 +480,7 @@ function draw(moving = false) {
   }
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
   ctx.clearRect(0, 0, width, height)
-  hitMarker = human ? drawSociety(ctx, world, frame, scale, width, height, layer, selected, epoch()) : undefined
+  hitMarker = human ? drawSociety(ctx, world, frame, scale, width, height, layer, selected, generation) : undefined
   if (!human && !before.checked && (sediment.checked || layer === 5 || (layer === 0 && camera.zoom > 2 && opacity < 1))) {
     if (!sediment.checked && layer === 0) ctx.globalAlpha = 1 - opacity
     drawChannels(sediment.checked ? transport : streams, width, height)
@@ -685,10 +658,7 @@ features.onchange = () => {
     centerSelection()
     pitchOffset = heading = 0
     camera.zoom = zoomForSpan(human === migration ? 210000 : human === aviation ? 33000 : 115000)
-    if (human === migration) {
-      playback(false)
-      generation.value = String(generations)
-    }
+    history.reset()
     choose(human)
     features.value = ''
     canvas.focus({ preventScroll: true })
@@ -730,7 +700,7 @@ document.getElementById('fit')!.onclick = reset
 document.getElementById('in')!.onclick = () => zoom(1.3)
 document.getElementById('out')!.onclick = () => zoom(1 / 1.3)
 document.onkeydown = e => {
-  if (!world || e.target === seed || e.target === generation || ((e.target === stage || e.target === features) && e.key.startsWith('Arrow'))) return
+  if (!world || e.target === seed || e.target === history.slider || ((e.target === stage || e.target === features) && e.key.startsWith('Arrow'))) return
   const key = e.key
   if (e.altKey || e.ctrlKey || e.metaKey) return
   if (/^[0-9]$/.test(key)) choose(key === '0' ? 9 : Number(key) - 1)
@@ -754,7 +724,7 @@ document.onkeydown = e => {
 
 let pending = 0
 function generate(value: number) {
-  playback(false)
+  history.reset()
   const ticket = ++pending
   seed.value = String(value)
   status.textContent = 'Generating planet…'

@@ -1,5 +1,5 @@
 import { coordinates, course, direction, frameAt, radiusM } from './chart.ts'
-import { civilisation } from './civilisation.ts'
+import { civilisation, generations, statehood } from './civilisation.ts'
 import type { Planet } from './geology.ts'
 import { globe, layerKeys, orientation, unproject } from './globe.ts'
 import { landmarks, names } from './landmarks.ts'
@@ -8,7 +8,8 @@ import { closest, detailOpacity, orbitalSpan, pitchFor, rad, viewingAngles, zoom
 import { airfields } from './planetSites.ts'
 import { mainTributaries } from './riverSurface.ts'
 import { cellAt } from './sphere.ts'
-import { aviation, countries, destinations, drawSociety, readSociety, societyLayers } from './societyMap.ts'
+import { age, aviation, countries, destinations, drawSociety, migration, readSociety, societyLayers } from './societyMap.ts'
+import { timeline } from './timeline.ts'
 import { regionInfo, wheelZoom } from './map.ts'
 
 const el = (id: string) => document.getElementById(id)!
@@ -29,6 +30,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
   const canvas = document.querySelector<HTMLCanvasElement>('#earth')!
   const marks = document.querySelector<HTMLCanvasElement>('#earth-pins')!
   const ctx = marks.getContext('2d')!
+  const history = timeline(() => draw())
   const pointers = new Map<number, PointerEvent>()
   let renderer: ReturnType<typeof globe>
   let view: View
@@ -75,12 +77,26 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     }
     scale = Math.max(width, height) * radiusM / span
     const index = layer.selectedIndex
+    const generation = history.show(index)
+    if (!el('history').hidden) {
+      el('era').textContent = index === countries && generation < statehood
+        ? 'First states in gen ' + statehood : age(generation)
+      const { towns } = civilisation(planet)
+      let count = 0, population = 0
+      for (const t of towns) if (t.founded <= generation) {
+        count++
+        population += t.history[generation]
+      }
+      el('population').textContent = count === 0 ? 'No permanent settlements yet'
+        : count.toLocaleString('en-US') + (count === 1 ? ' settlement' : ' settlements') +
+          ' · ' + population.toLocaleString('en-US') + ' residents'
+    }
     const opacity = human() ? 0 : detailOpacity(span)
     const displacement = human() ? 0 : (1 - opacity) / radiusM
     const angles = viewingAngles(span, !human() && terrain, pitch, heading)
     tilt = angles.tilt
     bearing = angles.bearing
-    renderer.draw({ frame, scale: scale * ratio, layer: index, displacement,
+    renderer.draw({ frame, scale: scale * ratio, layer: index, displacement, generation,
       moving, grid: false, faults: index === 2, stage: 0 },
       opacity ? { span, tilt, bearing, opacity } : undefined)
 
@@ -92,7 +108,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     const { planet, aircraft, destination } = view
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
     ctx.clearRect(0, 0, width, height)
-    hitMarker = human() ? drawSociety(ctx, planet, frame, scale, width, height, layer.selectedIndex, cell) : undefined
+    hitMarker = human() ? drawSociety(ctx, planet, frame, scale, width, height, layer.selectedIndex, cell, history.value) : undefined
     ctx.translate(width / 2, height / 2)
     ctx.lineWidth = 2
     ctx.strokeStyle = '#09111a'
@@ -202,8 +218,9 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     const { distance, bearing: courseAngle } = course(frameAt(aircraft), 0, 0, focus)
     const degrees = (Math.round(courseAngle / rad) + 360) % 360
     const takeoff = runway?.parallel ? (secondary ? 'Take off right' : 'Take off left') : 'Take off'
-    el('orbit-fly').textContent = runway && runway.halfLength * 2 >= view.minRunway ? takeoff : 'Fly here'
-    const data = human() ? readSociety(view.planet, index, runway?.town ?? cell) : undefined
+    el('orbit-fly').textContent = runway && runway.halfLength * 2 >= view.minRunway ? takeoff
+      : history.value === generations ? 'Fly here' : 'Fly here today'
+    const data = human() ? readSociety(view.planet, index, runway?.town ?? cell, history.value) : undefined
     el('formation').querySelector('summary')!.textContent = data ? 'Local history and economy' : 'How this region formed'
     el('processes').textContent = data ? [data.story, ...data.values.map(row => row.join('  ·  '))].filter(Boolean).join('\n') : info.explanation
     el('downstream').hidden = !!data || view.planet.receiver[cell] < 0
@@ -318,6 +335,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     const site = Number(places.value)
     const target = Number(places.selectedOptions[0].dataset.layer)
     places.selectedIndex = 0
+    history.reset()
     if (target || human()) {
       layer.selectedIndex = target || 0
       changeLayer()
@@ -332,6 +350,16 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
   }
   el('orbit-in').onclick = () => zoom(.55)
   el('orbit-out').onclick = () => zoom(1/.55)
+  el('present').onclick = () => { history.reset(); draw() }
+  el('orbit-history').onclick = () => {
+    const origin = civilisation(view.planet).origins[0]
+    history.reset(1)
+    layer.selectedIndex = migration
+    pitch = heading = 0
+    if (origin !== undefined) visit(origin, fullSpan())
+    changeLayer()
+    history.slider.focus()
+  }
   el('orbit-fit').onclick = () => {
     terrain = true
     pitch = heading = 0
@@ -372,6 +400,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     cancelAnimationFrame(queued)
     clearTimeout(settle)
     queued = 0
+    history.pause()
     panel.close()
     pointers.clear()
     if (runway && (action === 'takeoff' || action === 'waypoint')) {
@@ -389,6 +418,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
   panel.onkeydown = (e) => {
     e.stopPropagation()
     if (e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.target === history.slider && (e.code.startsWith('Arrow') || e.code === 'Home' || e.code === 'End')) return
     if (e.target instanceof HTMLSelectElement && e.code.startsWith('Arrow')) return
     if (e.code === 'KeyM' || e.code === 'KeyC' || e.code === 'KeyN') {
       if (!e.repeat) close()
@@ -420,6 +450,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     open(next: View) {
       renderer ??= globe(canvas)
       if (view?.planet !== next.planet) {
+        history.reset()
         cell = -1
         const main = mainTributaries(next.planet)
         renderer.upload(next.planet, main)

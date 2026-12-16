@@ -115,6 +115,8 @@ At close range the shader interpolates heights at high precision before measurin
 
 ## From the first landings to a trading city
 
+![Migration map of seed 458 at generation 72, with newly reached land in yellow](migration.jpg)
+
 On seed 458, choose **Trading port**. People first reach Himeles in generation 66. A settlement appears a generation later and grows to about 3,100 residents by generation 140. Once industry arrives it imports iron ore and coal, makes steel and grows to more than 150,000 residents. Select **Trade** to see its largest shipment in gold. Select **Minerals** to compare working mines with deposits still in the ground.
 
 [Migration](../src/migration.ts) starts with a seeded draw of one to five origins where there is room. Water, fishing, warmth and gentle ground raise the odds. Migration travels faster down a valley than over a divide. A group can cross a dry plateau without founding a village. Short crossings under 10 km become possible in generation 85. The range increases to just under 50 km in generation 115 and to 230 km in generation 155. Islands can remain uninhabited. A large isolated branch can develop a related culture with its own sounds for place names.
@@ -125,7 +127,7 @@ On seed 458, choose **Trading port**. People first reach Himeles in generation 6
 
 [Airports](../src/planetSites.ts) compete for sites on the outskirts of towns, with demand from residents, government, ports and industry. The search stays on connected land in the same country and checks terrain on both approaches. A large hub can build a second runway if there is enough clear ground.
 
-The dates, speeds and economic weights are gameplay estimates. The simulation computes first arrivals and the eventual market catchments once, then advances town populations through 200 generations. The migration replay interpolates between population counts saved every ten generations. Flight uses the final snapshot. Traffic moves, but cargo stocks, politics and population stay fixed during a flight.
+The dates, speeds and economic weights are gameplay estimates. The simulation computes first arrivals and the eventual market catchments once, then advances town populations through 200 generations. Both maps keep exact settlement counts and populations for each generation. Freight and working mines reflect the latest trade round, held every ten generations from generation 80 and again when industry begins. The country map shows the first political boundaries from generation 160 and the independence changes from generation 190. Flight uses the final snapshot. Traffic moves, but cargo stocks, politics and population stay fixed during a flight.
 
 ## Flying on the planet
 

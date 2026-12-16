@@ -1,4 +1,4 @@
-import { agriculture, civilisation, generations, goods, industry, minerals, sailing, type Town, type Society } from './civilisation.ts'
+import { agriculture, civilisation, generations, goods, independence, industry, minerals, sailing, statehood, type Town, type Shipment } from './civilisation.ts'
 import type { Planet } from './geology.ts'
 import { airfields } from './planetSites.ts'
 import { cellAt, radius } from './sphere.ts'
@@ -17,14 +17,12 @@ export const societyKeys = [
 ]
 
 const count = (n: number) => Math.round(n).toLocaleString('en-US')
-function residents(town: Town, generation: number) {
-  if (generation === generations) return town.population
-  if (generation < town.founded) return 0
-  const i = Math.floor(generation / 10), t = generation / 10 - i
-  return Math.round(town.history[i] * (1 - t) + town.history[i+1] * t)
+function nation(town: Town | undefined, generation: number) {
+  if (!town || generation < statehood || generation < town.founded) return -1
+  return generation < independence ? town.firstCountry : town.country
 }
 
-function age(generation: number) {
+export function age(generation: number) {
   return generation < agriculture ? 'Foraging' : generation < sailing ? 'Farming'
     : generation < industry ? 'Sailing' : 'Industry'
 }
@@ -53,61 +51,75 @@ export function destinations(planet: Planet) {
   return group
 }
 
-function consignments(s: Society, town: number) {
-  return s.shipments.filter(v => v.from === town || v.to === town).sort((a,b) => b.volume - a.volume)
+function consignments(shipments: Shipment[], town: number) {
+  return shipments.filter(v => v.from === town || v.to === town).sort((a,b) => b.volume - a.volume)
 }
 
 export function readSociety(planet: Planet, layer: number, i: number, generation = generations) {
   const s = civilisation(planet)
   const values: string[][] = []
-  const past = layer === migration
-  const country = s.countries[s.owner[i]]
-  const field = i >= 0 && layer === aviation ? airfields(planet).find(a => cellAt(planet.grid.size, ...a.unit) === i) : undefined
-  const town = i >= 0 ? s.towns.find(t => t.cell === (field?.town ?? i)) : undefined
-  const route = i >= 0 && layer === trade && !town ? s.routes.find(r => r.path.includes(i)) : undefined
-  const culture = s.cultures[s.culture[i] - 1]
+  const tracing = layer === migration
+  const { shipments, mines, mills } = s.economy[generation]
+  const present = generation === generations
   const arrived = s.arrival[i] && s.arrival[i] <= generation
+  const market = s.towns[s.market[i]]
+  const owner = arrived ? nation(market, generation) : -1
+  const country = s.countries[owner]
+  const field = present && i >= 0 && layer === aviation ? airfields(planet).find(a => cellAt(planet.grid.size, ...a.unit) === i) : undefined
+  const town = i >= 0 ? s.towns.find(t => t.founded <= generation && t.cell === (field?.town ?? i)) : undefined
+  const route = i >= 0 && layer === trade && !town ? s.routes.find(r => r.opened <= generation && r.path.includes(i)) : undefined
+  const culture = arrived ? s.cultures[s.culture[i] - 1] : undefined
   const water = planet.ocean[i] || planet.lakeDepth[i]
   let title = country?.name ?? (water ? 'Water' : 'Unclaimed land')
   let story = ''
   if (i < 0) {
-    title = past ? age(generation) : 'Civilisation'
-    const population = s.towns.reduce((n,t) => n + residents(t, generation), 0)
+    title = tracing ? age(generation) : 'Civilisation'
+    const population = s.towns.reduce((n,t) => n + t.history[generation], 0)
     values.push(['Origins', String(s.origins.length)], ['Settlements', count(s.towns.filter(t => t.founded <= generation).length)],
       ['Town residents', count(population)])
-    if (!past) values.push(['Countries', count(s.countries.length)], ['Working mines', count(s.towns.filter(t => t.mine).length)],
-      ['Rail links', count(s.routes.filter(r => r.rail).length)], ['Airports', count(airfields(planet).length)])
-  } else if (past) {
+    if (!tracing) {
+      const nations = new Set(s.towns.map(t => nation(t, generation)))
+      nations.delete(-1)
+      values.push(['Countries', count(nations.size)], ['Working mines', count(mines.size)],
+        ['Rail links', count(s.routes.filter(r => r.rail && r.rail <= generation).length)])
+      if (present) values.push(['Airports', count(airfields(planet).length)])
+    }
+  } else if (tracing) {
     title = s.origins.includes(i) ? 'Human origin ' + (s.origins.indexOf(i)+1)
-      : town && town.founded <= generation ? town.name : water ? 'Water' : arrived ? 'Reached' : 'Unreached'
+      : town ? town.name : water ? 'Water' : arrived ? 'Reached' : 'Unreached'
     if (arrived) values.push(['First arrival', 'Gen ' + s.arrival[i]])
-    if (town && town.founded <= generation) {
-      values.push(['Founded', 'Gen ' + town.founded], ['Residents', count(residents(town, generation))])
+    if (town) {
+      values.push(['Founded', 'Gen ' + town.founded], ['Residents', count(town.history[generation])])
       if (generation === generations) values.push(['Peak', count(town.peak)])
     }
   } else if (route) {
-    title = route.sea ? 'Sea lane' : route.rail ? 'Railway' : 'Road'
+    title = route.sea ? 'Sea lane' : route.rail && route.rail <= generation ? 'Railway' : 'Road'
     values.push(['Connects', s.towns[route.from].name], ['With', s.towns[route.to].name])
-    route.cargo.forEach((v, k) => { if (v) values.push([goods[k], count(v)]) })
+    values.push(['Opened', 'Gen ' + route.opened])
+    const cargo = goods.map(() => 0)
+    for (const v of shipments) if (v.legs.includes(route)) cargo[v.good] += v.volume
+    cargo.forEach((v, k) => { if (v) values.push([goods[k], count(v)]) })
     story = 'Freight carried in both directions between ' + s.towns[route.from].name + ' and ' + s.towns[route.to].name + '.'
   } else if (!water) {
     if (town) {
       title = town.name
-      const role = [town.capital && 'Capital', town.port && 'Port', town.fort && 'Fort',
-        town.mine && minerals[town.mine] + ' mine', town.industry && 'Industry'].filter(Boolean).join(' · ')
-      values.push(['Country', country?.name ?? 'Independent'], ['Population', count(town.population)], ['Founded', 'Gen ' + town.founded])
-      if (town.peak > town.population) values.push(['Peak', count(town.peak)])
+      const role = [country && s.towns[country.capital] === town && 'Capital', town.port && 'Port',
+        town.fort && generation >= statehood && 'Fort', mines.has(i) && minerals[s.mineral[i]] + ' mine',
+        mills.has(i) && 'Industry'].filter(Boolean).join(' · ')
+      values.push(['Population', count(town.history[generation])], ['Founded', 'Gen ' + town.founded])
+      if (country) values.push(['Country', country.name])
+      if (present && town.peak > town.population) values.push(['Peak', count(town.peak)])
       if (role) values.push(['Sites', role])
-      const airport = field ?? airfields(planet).find(a => a.town === i)
+      const airport = field ?? (present && airfields(planet).find(a => a.town === i))
       if (field) story = field.name + ' serves ' + town.name + '. The population shown is for the town.'
       if (airport) values.push([airport.name, (airport.parallel ? '2 × ' : '') + count(airport.halfLength * 2) + ' m'])
       if (layer === trade) {
         const id = s.towns.indexOf(town)
-        const shipments = consignments(s, id)
-        for (const { from, to, good, volume } of shipments.slice(0, 4)) {
+        const orders = consignments(shipments, id)
+        for (const { from, to, good, volume } of orders.slice(0, 4)) {
           values.push([goods[good] + ' ' + count(volume), from === id ? '→ ' + s.towns[to].name : '← ' + s.towns[from].name])
         }
-        const top = shipments[0]
+        const top = orders[0]
         if (top) {
           const via = top.legs.length > 1 ? ' via ' + (top.legs.length - 1) + (top.legs.length === 2 ? ' stop' : ' stops') : ''
           story = 'Gold traces ' + goods[top.good].toLowerCase() + ' from ' + s.towns[top.from].name +
@@ -115,9 +127,12 @@ export function readSociety(planet: Planet, layer: number, i: number, generation
         }
       }
     } else {
-      if (country) values.push(['Capital', s.towns[country.capital].name], ['Population', count(country.population)],
-        ['Exports', count(country.exports)], ['Imports', count(country.imports)])
-      if (country && layer === countries) {
+      if (country) {
+        const population = s.towns.reduce((sum,t) => sum + (nation(t,generation) === owner ? t.history[generation] : 0), 0)
+        values.push(['Capital', s.towns[country.capital].name], ['Population', count(population)])
+        if (present) values.push(['Exports', count(country.exports)], ['Imports', count(country.imports)])
+      }
+      if (present && country && layer === countries) {
         const partner = new Map<number, number>()
         for (const shipment of s.shipments) {
           const a = s.towns[shipment.from].country, b = s.towns[shipment.to].country
@@ -127,12 +142,12 @@ export function readSociety(planet: Planet, layer: number, i: number, generation
         if (largest) story = s.countries[largest[0]].name + ' supplies ' +
           count(largest[1] * 100 / country.imports) + '% of ' + country.name + '’s imports by volume.'
       }
-      const market = s.towns[s.market[i]]
-      if (market) values.push(['Market', market.name])
+      if (market?.founded <= generation && arrived) values.push(['Market', market.name])
     }
     if (culture) {
       values.push(['Culture', culture.name])
       if (layer === cultures) {
+        if (!town) title = culture.name
         const parent = s.cultures[culture.parent - 1]
         values.push(['Origin', 'Gen ' + culture.born], ['Parent', parent?.name ?? 'Founder'])
       }
@@ -163,11 +178,13 @@ export function drawSociety(ctx: CanvasRenderingContext2D, planet: Planet, frame
 
   if (layer === trade || (layer === countries && span < 210)) {
     const active = s.towns.findIndex(t => t.cell === selected)
-    const shipment = active >= 0 && layer === trade ? consignments(s, active)[0] : undefined
-    const inspected = active < 0 && layer === trade ? s.routes.find(r => r.path.includes(selected)) : undefined
+    const shipment = active >= 0 && layer === trade ? consignments(s.economy[generation].shipments, active)[0] : undefined
+    const inspected = active < 0 && layer === trade ? s.routes.find(r => r.opened <= generation && r.path.includes(selected)) : undefined
     const paths = [new Path2D(), new Path2D(), new Path2D(), new Path2D()]
     for (const link of s.routes) {
-      const { from, to, path, rail, sea } = link
+      if (link.opened > generation) continue
+      const { from, to, path, sea } = link
+      const rail = link.rail && link.rail <= generation
       const connected = shipment ? shipment.legs.includes(link) : active === from || active === to || inspected === link
       if (span > 450 && !connected && !(rail || sea)) continue
       const route = paths[connected ? 3 : sea ? 2 : rail ? 1 : 0]
@@ -215,7 +232,7 @@ export function drawSociety(ctx: CanvasRenderingContext2D, planet: Planet, frame
     ctx.strokeText(name, x, v+4)
     ctx.fillText(name, x, v+4)
   }
-  if (layer === aviation) {
+  if (layer === aviation && generation === generations) {
     const airports = airfields(planet)
     for (const a of airports) {
       const dot = (k: number) => a.unit[0]*frame[k] + a.unit[1]*frame[k+1] + a.unit[2]*frame[k+2]
@@ -248,7 +265,7 @@ export function drawSociety(ctx: CanvasRenderingContext2D, planet: Planet, frame
   if (layer === migration || layer === cultures) {
     const origins = layer === migration ? s.origins : s.cultures.map(c => c.cell)
     origins.forEach((i,j) => {
-      if (dot(i,6) <= .04 || (layer === cultures && span > 450 && s.cultures[j].parent)) return
+      if (s.arrival[i] > generation || dot(i,6) <= .04 || (layer === cultures && span > 450 && s.cultures[j].parent)) return
       marker(i, dot(i,0)*scale, -dot(i,3)*scale,
         layer === migration ? 'Origin ' + (j+1) : s.cultures[j].name, 4.5, '#ffca44')
     })
@@ -258,17 +275,25 @@ export function drawSociety(ctx: CanvasRenderingContext2D, planet: Planet, frame
     if (dot(t.cell,6) <= .04 || generation < t.founded) continue
     const u = dot(t.cell,0)*scale, v = -dot(t.cell,3)*scale
     if (Math.abs(u) > width/2 || Math.abs(v) > height/2) continue
-    const pop = residents(t, generation)
-    const capital = layer === countries && t.capital
-    if (layer === resources && !t.mine) continue
+    const pop = t.history[generation]
+    const country = layer === countries && t.capital ? s.countries[nation(t, generation)] : undefined
+    const capital = country && s.towns[country.capital] === t
+    if (layer === resources && !s.economy[generation].mines.has(t.cell)) continue
     if (layer === aviation && (span > 120 || pop < 10000)) continue
-    if (t.cell !== selected && !capital && layer !== resources && pop < Math.max(0, span-95)*100) continue
-    visible.push({ t, u, v, capital, pop, priority: t.cell === selected ? Infinity : capital ? pop+1e6 : pop })
+    if (t.cell !== selected && !capital && layer !== resources && pop < Math.max(0, span-95)*100) {
+      // Keep growing market towns visible from orbit without a screen of labels.
+      if ((layer === migration || layer === trade || layer === countries) && pop >= span) {
+        ctx.fillStyle = '#ffffffbe'
+        ctx.fillRect(u-1, v-1, 2, 2)
+      }
+      continue
+    }
+    visible.push({ t, u, v, capital, country, pop, priority: t.cell === selected ? Infinity : capital ? pop+1e6 : pop })
   }
   visible.sort((a,b) => b.priority - a.priority)
-  for (const { t, u, v, capital, pop } of visible) {
+  for (const { t, u, v, capital, country, pop } of visible) {
     const label = span < 185 || capital || t.cell === selected || pop > span*280
-    const name = span > 400 && capital ? s.countries[t.country].name : t.name
+    const name = span > 400 && capital && country ? country.name : t.name
     marker(t.cell, u, v, label ? name : '', capital ? 4 : Math.min(3.8, 1.4 + Math.sqrt(pop/23000)),
       capital ? '#ffca44' : (layer === trade || layer === countries) && t.port ? '#7df4ef' : '#fff')
   }
