@@ -1061,7 +1061,11 @@ void main(){
     float wing=max(abs(shadow.x)-5.65,abs(shadow.y+.18)-.83+.115*smoothstep(4.,5.65,abs(shadow.x)));
     float body=max(abs(shadow.x)-.56+.4*smoothstep(.72,4.,shadow.y),abs(shadow.y-.65)-3.22);
     float tail=max(abs(shadow.x)-1.61,abs(shadow.y-4.)-.5);
-    if(jet>1.){
+    if(jet==3.){
+      float aft=x<4.?8.05-.65*x:x<6.8?2.85+.65*x:x<13.1?11.69-.65*x:
+        x<22.2?.65*x-5.34:23.52-.65*x;
+      wing=body=tail=max(.655*x-10.6-z,z-aft);
+    }else if(jet>1.){
       float sweep=1.87*x-5.22;
       float flare=6.14-.027*pow(max(0.,6.15-z),2.);
       float shoulder=max(max(x-flare,4.27-x),.54-z);
@@ -1396,7 +1400,103 @@ vec3 blackbirdPaint(vec3 base,vec3 q,float aa){
   base+=ribs*(.014+.022*cos(73.*x));
   return outer?base:mix(base,red,band(field,.029,aa));
 }
+float stripe(vec2 p,vec2 a,vec2 b){
+  vec2 v=b-a;
+  return length(p-a-v*clamp(dot(p-a,v)/dot(v,v),0.,1.));
+}
+vec3 spiritPaint(vec3 base,vec3 q,float aa){
+  float x=abs(q.x),y=q.y,z=q.z;
+  if(base.r<.1 || y< -1.2)return base;
+  vec2 p=vec2(x,z);
+  float lead=z+10.6-.655*x;
+  float aft=x<13.1?11.69-.65*x:.65*x-5.34;
+  float seam=abs(lead-.77);
+  if(x>7.2 && x<22.2){
+    seam=min(seam,abs(aft-z-1.4));
+    if(z>aft-1.4)seam=min(seam,min(abs(x-13.1),abs(x-17.1)));
+    base*=1.-.12*smoothstep(-aa,aa,z-aft+1.4);
+  }
+  base*=.98+.017*sin(2.4*x+z)*cos(3.*z-.5*x);
+  base*=.88+.12*smoothstep(.72,.8,lead);
+  base*=1.-.52*band(seam,.022,aa);
+  if(y<0.){
+    float doors=min(abs(box(p-vec2(3.95,1.56),vec2(.71,1.27))),
+      abs(box(p+vec2(0.,5.55),vec2(.46,1.25))));
+    return base*(1.-.45*band(doors,.019,aa));
+  }
+  vec3 ink=vec3(.69,.694,.675);
+  // Soot-dark troughs converge at the two notches.
+  float u=abs(x-4.);
+  float trough=max(u-1.38,3.54-.55*u-z);
+  if(trough<aa){
+    float lining=band(u-.70,.46,aa)*(1.-.85*band(u-.7,.04,aa));
+    vec3 metal=vec3(.056,.05,.054)+lining*vec3(.18,.139,.11)*smoothstep(3.3,6.6,z);
+    base=mix(metal,base,smoothstep(-aa,aa,trough));
+  }
+  // Walk boundaries wrap around the intake lip.
+  float hatch=abs(box(p-vec2(4.,-.33),vec2(1.09,.22)));
+  hatch=min(hatch,abs(box(p-vec2(.54,-5.95),vec2(.39,.46))));
+  if(z< -3.4){
+    float nose=min(stripe(p,vec2(3.2,-4.95),vec2(3.2,-5.78)),
+      stripe(p,vec2(3.2,-5.78),vec2(4.04,-6.33)));
+    nose=min(nose,stripe(p,vec2(4.04,-6.33),vec2(7.78,-3.88)));
+    nose=min(nose,stripe(p,vec2(3.2,-4.95),vec2(5.28,-4.95)));
+    nose=min(nose,stripe(p,vec2(5.28,-4.95),vec2(5.73,-4.64)));
+    hatch=min(hatch,nose);
+    base*=1.-.4*band(max(x-.55,-9.76-z)+.06,.08,aa)*band(z+9.62,.13,aa);
+  }
+  base=mix(base,ink,.47*band(hatch,.021,aa));
+  if(x>5.4){
+    // Double walkway outlines follow both sweeps and turn at the clipped tip.
+    float walk=min(stripe(p,vec2(5.88,5.08),vec2(12.88,.5)),
+      stripe(p,vec2(12.88,.5),vec2(21.94,6.43)));
+    walk=min(walk,stripe(p,vec2(21.94,6.43),vec2(22.84,5.05)));
+    walk=min(walk,stripe(p,vec2(5.88,5.08),vec2(5.88,2.1)));
+    walk=min(walk,stripe(p,vec2(5.88,2.1),vec2(7.7,.93)));
+    walk=min(walk,stripe(p,vec2(7.7,.93),vec2(7.7,-2.62)));
+    walk=min(walk,stripe(p,vec2(7.7,-2.62),vec2(8.43,-3.73)));
+    float mark=abs(walk-.21);
+    mark=min(mark,abs(box(p-vec2(6.41,-.59),vec2(.64,.2))));
+    base=mix(base,ink,.52*band(mark,.025,aa));
+    if(q.x<0.)base=mix(base,ink,roundel((p-vec2(18.14,3.05))/.31,aa/.31));
+    float light=length(p-vec2(23.2,6.47));
+    base*=1.-.8*band(light,.14,aa);
+    return mix(base,vec3(1.,.73,.39),band(light,.065,aa));
+  }
+  // Small side stencils on the crown.
+  vec2 t=vec2(sign(q.x)*(z-.53),x-1.17);
+  float code=min(abs(box(t+vec2(.14,0.),vec2(.096,.14)))-.027,
+    min(abs(abs(t.x)-.425)-.032,max(abs(t.x-.14+.53*t.y)-.035,t.x-.28)));
+  code=min(code,box(t-vec2(.14,-.138),vec2(.117,.028)));
+  base=mix(base,ink,1.-smoothstep(-aa,aa,max(code,abs(t.y)-.17)));
+  float triangle=max(abs(x-1.02)+.58*(z+6.65),-6.87-z);
+  base=mix(base,vec3(.68,.095,.043),band(triangle,.031,aa));
+  return base;
+}
+// The two seats have mirrored panels. Project world up into the display
+// so the horizon stays level through banks, including inverted flight.
+vec3 spiritDisplay(vec3 q){
+  float x=abs(q.x-.53)-.53;
+  vec2 p=vec2((abs(x)-.23)/.1225,(q.y+.45)/.0995);
+  vec3 mint=vec3(.39,.92,.79),dark=vec3(.017,.046,.054);
+  if(x>0.){
+    p.x*=sign(q.x-.53);
+    float horizon=dot(p,vec2(model[0].y,model[1].y))-2.3*model[2].y;
+    vec3 screen=mix(vec3(.12,.092,.057),vec3(.037,.16,.22),smoothstep(-.02,.02,horizon));
+    screen=mix(screen,mint,band(horizon,.012,.02));
+    float bars=max(abs(mod(horizon+.25,.5)-.25),abs(p.x)-.24);
+    screen=mix(screen,mint,.7*band(max(bars,0.),.011,.016));
+    return mix(screen,vec3(1.,.72,.24),band(max(abs(p.y),abs(abs(p.x)-.38)-.2),.026,.018));
+  }
+  float lane=abs(mod(p.x+.8,.4)-.2);
+  if(abs(p.x)>.8 || abs(p.y)>.78)return dark;
+  if(lane>.108)return mix(dark,mint,.5*band(mod(p.y+.1,.2)-.1,.008,.014));
+  float level=p.y+.78-1.56*power;
+  vec3 fill=mix(mint*.6,vec3(.058,.12,.13),smoothstep(-.02,.02,level));
+  return mix(fill,mint,band(level,.023,.016));
+}
 vec3 livery(vec3 base){
+  if(jet<0.)return base;
   float x=abs(local.x),y=local.y,z=local.z;
   float aa=clamp(.5*length(fwidth(local)),.002,.1);
   if(jet==0.){
@@ -1411,6 +1511,7 @@ vec3 livery(vec3 base){
     return base;
   }
   if(jet==1.)return raptorPaint(base,local,aa);
+  if(jet==3.)return spiritPaint(base,local,aa);
   return blackbirdPaint(base,local,aa);
 }
 void main(){
@@ -1423,7 +1524,8 @@ void main(){
   vec3 lit=surface*(.60+.19*normal.y+vec3(.53,.48,.43)*k);
   float highlight=max(0.,dot(reflected,sun));
   vec3 sky=mix(vec3(.085,.105,.135),vec3(.49,.65,.82),smoothstep(-.24,.42,reflected.y));
-  if(glass>0.){
+  if(jet<0. && glass>0.)lit=spiritDisplay(local);
+  else if(glass>0.){
     lit=c*(.55+.33*k)+sky*(.36+.5*rim);
     lit+=vec3(.34,.32,.28)*exp(-abs(reflected.y)*16.);
     if(jet>1.)lit+=sky*.17;
@@ -1447,7 +1549,21 @@ void main(){
       lit+=vec3(.224,.211,.193)*pow(sheen,12.);
       lit+=vec3(.064,.073,.089)*smoothstep(.21,.93,reflected.y);
     }
+    if(jet==3. && c.r<.2)lit*=.48+.52*smoothstep(.04,.18,surface.r);
     if(c.r>1.3)lit=mix(vec3(.64,.225,.07),c,smoothstep(.15,.88,power));
+  }
+  if(jet==3. && local.y>.8 && local.z< -6.){
+    // Wrap the two front panes around the nose and rake the side posts.
+    float x=abs(local.x),z=local.z,y=local.y;
+    float post=z+7.37+.5*(y-1.3);
+    float front=max(max(.064-x,post+.069),z+7.72-.26*x*x);
+    float side=max(max(.069-post,z+6.33-.22*(y-1.3)),1.29-.18*(y-1.3)-x);
+    float window=max(min(front,side),1.01+.045*x-y);
+    float aa=max(.002,.5*fwidth(window));
+    lit=mix(lit,vec3(.41,.44,.47),1.-smoothstep(.055-aa,.055+aa,window));
+    vec3 pane=vec3(.018,.029,.045)+sky*(.16+.42*rim);
+    pane+=vec3(.24,.23,.21)*exp(-abs(reflected.y)*13.)+pow(highlight,145.);
+    lit=mix(lit,pane,1.-smoothstep(-aa,aa,window));
   }
   color=vec4(lit,1.);
 }`
@@ -1807,6 +1923,10 @@ void main(){
   vec3 start=fast?vec3(4.27*side,.326,11.52):vec3(.933*side,.061,7.36);
   float len=.55+2.6*power+(fast?7.4:4.7)*smoothstep(.53,1.04,power);
   vec3 size=vec3(fast?vec2(1.05):vec2(.88,.52),len);
+  if(jet==3.){
+    start=vec3(4.*side,.65,3.43);
+    size=vec3(1.82,1.12,3.+8.*power);
+  }
   camera=(transpose(mat3(model))*(eye-model[3].xyz)-start)/size;
   gl_Position=vp*model*vec4(start+local*size,1.);
 }`
@@ -1816,6 +1936,8 @@ export const exhaustFrag =
 in vec3 local;
 flat in vec3 camera;
 flat in float side;
+uniform sampler2D behind;
+uniform vec2 viewport;
 out vec4 color;
 void main(){
   if(!gl_FrontFacing)discard;
@@ -1825,6 +1947,24 @@ void main(){
   vec3 wall=mix(vec3(-1.,-1.,0.),vec3(1.),step(vec3(0.),ray));
   vec3 dist=abs(wall-local)/max(abs(ray),vec3(.00001));
   float path=min(dist.x,min(dist.y,dist.z));
+  if(jet==3.){
+    // Refract the rendered wing and landscape through the hot air. Each
+    // pair of streams merges and fades as it moves away from the outlets.
+    vec2 shift=vec2(0.);
+    for(int i=0;i<8;i++){
+      vec3 p=local+ray*path*((float(i)+.5)/8.);
+      float t=p.z;
+      vec2 d=vec2(abs(p.x)-.36,p.y-.19*t);
+      float plume=length(d/vec2(.34+.37*t,.22+.62*t));
+      float phase=31.*t-9.*time+4.*side;
+      vec2 eddy=sin(p.xy*15.+phase+sin(p.yx*9.-phase*.53));
+      shift+=eddy*(1.-smoothstep(.2,1.,plume))*(1.-smoothstep(.1,1.,t))*smoothstep(0.,.065,t);
+    }
+    vec2 offset=shift*path*power*clamp(viewport.y*.0035,1.3,4.);
+    vec2 pixel=clamp(gl_FragCoord.xy+offset,vec2(.5),viewport-.5);
+    color=texture(behind,pixel/vec2(textureSize(behind,0)));
+    return;
+  }
   const int samples=20;
   vec3 stepRay=ray*(path/float(samples));
   vec3 pos=local+.5*stepRay;

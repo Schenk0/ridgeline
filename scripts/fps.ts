@@ -20,7 +20,7 @@ const { values } = parseArgs({
 })
 if (values.help) {
   console.log(`Run a guided Alpine valley flight in Chromium. Setup: pnpm exec playwright install chromium --no-shell
-pnpm fps [--aircraft cub|raptor|blackbird] [--seed 458] [--viewport 1280x720]
+pnpm fps [--aircraft cub|raptor|blackbird|spirit] [--seed 458] [--viewport 1280x720]
          [--warmup 5] [--duration 20] [--headed] [--software] [--html path]
 Times are in seconds. Pass --html to measure a saved benchmark build instead of rebuilding.`)
   process.exit()

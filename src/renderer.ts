@@ -298,6 +298,8 @@ export function renderer(gl: WebGL2RenderingContext) {
           lo[j] = Math.min(lo[j], mesh[i + j])
           hi[j] = Math.max(hi[j], mesh[i + j])
         }
+    // Include the Spirit's full heat trail in the high-resolution viewport.
+    if (kind === 'spirit') hi[2] = 14.5
     // A canted fin sweeps upward at full rudder (about 0.13 m on the Blackbird).
     hi[1] += 0.2
     const corners = Array.from({ length: 8 }, (_, i) =>
@@ -334,10 +336,12 @@ export function renderer(gl: WebGL2RenderingContext) {
       drawCockpit: geometry(new Float32Array(cockpit(kind)), 3),
     }
   }
+  const jetId = { cub: 0, raptor: 1, blackbird: 2, spirit: 3 }
   const planes = {
     cub: airframe('cub'),
     raptor: airframe('raptor'),
     blackbird: airframe('blackbird'),
+    spirit: airframe('spirit'),
   }
   // Share the two hexagonal rings and cap across all faces of a rock.
   const rockMesh = gl.createVertexArray()
@@ -669,7 +673,10 @@ export function renderer(gl: WebGL2RenderingContext) {
   // MSAA resolve requires matching source and destination rectangles.
   const resolved = gl.createFramebuffer()
   gl.bindFramebuffer(gl.FRAMEBUFFER, resolved)
-  const resolvedColor = buffer(gl.COLOR_ATTACHMENT0)
+  // The Spirit reads this image back in its heat-distortion pass.
+  attachment(17, gl.COLOR_ATTACHMENT0, gl.LINEAR)
+  gl.useProgram(exhaust.p)
+  gl.uniform1i(gl.getUniformLocation(exhaust.p, 'behind'), 17)
   let capacityX = 0,
     capacityY = 0
   const mvp = mat4.create(),
@@ -687,6 +694,10 @@ export function renderer(gl: WebGL2RenderingContext) {
     vp = mat4.create()
   const inverse = mat4.create(),
     model = mat4.create()
+  // Enclose both heat volumes at full power, in airframe coordinates.
+  const wake = Array.from({ length: 8 }, (_, i) =>
+    vec3.fromValues(i & 1 ? 5.82 : -5.82, i & 2 ? 1.77 : -0.47, i & 4 ? 14.43 : 3.43),
+  )
   function aircraftBounds(corners: vec3[]) {
     const width = gl.drawingBufferWidth,
       height = gl.drawingBufferHeight
@@ -725,8 +736,8 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.RGBA8, capacityX, capacityY)
       gl.bindRenderbuffer(gl.RENDERBUFFER, detailDepth)
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.DEPTH_COMPONENT24, capacityX, capacityY)
-      gl.bindRenderbuffer(gl.RENDERBUFFER, resolvedColor)
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, capacityX, capacityY)
+      gl.activeTexture(gl.TEXTURE0 + 17)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, capacityX, capacityY, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     }
     gl.enable(gl.SCISSOR_TEST)
     gl.scissor(0, 0, dx, dy)
@@ -736,11 +747,10 @@ export function renderer(gl: WebGL2RenderingContext) {
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.depthFunc(gl.LEQUAL)
   }
-  function resolveAircraft({ dx, dy }: ScreenRect) {
+  function resolveAircraft(x0: number, y0: number, x1: number, y1: number) {
     gl.disable(gl.SCISSOR_TEST)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolved)
-    gl.blitFramebuffer(0, 0, dx, dy, 0, 0, dx, dy, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
+    gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, gl.COLOR_BUFFER_BIT, gl.NEAREST)
   }
   let rw = 0,
     rh = 0
@@ -952,7 +962,7 @@ export function renderer(gl: WebGL2RenderingContext) {
     ) {
       const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight
       const speed = Math.min(1, f.speed / f.profile.top)
-      const jet = f.kind !== 'cub'
+      const jet = jetId[f.kind]
       const fov = Math.max(0.94 + speed * (jet ? 0.32 : 0.12), 2 * Math.atan(0.65 / aspect))
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
       const crash = f.impact
@@ -1004,7 +1014,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniform1i(program.shadows, 5)
         if (program.fields) gl.uniform4fv(program.fields, fields)
         gl.uniform1f(program.power, f.power)
-        gl.uniform1f(program.jet, jet ? (f.kind === 'raptor' ? 1 : 1.55) : 0)
+        gl.uniform1f(program.jet, jet)
         const center = crash ?? f
         gl.uniform4f(program.aircraftPos, center.x, center.y, center.z, f.heading)
       }
@@ -1100,12 +1110,14 @@ export function renderer(gl: WebGL2RenderingContext) {
         height = gl.drawingBufferHeight
       function effects() {
         if (jet && !crash) {
-          use(exhaust)
-          gl.uniformMatrix4fv(exhaust.model, false, model)
           gl.enable(gl.BLEND)
-          gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
           gl.depthMask(false)
-          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, 2)
+          if (f.kind !== 'spirit') {
+            use(exhaust)
+            gl.uniformMatrix4fv(exhaust.model, false, model)
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE)
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, 2)
+          }
           if (trails.count > 1) {
             use(vapor)
             gl.uniform4fv(trailPoints, trails.points, 0, trails.count * 12)
@@ -1157,7 +1169,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.clear(gl.DEPTH_BUFFER_BIT)
         model[12] = model[13] = model[14] = 0
         gl.uniformMatrix4fv(plane.model, false, model)
-        gl.uniform1f(plane.jet, 0)
+        gl.uniform1f(plane.jet, f.kind === 'spirit' ? -1 : 0)
         aircraft.drawCockpit()
       }
       if (crash || mode === 'pilot') {
@@ -1171,7 +1183,19 @@ export function renderer(gl: WebGL2RenderingContext) {
       aircraft.draw(f)
 
       effects()
-      resolveAircraft(rect)
+      resolveAircraft(0, 0, rect.dx, rect.dy)
+      if (f.kind === 'spirit' && f.power > 0.01) {
+        // Keep the original depth test so the wing hides the far wake.
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, detail)
+        use(exhaust)
+        gl.uniformMatrix4fv(exhaust.model, false, model)
+        gl.uniform2f(exhaust.viewport, rect.dx, rect.dy)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, 2)
+        // Only pixels inside the projected wake changed since the first resolve.
+        const area = aircraftBounds(wake)
+        resolveAircraft(area.x0 - rect.x0, area.y0 - rect.y0, area.x1 - rect.x0, area.y1 - rect.y0)
+      }
+      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
       // Trails can extend beyond the airframe.
       gl.bindFramebuffer(gl.FRAMEBUFFER, scenery)
       gl.viewport(0, 0, w, h)

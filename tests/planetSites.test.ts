@@ -191,7 +191,7 @@ test('all aircraft can take off and land on the graded planetary runway', () => 
   const site = world.airports.nearest(0, 0)
   const power = { ...input, throttle: 1 }
   const rotate = { ...power, pitch: 1 }
-  for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+  for (const kind of ['cub', 'raptor', 'blackbird', 'spirit'] as const) {
     const f = new Flight(world, 'runway', kind)
     for (let i = 0; i < 30 * 120 && f.status === 'landed'; i++)
       f.advance(world, 1 / 120, f.speed < f.takeoffSpeed ? power : rotate)

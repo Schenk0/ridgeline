@@ -13,6 +13,7 @@ import { frozenWater, sample, surface, type World } from './terrain.ts'
 export const wheels = {
   cub: { main: 0.84, halfTrack: 1.11, third: -4.39 },
   raptor: { main: -2.45, halfTrack: 1.04, third: 5.5 },
+  spirit: { main: -1.65, halfTrack: 3.95, third: 6.1 },
   blackbird: { main: -2.45, halfTrack: 1.46, third: 8 },
 }
 
@@ -46,6 +47,13 @@ const hull = {
     ['Wing', -3, 6.79, -0.18],
     ['Tail', -9, 2.82, -0.05],
     ['Fin', -5.3, 3.07, 3.43],
+  ],
+  spirit: [
+    ['Nose', 10.6, 0, 0],
+    ['Belly', 0, 0, -1.14],
+    ['Wing', -6.6, 26.2, 0],
+    ['Wing', -9.2, 22.2, -0.04],
+    ['Tail', -8.05, 0, -0.1],
   ],
   blackbird: [
     ['Nose', 17.32, 0, -0.06],
@@ -210,7 +218,8 @@ export function groundReaction(
     turn += ahead * lateralForce - right * forward
   }
   return {
-    pitch: pitch / (profile.span * 0.28) ** 2,
+    // The flying wing is much shorter than its span. Use a pitch radius similar to the Raptor.
+    pitch: pitch / (f.kind === 'spirit' ? 4.2 : profile.span * 0.28) ** 2,
     roll: roll / (profile.span * 0.2) ** 2,
     yaw: turn / (profile.span * 0.32) ** 2,
   }

@@ -92,6 +92,48 @@ export const profiles = {
     chase: 41,
     gear: 2.1,
   },
+  spirit: {
+    name: 'B-2 Spirit',
+    mass: 112000,
+    area: 470,
+    span: 52.4,
+    cruise: 205,
+    top: 295,
+    stall: 54,
+    rotation: 69,
+    approach: 73,
+    thrust: 438000,
+    propPower: 0,
+    ramGain: 0,
+    incidence: 0.022,
+    critical: 0.32,
+    parasite: 0.018,
+    induced: 0.065,
+    brake: 0.11,
+    approachPitchSpeed: 0.16,
+    pitchSpeed: 0.38,
+    pitchResponse: 4.2,
+    pitchRelease: 3.6,
+    cruiseLift: 1,
+    pathResponse: 3.8,
+    tailTravel: 8,
+    rollSpeed: 0.94,
+    rollTravel: 1.65,
+    rollResponse: 5.2,
+    yawPower: 0.8,
+    yawResponse: 3.2,
+    yawStability: 10,
+    sideResponse: 1,
+    pitchPressure: 30,
+    pitchMoment: 0.6,
+    pitchDamping: 38,
+    rollDamping: 1.2,
+    rollMoment: 0.15,
+    yawMoment: 0.26,
+    travel: 1.9,
+    chase: 57,
+    gear: 2.85,
+  },
   raptor: {
     name: 'F-22 Raptor',
     mass: 26300,
@@ -187,15 +229,20 @@ export function trim(p: Profile, q: number, path: number, gear: number, speed: n
   return { alpha, thrust }
 }
 
+// Elevons share the same travel between pitch and roll.
+const elevons = (kind: Kind) => kind === 'blackbird' || kind === 'spirit'
+
 // Positive deflection raises a trailing edge or moves a rudder to the right.
-// The Blackbird shares its trailing edges between pitch and roll.
-export function deflections(kind: Kind, elevator: number, aileron = 0, rudder = 0) {
-  const combined = kind === 'blackbird'
+export function deflections(kind: Kind, elevator: number, aileron = 0, rudder = 0, brake = false) {
+  const combined = elevons(kind)
   return {
     left: clamp((combined ? elevator : 0) - aileron, -0.5, 0.5),
     right: clamp((combined ? elevator : 0) + aileron, -0.5, 0.5),
     elevator,
     rudder,
+    // On the Spirit, yaw opens one side or eases the opposite brake.
+    leftBrake: brake ? 0.54 - Math.max(0, rudder) : Math.max(0, -rudder),
+    rightBrake: brake ? 0.54 - Math.max(0, -rudder) : Math.max(0, rudder),
   }
 }
 
@@ -273,9 +320,9 @@ export function forces(
     rudder = mix(rudder, clamp(yawDemand / 0.29, -0.48, 0.48), assist)
   }
 
-  const surfaces = deflections(kind, elevator, aileron, rudder)
+  const surfaces = deflections(kind, elevator, aileron, rudder, stick.brake)
   const { left, right } = surfaces
-  const tail = kind === 'blackbird' ? (left + right) / 2 : elevator
+  const tail = elevons(kind) ? (left + right) / 2 : elevator
   const coefficient = wing(f, q, separation, cruise)
   const flow = 1 - 0.68 * separation
   const drag =

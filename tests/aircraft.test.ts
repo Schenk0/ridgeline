@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { mat3, vec3 } from 'gl-matrix'
 import { aircraft, cockpit } from '../src/aircraft.ts'
 
-for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+for (const kind of ['cub', 'raptor', 'blackbird', 'spirit'] as const) {
   test(`${kind} encloses the pilot below and behind while leaving the windshield clear`, () => {
     const mesh = new Float32Array(cockpit(kind))
     // The eye is at the origin. A ray hits a triangle if its direction is a
@@ -25,6 +25,11 @@ for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
       })
     }
     assert.ok(!blocked([0, 0, -1]))
+    if (kind === 'spirit') {
+      // The pilot looks past the center post through either windshield.
+      assert.ok(blocked([0.49, 0, -1]))
+      assert.ok(!blocked([1, 0, -1]))
+    }
     assert.ok(blocked([0, -1, 0]))
     for (let i = 0; i < 36; i++) {
       const yaw = (i * Math.PI) / 18

@@ -386,14 +386,14 @@ test('at zero airspeed and idle the aircraft falls freely even with full back pr
 })
 
 test('parked controls move the surfaces without moving the airframe', () => {
-  for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
+  for (const kind of ['cub', 'blackbird', 'raptor', 'spirit'] as const) {
     const f = new Flight(world, 'runway', kind)
     const { pitch, y, heading } = f
     for (const sign of [1, -1]) {
       fly(f, 1, { pitch: sign, yaw: sign })
       const { left, right, elevator, rudder } = f.surfaces
       assert.ok(rudder * sign > 0)
-      if (kind === 'blackbird') assert.ok(left * sign > 0 && right === left)
+      if (kind === 'blackbird' || kind === 'spirit') assert.ok(left * sign > 0 && right === left)
       else assert.ok(elevator * sign > 0)
       assert.ok(Math.abs(f.pitch - pitch) < 1e-6 && Math.abs(f.y - y) < 1e-6)
       assert.ok(Math.abs(f.heading - heading) < 1e-6)
@@ -403,7 +403,17 @@ test('parked controls move the surfaces without moving the airframe', () => {
   }
 })
 
-test('Blackbird runway starts skip short strips without moving the other aircraft', () => {
+test('Spirit yaw opens one split panel and braking opens both', () => {
+  const f = new Flight(world, 'runway', 'spirit')
+  fly(f, 1, { yaw: -1 })
+  assert.ok(f.surfaces.leftBrake > 0 && f.surfaces.rightBrake === 0)
+  fly(f, 1, { brake: true })
+  assert.ok(f.surfaces.leftBrake > 0 && f.surfaces.leftBrake === f.surfaces.rightBrake)
+  fly(f, 1, { brake: true, yaw: 1 })
+  assert.ok(f.surfaces.rightBrake > f.surfaces.leftBrake)
+})
+
+test('Blackbird and Spirit runway starts skip short strips', () => {
   const field = createWorld(10)
   const start = (kind: Kind) => {
     const { x, z } = departure(field, 'runway', kind)
@@ -413,12 +423,14 @@ test('Blackbird runway starts skip short strips without moving the other aircraf
   assert.equal(nearest.halfLength * 2, 1200)
   assert.equal(start('cub'), nearest)
   assert.equal(start('raptor'), nearest)
-  const jet = start('blackbird')
-  assert.ok(jet && jet.halfLength * 2 >= 1600)
+  for (const kind of ['blackbird', 'spirit'] as const) {
+    const jet = start(kind)
+    assert.ok(jet && jet.halfLength * 2 >= 1600)
+  }
 })
 
 test('runway starts stay parked with the wheels locked until a manual takeoff', () => {
-  for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+  for (const kind of ['cub', 'raptor', 'blackbird', 'spirit'] as const) {
     const f = new Flight(world, 'runway', kind)
     const home = localPoint(strip, f.x + f.originX, f.z + f.originZ)
     assert.ok(Math.abs(home.across) < 0.01 && home.aft > 0 && home.aft < strip.halfLength)
@@ -781,7 +793,7 @@ test('rolling through inverted and upright costs altitude without back pressure'
 })
 
 test('a roll leaves the earlier wingtip positions behind and loads the rising wing', () => {
-  for (const kind of ['raptor', 'blackbird'] as const) {
+  for (const kind of ['raptor', 'blackbird', 'spirit'] as const) {
     const f = new Flight(world, 'valley', kind)
     const trails = new WingtipTrails()
     fly(f, 0.4, { bank: 1 })
@@ -835,7 +847,7 @@ test('a flyby tracks the aircraft from one fixed point across an origin wrap, th
 })
 
 test('wheel contact leaves chase framing unchanged and tail view stays in line', () => {
-  for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+  for (const kind of ['cub', 'raptor', 'blackbird', 'spirit'] as const) {
     const f = new Flight(world, 'runway', kind)
     const camera = new FlightCamera()
     const offset = (time: number) => {
@@ -853,7 +865,7 @@ test('wheel contact leaves chase framing unchanged and tail view stays in line',
     f.y += 100
     const airborne = offset(2)
     const angle = Math.atan2(vec3.dot(airborne, f.up), -vec3.dot(airborne, f.forward))
-    assert.ok(Math.abs((angle * 180) / Math.PI - 9) < 0.01)
+    assert.ok(Math.abs((angle * 180) / Math.PI - (kind === 'spirit' ? 14 : 9)) < 0.01)
     assert.ok(vec3.dot(vec3.normalize(airborne, airborne), camera.forward) < -0.99999)
     camera.update(f, 'tail', 2, world, 0)
     const tail = vec3.subtract(vec3.create(), camera.eye, [f.x, f.y, f.z])
@@ -863,7 +875,7 @@ test('wheel contact leaves chase framing unchanged and tail view stays in line',
 })
 
 test('pulling up off the runway keeps the aircraft centered without zooming in', () => {
-  for (const kind of ['cub', 'raptor', 'blackbird'] as const) {
+  for (const kind of ['cub', 'raptor', 'blackbird', 'spirit'] as const) {
     const f = new Flight(world, 'runway', kind)
     const camera = new FlightCamera()
     const power = { ...input, throttle: 1 }
@@ -1035,8 +1047,8 @@ test('mouse look leaves the flight alone and eases back in each follow view', ()
     assert.ok(vec3.distance(eye, camera.eye) < 0.01)
   }
 })
-test('both jets can touch down and brake on the practice strip', () => {
-  for (const kind of ['blackbird', 'raptor'] as const) {
+test('jets can touch down and brake on the practice strip', () => {
+  for (const kind of ['blackbird', 'raptor', 'spirit'] as const) {
     const f = new Flight(world, 'approach', kind)
     fly(f, 8)
     assert.equal(f.status, 'landed')
