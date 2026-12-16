@@ -66,7 +66,7 @@ export function drawForces(canvas: HTMLCanvasElement, f: Flight, vp: mat4) {
     if (projected < 1e-5) continue
     const ax = dx / projected,
       ay = dy / projected
-    // Keep downward arrows above the brake button during rollout.
+    // Leave room for the flight instruments below downward arrows during rollout.
     const bottom = height - (f.status === 'landed' ? (height < 500 ? 110 : 150) : 40)
     const room = ay > 0 ? Math.max(20, (bottom - y) / ay) : Infinity
     const length = Math.min(room, size * clamp(Math.sqrt(force / gravity), 0.23, 1.45))

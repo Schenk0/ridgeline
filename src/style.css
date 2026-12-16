@@ -604,24 +604,6 @@ progress {
   }
 }
 
-#brake {
-  position: absolute;
-  bottom: 0;
-  right: calc(var(--map-size) + 10px);
-  padding: 8px;
-  min-height: 36px;
-  color: #161616;
-  background: var(--sun);
-  text-shadow: none;
-  font-weight: 600;
-  touch-action: none;
-}
-@media (max-width: 600px) {
-  #brake { bottom: 140px; }
-}
-#brake:active {
-  background: #ffdf92;
-}
 #overlay {
   width: 57%;
   min-width: 0;
