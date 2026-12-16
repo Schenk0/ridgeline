@@ -21,6 +21,8 @@ Open the local URL printed by Vite. To fly offline, run `pnpm build` and open **
 
 Press **M** or click the globe or minimap to pause flight. The map opens above your aircraft. Choose **Globe** to see the whole planet. Drag to rotate, click a location to center it and scroll or pinch to zoom. Double-click to descend. The camera tilts as you get closer. Right-drag to orbit, press **T** to switch between overhead and 3D, or press **G** to look around at eye level. **Home** returns to the aircraft. **Esc** resumes flight. The old **C** and **N** shortcuts open the same map.
 
+The **Surface** map shows present-day towns, roads and airports as soon as it opens. Select a dot or its name to centre the map. Zoom in to see streets, buildings, hospitals and harbours. Try **Explore → Largest city** for an overhead street map, then press **T** to see the skyline.
+
 The game opens on seed **458**. Use **Flight settings → Random seed → Generate terrain** for a new globe. Each planet has a radius of 320 km and a circumference of about 2,011 km. Mountains retain their full heights.
 
 Try **M → Explore → Frozen lake → Fly here** to practice an ice landing. Pale blue ice supports the wheels with reduced steering and braking grip. Dark open water between floes still ends the flight.

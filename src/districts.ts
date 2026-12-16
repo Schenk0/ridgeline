@@ -20,7 +20,7 @@ import { planetSample } from './planetTerrain.ts'
 import { civilisation, townRadius } from './civilisation.ts'
 import { clamp, hash, mix, noise, smooth, tau } from './noise.ts'
 import { cell, ground, N, pageIndex, tile, type Page, type World } from './terrain.ts'
-import { roads, separation, type Point } from './roads.ts'
+import { roads, separation, type Point, type Line } from './roads.ts'
 
 const farmRadius = 60
 
@@ -69,7 +69,10 @@ function nearest<T extends Holding>(plots: T[], x: number, z: number) {
   return { plot, margin }
 }
 
-export function districts(atlas: Atlas, fields: Airport[]) {
+// The Surface map can survey a remote region without allocating flight
+// textures or changing the terrain pages under the paused aircraft.
+export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number) {
+  const range = mapRange ?? 62000
   const { planet, frame } = atlas
   const { grid, seed } = planet
   const { towns, fertility, routes } = civilisation(planet)
@@ -100,12 +103,17 @@ export function districts(atlas: Atlas, fields: Airport[]) {
       extent: radius + 6500 * Math.sqrt(harvest),
     }
   })
-  const { lines, line, access, finish, nearby } = roads(atlas, fields)
+  const { lines, line, access, finish, nearby } = roads(atlas, fields, mapRange)
   const drives: { from: Point; city: (typeof places)[number] }[] = []
   const terminals: [Point, Point][] = []
   for (const a of fields) {
     const city = places.find((p) => p.town.cell === a.town)
-    if (!city || Math.hypot(city.x - a.x, city.z - a.z) > 50000) continue
+    if (
+      !city ||
+      Math.hypot(city.x - a.x, city.z - a.z) > 50000 ||
+      (mapRange && Math.hypot(a.x, a.z) > range + 6000)
+    )
+      continue
     // Meet the terminal from its landside, skirting either runway end if needed.
     const { across, aft } = localPoint(a, city.x, city.z)
     const drive = (u: number, v: number) => ({
@@ -150,7 +158,7 @@ export function districts(atlas: Atlas, fields: Airport[]) {
   }
   for (const p of places) {
     const { town } = p
-    if (Math.hypot(p.x, p.z) > 64000) continue
+    if (Math.hypot(p.x, p.z) > range + 2000) continue
     if (town.port) {
       coast: for (let k = 0; k < 4; k++) {
         const neighbor = grid.neighbors[8 * town.cell + k]
@@ -329,7 +337,7 @@ export function districts(atlas: Atlas, fields: Airport[]) {
   }
   // Reserve the works first. Fit every town in the chart against the
   // same surveys before replacing regional approaches with street entries.
-  const local = places.filter((p) => Math.hypot(p.x, p.z) < 62000)
+  const local = places.filter((p) => Math.hypot(p.x, p.z) < range)
   const plans = new Map<number, ReturnType<typeof cityPlan>>()
   for (const p of local) {
     const reach = 1.5 * p.radius + 320
@@ -378,7 +386,7 @@ export function districts(atlas: Atlas, fields: Airport[]) {
     }
   }
   for (const { start, end, key } of verges) {
-    if (Math.hypot(start.x, start.z) > 52000) continue
+    if (mapRange || Math.hypot(start.x, start.z) > 52000) continue
     const length = Math.hypot(end.x - start.x, end.z - start.z)
     const side = key & 2 ? 1 : -1
     const c = (side * (end.x - start.x)) / length,
@@ -425,8 +433,6 @@ export function districts(atlas: Atlas, fields: Airport[]) {
     const u = dx * b.c + dz * b.s
     return u > -b.yard - 50 && u < 305 && Math.abs(dz * b.c - dx * b.s) < b.quay + 45
   }
-  // Four layers share one integer sampler: fields, roads, pad references and pads.
-  const pixels = new Uint32Array(16 * N * N)
   return {
     works,
     places,
@@ -436,6 +442,16 @@ export function districts(atlas: Atlas, fields: Airport[]) {
     nearby,
     paths,
     channels,
+  }
+}
+
+export function districts(atlas: Atlas, fields: Airport[]) {
+  const plan = districtPlan(atlas, fields)
+  // Four layers share one integer sampler: fields, roads, pad references and pads.
+  const pixels = new Uint32Array(16 * N * N)
+  return {
+    ...plan,
+    chart: { frame: atlas.frame, plan },
     // Keep nearest street coordinates separate from the filtered land cover.
     // The local axes can change abruptly between neighboring villages.
     pixels,
@@ -454,13 +470,31 @@ export function districts(atlas: Atlas, fields: Airport[]) {
   }
 }
 
-function reserved(airport: Airport | undefined, x: number, z: number) {
+export function reserved(airport: Airport | undefined, x: number, z: number) {
   if (!airport) return false
   const { across, aft } = localPoint(airport, x, z)
   return (
     fieldMargin(airport, across, aft) < 46 ||
     (across > -205 && across < (airport.parallel ?? 0) + 205 && Math.abs(aft) < airport.halfLength + 1900)
   )
+}
+
+// Keep the cartographic footprints and the flight lots out of the same rights of way.
+export function onPromenade(fronts: Front[], x: number, z: number) {
+  return fronts.some(
+    (f) =>
+      (x - f.x) ** 2 + (z - f.z) ** 2 < 48 ** 2 ||
+      (f.terrace && (x - f.terrace.x) ** 2 + (z - f.terrace.z) ** 2 < 28 ** 2),
+  )
+}
+
+export function onStreet(streets: Line[], x: number, z: number, a: number, b: number, c: number, s: number) {
+  return streets.some((l) => {
+    const length = Math.hypot(l.dx, l.dz)
+    const edge = (a * Math.abs(l.dz * c - l.dx * s) + b * Math.abs(l.dx * c + l.dz * s)) / length
+    const setback = l.street === 'walk' ? 3 : l.street === 'local' ? 4 : l.street === 'avenue' ? 9 : 7
+    return separation(l, x, z) < (edge + setback) ** 2
+  })
 }
 
 // Eight floats per instance describe both the mesh and the collision box.
@@ -610,15 +644,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     )
   }
   function occupied(x: number, z: number) {
-    return (
-      reserved(airport, x, z) ||
-      works.some((site) => occupies(site, x, z)) ||
-      fronts.some(
-        (f) =>
-          (x - f.x) ** 2 + (z - f.z) ** 2 < 48 ** 2 ||
-          (f.terrace && (x - f.terrace.x) ** 2 + (z - f.terrace.z) ** 2 < 28 ** 2),
-      )
-    )
+    return reserved(airport, x, z) || works.some((site) => occupies(site, x, z)) || onPromenade(fronts, x, z)
   }
   // Decks stay first so freight can stop searching at the first building.
   for (const p of works) {
@@ -718,15 +744,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     lots(block, p.town.population, (x, z, a, b, c, s, h, style) => {
       if (x < west - 300 || x >= west + span + 300 || z < north - 300 || z >= north + span + 300) return
       if (occupied(x, z) || nearest(plots, x, z).plot !== p) return
-      if (
-        streets.some((l) => {
-          const length = Math.hypot(l.dx, l.dz)
-          const edge = (a * Math.abs(l.dz * c - l.dx * s) + b * Math.abs(l.dx * c + l.dz * s)) / length
-          const setback = l.street === 'walk' ? 3 : l.street === 'local' ? 4 : l.street === 'avenue' ? 9 : 7
-          return separation(l, x, z) < (edge + setback) ** 2
-        })
-      )
-        return
+      if (onStreet(streets, x, z, a, b, c, s)) return
       const col = Math.floor((x - west) / cell),
         row = Math.floor((z - north) / cell)
       const at = col + halo + (row + halo) * width

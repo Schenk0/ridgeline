@@ -15,6 +15,7 @@ import { planetSample } from '../src/planetTerrain.ts'
 import { alignment } from '../src/roads.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
+import { mapChart } from '../src/surfaceMap.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
 import { cell, N, createWorld, frozenWater, generatePage, ground, pageIndex, pages, sample, tile } from '../src/terrain.ts'
 
@@ -242,6 +243,10 @@ test('Meha receives its land routes at separate street junctions and keeps the q
   const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
   const city = createWorld(seed, 0, { planet: world, frame }).districts!
   const { junctions } = city.plans.get(i)!
+  // A distant map lookup should recover the same streets without building flight pages.
+  const map = mapChart({ planet: world, frame })
+  const streets = (plan: typeof city.chart.plan) => plan.plans.get(i)!.junctions.map(j => [j.x, j.z, j.links.length])
+  assert.deepEqual(streets(map.plan), streets(city))
   const gates = new Set()
   for (const [route, legs] of city.paths) {
     const start = route.path[0] === i

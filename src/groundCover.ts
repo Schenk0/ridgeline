@@ -2,28 +2,7 @@ import { lighting } from './sky.ts'
 
 type Compiler = (gl: WebGL2RenderingContext, vertex: string, fragment: string) => WebGLProgram
 
-// Each 128 m latitude band tiles its longitude in blocks of 16 × 16 sites.
-// The sites keep their positions and species as the camera moves.
-export function groundCover(gl: WebGL2RenderingContext, compile: Compiler, shared: string) {
-  const program = compile(gl, `#version 300 es
-${shared}
-uniform int columns, stride;
-out vec3 localPoint, tint, crown, toEye;
-out vec2 shadow;
-flat out int kind;
-
-uint hash(uint x){
-  x=(x^(x>>16u))*0x7feb352du;
-  x=(x^(x>>15u))*0x846ca68bu;
-  return x^(x>>16u);
-}
-vec4 traits(uint key){
-  return vec4(uvec4(hash(key))>>uvec4(0,8,16,24)&255u)/255.;
-}
-uint address(ivec2 cell){
-  return uint(cell.x)+uint(cell.y)*0x9e3779b1u;
-}
-
+export const groundPlacement = `
 // Near eye level, extend the treeline beyond the central, evenly spaced
 // part of the mesh. Invert only enough of the far grid to find a cell.
 vec2 nodeAt(vec2 xy){
@@ -52,6 +31,31 @@ vec3 floorAt(vec2 node){
   float h=heightAt(ij);
   vec2 rise=vec2(heightAt(ij+ivec2(d,0)),heightAt(ij+ivec2(0,d)))-h;
   return vec3(rise*float(d)/spacing,h+dot(rise,abs(f-float(flip))));
+}
+
+`
+
+// Each 128 m latitude band tiles its longitude in blocks of 16 × 16 sites.
+// The sites keep their positions and species as the camera moves.
+export function groundCover(gl: WebGL2RenderingContext, compile: Compiler, shared: string) {
+  const program = compile(gl, `#version 300 es
+${shared}
+${groundPlacement}
+uniform int columns, stride;
+out vec3 localPoint, tint, crown, toEye;
+out vec2 shadow;
+flat out int kind;
+
+uint hash(uint x){
+  x=(x^(x>>16u))*0x7feb352du;
+  x=(x^(x>>15u))*0x846ca68bu;
+  return x^(x>>16u);
+}
+vec4 traits(uint key){
+  return vec4(uvec4(hash(key))>>uvec4(0,8,16,24)&255u)/255.;
+}
+uint address(ivec2 cell){
+  return uint(cell.x)+uint(cell.y)*0x9e3779b1u;
 }
 
 void main(){
@@ -87,7 +91,7 @@ void main(){
   vec2 xy=(p*frame).xy*R;
   float reach=tilt>0.?max(.94*span,210.):.50*span;
   float range=(tilt>0.?length(xy):max(abs(xy.x),abs(xy.y)))/reach;
-  if(range>1.)return;
+  if(range>1. || streetAt(xy).a>.2)return;
   vec2 node=nodeAt(xy);
   vec2 uv=(node+.5)/float(side);
   if(textureLod(groundMap,uv,0.).a>.03)return;

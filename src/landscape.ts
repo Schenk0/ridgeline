@@ -1,5 +1,6 @@
 import { latitudeGLSL } from './climate.ts'
-import { groundCover } from './groundCover.ts'
+import { regionalSpan, surfaceMap } from './surfaceMap.ts'
+import { groundPlacement, groundCover } from './groundCover.ts'
 import { rock, type Planet, type Vector } from './geology.ts'
 import type { View } from './globe.ts'
 import { atmosphere, celestial, lighting } from './sky.ts'
@@ -75,7 +76,19 @@ uniform int side;
 const float R=${R}.;
 uniform sampler3D grain;
 uniform samplerCube relief, geology, processes, beds, ids;
-uniform sampler2D groundMap, materialMap;
+uniform sampler2D groundMap, materialMap, streetMap;
+uniform vec4 chart;
+uniform float sheet;
+mat2 axes(){return mat2(chart.z,chart.w,chart.w,-chart.z);}
+vec4 streetAt(vec2 xy){
+  if(sheet==0.)return vec4(0.);
+  vec2 q=(axes()*xy+chart.xy)/sheet;
+  float edge=max(abs(q.x),abs(q.y));
+  if(edge>=.5)return vec4(0.);
+  vec4 ink=textureLod(streetMap,q+.5,0.);
+  ink.a*=1.-smoothstep(.45,.5,edge);
+  return ink;
+}
 vec3 direction(vec2 xy){
   vec2 u=xy/R;
   return frame*vec3(u,sqrt(max(0.,1.-dot(u,u))));
@@ -396,6 +409,7 @@ void main(){
   vec2 plant=floor(root)+vec2(gl_InstanceID%132-66,gl_InstanceID/132-66);
   vec4 r=texelFetch(grain,ivec3(ivec2(plant)&63,21),0);
   vec2 xy=((plant+1.74*r.xy-root)*.25)*inverse(projection);
+  if(streetAt(xy).a>.2)return;
   vec2 st=xy/(span*2.7)+.5;
   vec2 node=st*float(side-1);
   ivec2 ij=ivec2(floor(node));
@@ -597,6 +611,14 @@ void main(){
     c=mix(c,blue*(.65+.35*shade),smoothstep(.1,.86,water));
   }
   if(cycle)c*=illumination(altitude);
+  if(sheet>0.){
+    vec2 uv=(axes()*local.xy+chart.xy)/sheet;
+    vec4 ink=texture(streetMap,uv+.5);
+    float edge=max(abs(uv.x),abs(uv.y));
+    float weight=ink.a*(1.-smoothstep(.45,.5,edge));
+    if(ink.a<.92)weight*=1.-water;
+    c=mix(c,ink.rgb,weight*.92);
+  }
   if(grid||faults)c=lines(c,p,stepSize);
   if(tilt>0.){
     // Only the low part of a long orbital sight line lies in dense air.
@@ -609,6 +631,53 @@ void main(){
     c=mix(c,vec3(1.,.79,.27),1.-smoothstep(1.,2.,abs(d-7.)));
   }
   color=vec4(c,opacity);
+}`
+
+// A compact map symbol for each real lot. Anchor the walls to the same
+// terrain triangle as the vegetation and let the depth buffer hide far streets.
+const buildings = `#version 300 es
+${common}
+${cameraShader}
+${groundPlacement}
+layout(location=0) in vec4 lot;
+layout(location=1) in vec4 block;
+out vec3 color;
+out vec2 wall;
+void main(){
+  gl_Position=vec4(2.,2.,2.,1.);
+  vec2 root=axes()*(lot.xy-chart.xy);
+  if(length(root)>max(1.42*span,320.))return;
+  vec2 node=nodeAt(root);
+  float h=floorAt(node).z;
+  float aim;
+  vec3 origin=eye(aim);
+  mat2 axis=axes()*mat2(block.xy,-block.y,block.x);
+  vec2 delta=(origin.xy-root)*axis;
+  if(all(lessThan(abs(delta),lot.zw+2.))&&origin.z<h+block.z+2.)return;
+  int face=gl_VertexID/6, k=gl_VertexID%6;
+  float u=k==1||k==2||k==4?1.:-1.;
+  float v=k==0||k==1||k==3?-1.:1.;
+  float signFace=face%2==0?1.:-1.;
+  vec2 edge=face<2?vec2(signFace,u):face<4?vec2(u,signFace):vec2(u,v);
+  float y=face==4||v>0.?block.z:-10.;
+  vec2 p=root+axis*(edge*lot.zw);
+  gl_Position=project(position(p,h+y),origin,aim);
+  float t=fract(block.w);
+  vec3 roof=block.w>=4.9?vec3(.85,.51,.43):block.w>=4.3?vec3(.85,.55,.31):block.w>=3.?vec3(.49,.54,.56):
+    block.w>=2.?vec3(.71,.81,.86):t<.47?vec3(.72,.363,.199):vec3(.87,.774,.65);
+  vec3 side=block.w<2.?mix(vec3(.84,.72,.56),vec3(.665,.48,.37),t):vec3(.47,.566,.61);
+  color=face==4?roof:side*(face<2?.83:.68);
+  wall=face==4?vec2(0.):vec2(u*(face<2?lot.w:lot.z),y);
+}`
+const facade = `#version 300 es
+precision highp float;
+in vec3 color;
+in vec2 wall;
+out vec4 result;
+void main(){
+  vec2 pane=abs(fract(wall/vec2(3.2,3.55))-.5);
+  float glass=(1.-smoothstep(.65,2.25,fwidth(wall.y)))*step(max(pane.x,pane.y),.29)*step(.3,wall.y);
+  result=vec4(mix(color,vec3(.155,.218,.26),.64*glass),1.);
 }`
 
 const sky = `#version 300 es
@@ -661,10 +730,12 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
   const render = compile(gl, mesh, paint(colors))
   const air = compile(gl, triangle, sky)
   const meadow = compile(gl, grass, straw)
+  const houses = compile(gl, buildings, facade)
   const cover = groundCover(gl, compile, common + cameraShader)
-  for (const program of [bake, render, air, meadow, cover.program]) {
+  for (const program of [bake, render, air, meadow, cover.program, houses]) {
     gl.useProgram(program)
     const samplers = ['relief', 'geology', 'ids', 'processes', 'beds', 'rivers', 'grain', 'groundMap', 'materialMap', 'origins', 'inlets']
+    gl.uniform1i(gl.getUniformLocation(program, 'streetMap'), 13)
     samplers.forEach((name, unit) => gl.uniform1i(gl.getUniformLocation(program, name), unit))
   }
   function texture(unit: number, target: number, wrap: number = gl.CLAMP_TO_EDGE) {
@@ -676,6 +747,21 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     for (const dir of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(target, dir, wrap)
     return tex
   }
+  texture(13, gl.TEXTURE_2D)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+  const instances = gl.createBuffer()
+  const vao = gl.createVertexArray()
+  gl.bindVertexArray(vao)
+  gl.bindBuffer(gl.ARRAY_BUFFER, instances)
+  for (const i of [0, 1]) {
+    gl.enableVertexAttribArray(i)
+    gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16)
+    gl.vertexAttribDivisor(i, 1)
+  }
+  gl.bindVertexArray(null)
+  let worldMap: ReturnType<typeof surfaceMap>, planet: Planet
+  let sheet: ReturnType<typeof worldMap> | undefined
   texture(4, gl.TEXTURE_CUBE_MAP)
   texture(5, gl.TEXTURE_2D)
   texture(6, gl.TEXTURE_3D, gl.REPEAT)
@@ -703,6 +789,8 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     if (view.spin) gl.uniform2fv(loc('spin'), view.spin)
     gl.uniform2f(loc('viewport'), gl.drawingBufferWidth, gl.drawingBufferHeight)
     gl.uniform1f(loc('span'), camera.span)
+    gl.uniform1f(loc('sheet'), sheet?.width ?? 0)
+    if (sheet) gl.uniform4fv(loc('chart'), sheet.transform)
     gl.uniform1f(loc('inner'), innerFraction(camera.span))
     gl.uniform1f(loc('bearing'), camera.bearing)
     gl.uniform1f(loc('tilt'), camera.tilt)
@@ -775,6 +863,12 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     gl.drawElements(gl.TRIANGLE_STRIP, count, gl.UNSIGNED_INT, 0)
     gl.frontFace(gl.CCW)
     gl.disable(gl.CULL_FACE)
+    if (!picking && camera.tilt && sheet?.buildings.length) {
+      use(houses)
+      gl.bindVertexArray(vao)
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, sheet.buildings.length / 8)
+      gl.bindVertexArray(null)
+    }
     if (!picking && view.layer === 0 && camera.span < 5000) {
       use(cover.program)
       cover.draw(camera.span, camera.tilt)
@@ -790,6 +884,8 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
   return {
     upload(world: Planet, main: Int32Array) {
       previous = ''
+      planet = world
+      worldMap = surfaceMap()
       map = riverMap(world, main)
       gl.useProgram(render)
       gl.uniform1ui(gl.getUniformLocation(render, 'terrainSeed'), world.seed)
@@ -815,8 +911,18 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     draw(next: View, close: CloseView) {
       view = next
       camera = close
+      sheet = view.surface && camera.span <= regionalSpan
+        ? worldMap(planet, view.frame, camera.span, camera.tilt, view.moving, view.chart) : undefined
+      if (sheet?.repaint) {
+        gl.activeTexture(gl.TEXTURE13)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet.canvas)
+        gl.generateMipmap(gl.TEXTURE_2D)
+        gl.bindBuffer(gl.ARRAY_BUFFER, instances)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(sheet.buildings), gl.STATIC_DRAW)
+      }
       build()
       draw(false)
+      return sheet?.places
     },
     pick(x: number, y: number) {
       const px = Math.floor(x), py = gl.drawingBufferHeight - 1 - Math.floor(y)

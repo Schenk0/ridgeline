@@ -10,12 +10,14 @@ import { mainTributaries } from './riverSurface.ts'
 import { clockLabel, localSun, solarMinutes, type Sky } from './solar.ts'
 import { cellAt } from './sphere.ts'
 import { age, aviation, countries, destinations, drawSociety, migration, readSociety, societyLayers } from './societyMap.ts'
+import { surfacePins, type Chart } from './surfaceMap.ts'
 import { timeline } from './timeline.ts'
 import { regionInfo, wheelZoom } from './map.ts'
 
 const el = (id: string) => document.getElementById(id)!
 type Action = 'takeoff' | 'fly' | 'waypoint' | 'clear'
 type View = {
+  chart?: Chart
   planet: Planet
   sky: Sky
   aircraft: number[]
@@ -43,7 +45,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
   let runway: Field | undefined, nearest: Field
   let secondary = false
   let queued = 0, settle = 0
-  let hitMarker: ReturnType<typeof drawSociety> | undefined
+  let hitMarker: ReturnType<typeof surfacePins> | undefined
   const human = () => layer.selectedIndex >= countries
   const group = document.createElement('optgroup')
   group.label = 'Civilisation'
@@ -98,20 +100,22 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     const angles = viewingAngles(span, !human() && terrain, pitch, heading)
     tilt = angles.tilt
     bearing = angles.bearing
-    renderer.draw({ frame, scale: scale * ratio, layer: index, displacement, generation,
+    const landmarksInView = renderer.draw({ frame, chart: view.chart, surface: index === 0, scale: scale * ratio, layer: index, displacement, generation,
       sun: index === 0 ? localSun(frame, view.sky.sun) : undefined, spin: view.sky.spin,
       moving, grid: false, faults: index === 2, stage: 0 },
       opacity ? { span, tilt, bearing, opacity } : undefined)
 
-    drawMarkers(width, height, displacement)
+    drawMarkers(width, height, displacement, landmarksInView)
     inspect(index)
   }
 
-  function drawMarkers(width: number, height: number, displacement: number) {
+  function drawMarkers(width: number, height: number, displacement: number, landmarksInView: ReturnType<typeof renderer.draw>) {
     const { planet, aircraft, destination } = view
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
     ctx.clearRect(0, 0, width, height)
-    hitMarker = human() ? drawSociety(ctx, planet, frame, scale, width, height, layer.selectedIndex, cell, history.value) : undefined
+    hitMarker = layer.selectedIndex === 0
+      ? surfacePins(ctx, planet, frame, scale, width, height, cell, tilt, bearing, landmarksInView)
+      : human() ? drawSociety(ctx, planet, frame, scale, width, height, layer.selectedIndex, cell, history.value) : undefined
     ctx.translate(width / 2, height / 2)
     ctx.lineWidth = 2
     ctx.strokeStyle = '#09111a'
@@ -149,7 +153,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
         runway = field
         secondary = other < Math.abs(side)
       }
-      if (tilt || span > 420000 || human()) continue
+      if (tilt || span > 420000 || human() || layer.selectedIndex === 0) continue
       ctx.save()
       ctx.translate(pos.x, pos.y)
       ctx.rotate(a)
@@ -227,9 +231,10 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     el('formation').querySelector('summary')!.textContent = data ? 'Local history and economy' : 'How this region formed'
     el('processes').textContent = data ? [data.story, ...data.values.map(row => row.join('  ·  '))].filter(Boolean).join('\n') : info.explanation
     el('downstream').hidden = !!data || view.planet.receiver[cell] < 0
+    const town = index === 0 && civilisation(view.planet).towns.find(t => t.cell === cell)
     const airfield = runway && (runway.name + ' · ' + (runway.parallel ? '2 × ' : '') + 2 * runway.halfLength + ' m')
     const local = clockLabel(solarMinutes(focus, view.sky.sun)) + ' local'
-    el('orbit-location').textContent = [airfield, data?.title, local, coordinates(focus).replaceAll('° ', '°\u00a0')].filter(Boolean).join(' · ')
+    el('orbit-location').textContent = [airfield || (town && town.name), data?.title, local, coordinates(focus).replaceAll('° ', '°\u00a0')].filter(Boolean).join(' · ')
     const range = distance < 1 ? 'Aircraft position' : (distance / 1000).toFixed(2) + ' km · ' + degrees + '°'
     el('orbit-distance').textContent = [range, data ? data.values[0]?.join(' ') : info.readings[index]].filter(Boolean).join(' · ')
     el('orbit-tilt').setAttribute('aria-pressed', String(!!tilt))
@@ -296,7 +301,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     if (!tap || e.detail > 1) return
     tap = undefined
     const marker = hitMarker?.(e.offsetX, e.offsetY)
-    if (marker !== undefined) return visit(marker, span)
+    if (marker !== undefined) return typeof marker === 'number' ? visit(marker, span) : center(marker)
     if (human()) {
       const point = unproject(frame, (e.offsetX-canvas.clientWidth/2)/scale, (canvas.clientHeight/2-e.offsetY)/scale)
       if (point) center(point)
@@ -340,6 +345,12 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     const target = Number(places.selectedOptions[0].dataset.layer)
     places.selectedIndex = 0
     history.reset()
+    if (!layer.selectedIndex && target && target !== migration) {
+      terrain = false
+      pitch = heading = 0
+      visit(site, target === aviation ? 12000 : 16000)
+      return
+    }
     if (target || human()) {
       layer.selectedIndex = target || 0
       changeLayer()
@@ -407,7 +418,10 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     history.pause()
     panel.close()
     pointers.clear()
-    const town = action === 'fly' && human() && civilisation(view.planet).towns.find(t => t.cell === cell)
+    const { grid } = view.planet
+    const atCentre = Math.hypot(grid.x[cell] - focus[0], grid.y[cell] - focus[1], grid.z[cell] - focus[2]) < 1 / radiusM
+    const town = action === 'fly' && (human() || (!layer.selectedIndex && atCentre)) &&
+      civilisation(view.planet).towns.find(t => t.cell === cell)
     if (runway && (action === 'takeoff' || action === 'waypoint')) {
       const unit = secondary && runway.parallel
         ? direction(frameAt(runway.unit, runway.trueHeading), runway.parallel, 0)
@@ -470,6 +484,8 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
       el('clear-waypoint').hidden = !view.destination
       heading = pitch = 0
       terrain = true
+      layer.selectedIndex = 0
+      el('orbit-legend').replaceChildren()
       panel.showModal()
       center(view.aircraft, orbitalSpan)
     },
