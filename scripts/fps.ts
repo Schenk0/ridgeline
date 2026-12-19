@@ -52,8 +52,9 @@ try {
   let pageError: Error | undefined
   page.once('pageerror', (error) => { pageError = error })
   await page.goto(pathToFileURL(values.html ?? 'dist/Benchmark.html').href)
-  const renderer = await page.evaluate(() => {
-    const gl = document.querySelector<HTMLCanvasElement>('#scene')!.getContext('webgl2')
+  // The packed module inserts the canvas after the loading screen appears.
+  const renderer = await page.locator('#scene').evaluate((canvas: HTMLCanvasElement) => {
+    const gl = canvas.getContext('webgl2')
     const info = gl?.getExtension('WEBGL_debug_renderer_info')
     if (!gl || !info) throw Error('Cannot identify WebGL 2 renderer. Check GPU access or try --software.')
     return String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))

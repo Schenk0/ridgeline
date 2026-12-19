@@ -109,7 +109,7 @@ async function standalone(template, entry, stylesheet, { banner, packed, classic
   if (/<link (?!rel="icon" href="data:image\/svg\+xml,)|<script [^>]*src=/.test(html)) {
     throw Error(`Expected a standalone HTML file for ${entry}`)
   }
-  return packed && !benchmark ? pack(template, script, css, banner) : html
+  return packed ? pack(template, script, css, banner) : html
 }
 
 async function writeStandalone(path, html) {
