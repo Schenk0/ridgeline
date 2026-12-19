@@ -1,5 +1,7 @@
 import { agriculture, civilisation, generations, goods, independence, industry, mechanisation, minerals, sailing, statehood, type Town, type Shipment } from './civilisation.ts'
+import { frameAt } from './chart.ts'
 import type { Planet } from './geology.ts'
+import { planetSample } from './planetTerrain.ts'
 import { airfields } from './planetSites.ts'
 import { cellAt, radius } from './sphere.ts'
 
@@ -43,6 +45,14 @@ export function destinations(planet: Planet) {
   }
   feature('Largest city', countries, order[0])
   feature('Trading port', trade, order.find(t => t.port && t.traffic))
+  const { x, y, z } = planet.grid
+  const polar = order.filter(t => Math.abs(y[t.cell]) >= Math.cos(23.44 * Math.PI / 180))
+  feature('Polar port', countries, polar.find(t => t.port))
+  feature('Snowy settlement', countries, polar.find(({ cell: i }) => {
+    const frame = frameAt([x[i], y[i], z[i]])
+    const site = planetSample({ planet, frame }, 0, 0)
+    return site.temp < 0.107 && site.h > Math.max(7, site.water) && site.volcanic < 0.25
+  }))
   feature('Mining town', resources, order.find(t => t.mine))
   feature('Former centre', migration, order.find(t => t.peak > 2 * t.population))
   const hub = airfields(planet).find(a => a.parallel)

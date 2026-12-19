@@ -1,3 +1,4 @@
+import { glaciers } from './ice.ts'
 import { contactNormal, formerCollisions, velocity, volcanoes } from './deformation.ts'
 import { drain } from './drainage.ts'
 import { carveIce, localRelief, oceanMask, remnants } from './landforms.ts'
@@ -328,9 +329,10 @@ export function generatePlanet(seed: number, grid = sphere(320)) {
     erodibility[i] = mix(erodibility[i], 0.42, stripped)
   }
   const ocean = oceanMask(height, neighbors)
-  const drainage = drain(height, neighbors, area, { ocean, moisture: early.precipitation, erodibility, grid })
+  const { order, ...drainage } = drain(height, neighbors, area, { ocean, moisture: early.precipitation, erodibility, grid })
   const { moisture, precipitation } = climate(grid, height, drainage.lakeDepth)
+  const glacier = glaciers(grid, height, precipitation, drainage.lakeDepth, drainage.receiver, order)
   const relief = localRelief(grid, height, drainage.lakeDepth)
   return { grid, seed, plates, plate, other, crust, base, ancient, moisture, precipitation, distance, uplift, kind, opening, shear,
-    height, bedrock, vents, volcanism, weathering, glacial, ocean, relief, ...drainage }
+    height, bedrock, vents, volcanism, weathering, glacial, glacier, ocean, relief, ...drainage }
 }

@@ -420,12 +420,17 @@ export function globe(canvas: HTMLCanvasElement) {
       const count = size * size
       const data = new Float32Array(count * 4)
       const urban = new Uint8Array(count)
+      const ice = new Uint8Array(count * 2)
       for (const unit of units) {
         gl.activeTexture(gl.TEXTURE0 + unit)
         for (let face = 0; face < 6; face++) {
           if (unit === 10) {
-            gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.R8,
-              size, size, 0, gl.RED, gl.UNSIGNED_BYTE, inlets, face * count)
+            for (let j = 0; j < count; j++) {
+              ice[2 * j] = inlets[face * count + j]
+              ice[2 * j + 1] = world.glacier[face * count + j]
+            }
+            gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RG8,
+              size, size, 0, gl.RG, gl.UNSIGNED_BYTE, ice)
             continue
           }
           if (unit === 14) {

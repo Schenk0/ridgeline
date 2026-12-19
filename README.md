@@ -33,6 +33,10 @@ The game opens on seed **458**. Use **Flight settings → Random seed → Genera
 
 Try **M → Explore → Frozen lake → Fly here** to practice an ice landing. Pale blue ice supports the wheels with reduced steering and braking grip. Dark open water between floes still ends the flight.
 
+On seed **458**, open **M → Explore → Icebergs** to see floating ice near the edge of the pack. Icebergs stay in place during flight. Choose **Glacier** to follow a tongue of ice from its snowy catchment. Compare **Polar port** at Kimener on the tundra with **Snowy settlement** at Fofidor on permanent snow. Explore only lists features found on that planet.
+
+![A bush plane flying over broken pack ice on seed 458](docs/polar-ice.jpg)
+
 For a separate geology lab with time stages and plate motion, open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. It uses the same planet for the same seed. [Read about its controls, model and sources](docs/planet.md).
 
 ## Follow a shipment

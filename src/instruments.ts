@@ -31,7 +31,7 @@ export function contours(
       const dry = climate[4 * i + 2] / 255,
         wet = climate[4 * i + 1] / 255
       const water = h[i] <= level[i]
-      const ice = water && frozenWater(world, x * cell, z * cell, level[i])
+      const ice = water ? frozenWater(world, x * cell, z * cell, level[i]) : world.hydrology[4 * i + 2] >= 20
       img.data[4 * i] = ice ? 158 : water ? 64 : 40 + tone + dry * 99 - wet * 23
       img.data[4 * i + 1] = ice ? 211 : water ? 160 : 39 + tone + dry * 48 + wet * 25
       img.data[4 * i + 2] = ice ? 235 : water ? 180 : 29 + tone + wet * 17

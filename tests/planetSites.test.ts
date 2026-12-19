@@ -9,8 +9,8 @@ import { convergence, direction, frameAt, project, radiusM } from '../src/chart.
 import { departure, Flight, input } from '../src/flight.ts'
 import { plant } from '../src/forest.ts'
 import { contact, generatePlanet, rock } from '../src/geology.ts'
-import { iceCover } from '../src/ice.ts'
-import { ice, lake, landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
+import { glaciers, iceCover } from '../src/ice.ts'
+import { glacier, ice, icebergs, lake, landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
 import { planetSample } from '../src/planetTerrain.ts'
 import { schedule } from '../src/freight.ts'
 import { hash } from '../src/noise.ts'
@@ -19,7 +19,7 @@ import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { mapChart } from '../src/surfaceMap.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
-import { cell, N, createWorld, frozenWater, generatePage, ground, pageIndex, pages, sample, tile } from '../src/terrain.ts'
+import { biome, cell, N, createWorld, frozenWater, generatePage, ground, pageIndex, pages, sample, tile } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
 
@@ -62,6 +62,58 @@ test('lake shortcuts agree with the water surface sampled for flight', () => {
     assert.ok(h < water && water > 0)
     assert.equal(iceCover(...direction(frame, 0, 0), water, world.seed) >= 0.5, site === ice)
   }
+})
+
+test('a glacier collects snow upstream, melts downslope and ends at a lake', () => {
+  const grid = sphere(2)
+  grid.area.fill(1)
+  grid.y.fill(0)
+  const height = Float32Array.of(3800, 3600, 3050, 1500)
+  const rain = Float32Array.of(1, 1, 0, 0)
+  const lake = new Float32Array(4)
+  const receiver = Int32Array.of(1, 2, 3, -1), order = Int32Array.of(3, 2, 1, 0)
+  const flow = () => glaciers(grid, height, rain, lake, receiver, order)
+  const [head, trunk, tongue, bare] = flow()
+  assert.ok(head > 0 && trunk > head && tongue > 0 && tongue < trunk)
+  assert.equal(bare, 0)
+  lake[1] = 50
+  assert.deepEqual([...flow()], [head, 0, 0, 0])
+})
+
+test('polar landmarks lead to raised glacier ice and an iceberg surrounded by navigable sea', () => {
+  const sheet = planetSample({ planet: world, frame: siteFrame(glacier) }, 0, 0)
+  assert.ok(sheet.glacier > 40 && sheet.h > sheet.water)
+  const frame = siteFrame(icebergs)
+  const w = createWorld(world.seed, 0, { planet: world, frame })
+  generatePage(w, { x: 0, z: 0 })
+  const top = sample(w.water, 0, 0)
+  assert.ok(top > 10 && ground(w, 0, 0) < -60)
+  assert.ok(iceCover(...direction(frame, 0, 0), 0, w.seed) < 0.5)
+  assert.ok(frozenWater(w, 0, 0, top))
+  assert.equal(biome(w, 0, 0), 'Frozen water')
+  assert.ok(Array.from({ length: tile }, (_, i) => biome(w, i * cell, 0)).includes('Ocean'))
+})
+
+test('polar settlement needs a fishing coast or an industrial prospect and leaves thick ice clear', () => {
+  const { grid, glacier, seed } = world
+  const society = civilisation(world)
+  const towns = society.towns.filter(t => Math.abs(grid.y[t.cell]) > 0.9175)
+  assert.ok(towns.some(t => t.port && t.traffic && t.population > 1000))
+  let snowy = 0
+  for (const t of towns) {
+    const i = t.cell
+    const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+    const site = planetSample({ planet: world, frame }, 0, 0)
+    assert.ok(glacier[i] < 20 && site.glacier < 5 && site.h > site.water + 3)
+    if (t.port) {
+      assert.ok(grid.neighbors.subarray(8 * i, 8 * i + 4).some(j =>
+        world.ocean[j] && iceCover(grid.x[j], grid.y[j], grid.z[j], 0, seed) < 0.5))
+    } else {
+      assert.ok(t.founded >= industry && society.grade[i] > 0.65)
+      if (site.temp < 0.107) snowy++
+    }
+  }
+  assert.ok(snowy > 0 && snowy < towns.length)
 })
 
 test('the freezing line follows elevation and the absolute chart across a cache wrap', () => {

@@ -1,3 +1,4 @@
+import { freeboard } from './ice.ts'
 import { cubemap } from './sphere.ts'
 import { direction, radiusM, transport, type Atlas } from './chart.ts'
 import { latitudeCooling, waterDeficit } from './climate.ts'
@@ -128,6 +129,7 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
   const warp = (k: number) => (152 * hill[k] + 57 * spur[k] + 15 * ledge[k]) * warpScale
   const sx = a + warp(0), sy = b + warp(1), sz = c + warp(2)
   locate(sx, sy, sz)
+  const thickness = get(world.glacier)
   const base = f.bed(world.height, f.water), moisture = get(world.moisture)
   const vent = get(f.vents) + 0.02 * ledge[0] + 0.038 * spur[1]
   const weight = get(f.weight), lakeDepth = f.bed(f.depth, f.water)
@@ -232,8 +234,10 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
     // the shore, allowing half a quarter-metre step for raster rounding.
     const descending = stream.level > water + 0.125
     const land = smooth(0, 4, descending ? Math.max(shore, base - water) : shore)
-    bank = stream.bank * land
-    channel = descending || shore > -1.6 ? stream.coverage : 0
+    // Thick ice covers its drainage. Meltwater emerges at the tongue.
+    const open = 1 - smooth(8, 36, thickness) * smooth(2, 55, shore)
+    bank = stream.bank * land * open
+    channel = descending || shore > -1.6 ? stream.coverage * open : 0
     if (bank > 0 || channel > 0) {
       const level = descending ? mix(water, stream.level, land) : water
       const valley = mix(h, level + 1.5 + ledge[0] * 0.65, bank)
@@ -248,6 +252,16 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
       water = Math.max(water, table)
     }
   }
+  // Thicken valley floors above the bed, tapering at meltwater channels.
+  const glacier = thickness * smooth(2, 55, h - water) * (1 - bank)
+  if (glacier) {
+    const sheet = smooth(5, 65, glacier)
+    const seam = Math.abs(spur[2] + 0.27 * hill[1] + 0.14 * ledge[2])
+    h += glacier * (1 + 0.13 * hill[3]) - sheet * 17 * (1 - smooth(0, 0.16, seam))
+  }
+  const berg = !water && h < -60 && Math.abs(b) > 0.85
+    ? Math.round(8 * freeboard(b, h, hill, spur, ledge)) / 8 : 0
+  water += berg
   const temp = clamp(0.96 - (Math.max(0, h) + latitude) / 3700)
   const wet = clamp(soil + 0.1 * spur[0] + 0.07 * ledge[0] + 0.15 * bank)
   const dry = waterDeficit(temp, wet)
@@ -259,6 +273,6 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
     lakeBank: -lakeDepth, riverBank: 240 * (1 - bank) - 24 * channel, lake, pool, bend: 0,
     temp, wet, dry, terrain: rough, ridgeH: ridges, crags: clamp(0.6 + crest), valley: 1 - bank,
     alpine: mountain * Math.max(0, h), hills: relief * (1 - mountain), desert: dry * Math.max(0, h),
-    dune, shelf: hill[1],
+    berg, glacier, dune, shelf: hill[1],
   }
 }

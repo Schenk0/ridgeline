@@ -2,6 +2,7 @@ import { siteNames } from './infrastructure.ts'
 import { convergence, direction, project, radiusM, type Atlas } from './chart.ts'
 import { civilisation } from './civilisation.ts'
 import { lots, type Block } from './cityPlan.ts'
+import { latitudeCooling } from './climate.ts'
 import { districtPlan, onPromenade, onStreet, reserved, stride } from './districts.ts'
 import type { Planet, Vector } from './geology.ts'
 import { smooth } from './noise.ts'
@@ -128,6 +129,7 @@ export function surfaceMap() {
       for (const [id, town] of plan.plans) {
         const site = plan.places.find((p) => p.town.cell === id)!
         if (!visible(site.x, site.z, site.radius * 1.3 + 300)) continue
+        const cooling = latitudeCooling(planet.grid.y[id])
         const works = plan.works.filter(
           (p) => Math.hypot(p.x - site.x, p.z - site.z) < site.radius * 1.3 + p.radius + 300,
         )
@@ -136,8 +138,11 @@ export function surfaceMap() {
           ctx.beginPath()
           for (const p of b.corners) ctx.lineTo(p.x, p.z)
           if (b.zone === 'Hospital') mark(b.x, b.z, 'Hospital', b.level)
+          // Match the flight view's lawn fade, leaving roads and roofs visible.
+          ctx.globalAlpha = 1 - smooth(2550, 2920, b.level + cooling)
           ctx.fillStyle = blocks[b.zone] + 'da'
           ctx.fill()
+          ctx.globalAlpha = 1
           if (width > 42000) continue
           let cached = parcels.get(b)
           if (!cached) {

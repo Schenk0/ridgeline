@@ -2,7 +2,7 @@ import { atmosphere, celestial, lighting } from './sky.ts'
 import { latitudeGLSL } from './climate.ts'
 import { lifetime, samples } from './trails.ts'
 import { radiusM } from './chart.ts'
-import { iceShading } from './ice.ts'
+import { iceEdge, iceShading } from './ice.ts'
 import { reliefGLSL } from './relief.ts'
 import { standRange, silhouetteRange } from './canopy.ts'
 import { overlayShader } from './overlays.ts'
@@ -580,7 +580,7 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
   ballast=mix(ballast,vec3(.21,.22,.23),rail);
   return mix(c,light*ballast,1.-smoothstep(3.1-aa,3.1+aa,d.y));
 }
-vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float light,float fleck){
+vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float light,float fleck,float frost){
   if(plot.z < -24.){
     float angle=plot.z+16.*floor(-plot.z/16.+.5),a=cos(angle),b=sin(angle);
     vec2 p=plot.xy+mat2(a,-b,b,a)*offset;
@@ -644,7 +644,7 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
     }
     if(useMask.y>.03){
       vec3 yard=mix(vec3(.255,.334,.188),vec3(.479,.447,.385),.65+fleck);
-      c=mix(c,yard*light,useMask.y);
+      c=mix(c,yard*light,useMask.y*(1.-frost));
     }
   }
   if(useMask.z>.01){
@@ -667,7 +667,7 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
       float bars=step(.49,fract(yard.y*9.));
       return mix(corridor(c,plot,offset,pixel,light),vec3(.92,.9,.845)*light,bars*(1.-smoothstep(.48,2.,pixel)));
     }
-    vec3 lawn=light*vec3(.31,.445,.182)*(.92+fleck+.23*noise(pos.xz/26.));
+    vec3 lawn=mix(light*vec3(.31,.445,.182)*(.92+fleck+.23*noise(pos.xz/26.)),c,frost);
     if(yard.w>0.){
       float x=abs(yard.x),y=yard.y;
       c=yard.w==1.?lawn:yard.w==2.?stone*.925:stone;
@@ -675,7 +675,7 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
         c=mix(lawn,stone,smoothstep(.78,.93,1.-x*.2));
         if(yard.w==5. && x>1.3 && yard.z>1.1){
           float row=smoothstep(.3,.52,fract(y*5.));
-          c=mix(vec3(.402,.282,.15),vec3(.285,.475,.13),row)*light;
+          c=mix(mix(vec3(.402,.282,.15),vec3(.285,.475,.13),row)*light,lawn,frost);
         }
         if(yard.w==6. && y<.47)c=stone;
         if(yard.w==7.){
@@ -962,7 +962,8 @@ void main(){
     vec3 c;
     if(waterDepth>0.){
       vec3 q=chartDirection(pos.xz);
-      float cover=iceCover(q,surfaceLevel);
+      bool berg=surfaceLevel>=${iceEdge} && surfaceLevel<85. && abs(q.y)>.85 && waterDepth-surfaceLevel>60.;
+      float cover=berg?1.:iceCover(q,surfaceLevel);
       c=fog(cover>=.5?iceColor(q,cover):vec3(.072,.157,.216),pos);
     }else c=skyline(pos);
     if(range>15000.)c=mix(c,outerLand(pos),smoothstep(15000.,19500.,range));
@@ -996,8 +997,15 @@ void main(){
   float transmission=0.;
   if(waterDepth>0.){
     vec3 q=chartDirection(pos.xz);
-    float cover=iceCover(q,surfaceLevel);
-    if(cover>=.5){
+    bool floating=surfaceLevel>0. && texture(hydrology,uv(pos.xz)).a>0.;
+    bool berg=floating && surfaceLevel>=${iceEdge};
+    float cover=berg?1.:iceCover(q,floating?0.:surfaceLevel);
+    if(berg){
+      float base;
+      vec2 slope=fallLine(geography,pos.xz/cell,1023,cell,0.,base);
+      vec3 n=normalize(vec3(slope.x,1.,slope.y));
+      water=fog(bergColor(q,surfaceLevel,n.y,dot(n,sun)),pos);
+    }else if(cover>=.5){
       float light=mix(.66+.34*t.b,1.,smoothstep(7600.,9900.,range));
       water=fog(iceColor(q,cover)*light,pos);
     }else{
@@ -1131,6 +1139,12 @@ void main(){
   float snow=max(frozen,smoothstep(-9.,87.,pack))*(1.-smoothstep(.156,.345,support));
   snow*=1.-smoothstep(.39,.73,steepness+.13*(ridge-.5));
   vec3 ice=mix(vec3(.558,.693,.742),vec3(.848,.894,.924),smoothstep(.29,.66,t.a+.21*fleck));
+  float thickness=texture(hydrology,tex).b*255.;
+  if(thickness>5.){
+    float sheet=smoothstep(5.,32.,thickness);
+    ice=mix(ice,glacierColor(chartDirection(pos.xz),thickness,footprint),sheet);
+    snow=max(snow,sheet);
+  }
   c=mix(c,ice*(.937+.116*mid),snow);
   normal=normalize(mix(normal,land,.63*snow));
 
@@ -1229,7 +1243,7 @@ void main(){
   float stand=smoothstep(.015,.42,.71*canopy+.29*leaves)*(1.-smoothstep(.03,.2,useMask.y));
   vec3 woodland=forest*(.36+.32*mid+.28*exposure+.45*diffuse+.46*fleck+.55*(leaves-canopy));
   c=mix(c,woodland,aerial*(1.-snow)*stand);
-  c=developLand(c,plot,lotOffset,useMask,footprint,.63+.54*diffuse,fleck);
+  c=developLand(c,plot,lotOffset,useMask,footprint,.63+.54*diffuse,fleck,max(snow,1.-smoothstep(.17,.27,temp)));
   float cloud=noise(p*.00057+time*.003)*.67+.33*noise(p*.00152);
   c*=.8+.28*smoothstep(.26,.57,cloud);
   vec2 shift=sun.xz*(6./max(.17,sun.y));

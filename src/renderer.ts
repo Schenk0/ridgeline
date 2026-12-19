@@ -852,7 +852,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.activeTexture(gl.TEXTURE12)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 512, 512, 0, gl.RG, gl.UNSIGNED_BYTE, world.farWater)
       gl.activeTexture(gl.TEXTURE14)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, N, N, 0, gl.RG, gl.UNSIGNED_BYTE, world.hydrology)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.hydrology)
       gl.activeTexture(gl.TEXTURE11)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.geography)
       gl.activeTexture(gl.TEXTURE8)
@@ -876,7 +876,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       patch(12, world.farWater, area, 512, gl.RG)
     },
     page(world: World, area: Region) {
-      patch(14, world.hydrology, area, N, gl.RG)
+      patch(14, world.hydrology, area, N, gl.RGBA)
       patch(11, world.geography, area, N, gl.RGBA)
       patch(8, world.landUse, area, N, gl.RGBA)
       if (world.districts) {

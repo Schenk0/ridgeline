@@ -529,6 +529,12 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   } = w
   const { layout, pavement, occupies, nearby } = city
   const gardens: number[] = []
+  function plantGardenTree(x: number, z: number, height: number, kind: number) {
+    // Even planted street trees need a growing season. Sample inside
+    // this page so its neighbour need not be resident yet.
+    const k = (Math.floor(x / cell) & (N - 1)) + N * (Math.floor(z / cell) & (N - 1))
+    if (w.climate[4 * k] / 255 > 0.2) gardens.push(x, z, height, kind)
+  }
   const details: number[] = []
   const houses: number[] = []
   const spans: number[] = []
@@ -675,7 +681,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         const x = p.x - (p.yard + 40) * p.c - v * p.s,
           z = p.z - (p.yard + 40) * p.s + v * p.c
         if (inside(x, z) && dryLot(x, z) && !nearby(x, z, 12).length && !reserved(airport, x, z))
-          gardens.push(x, z, 9 + (v & 4), 1.4)
+          plantGardenTree(x, z, 9 + (v & 4), 1.4)
       }
     }
     // Fort walls share corners. Keep the whole enclosure on one terrace.
@@ -717,7 +723,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       if (f.shop && u >= 0) {
         details.push(X, Z, 1.8, 1.8, c, s, 2.7, parasol + (n % 4) / 4, X, Z, 0.16, 0.16, c, s, 2.7, counter)
       } else {
-        gardens.push(X, Z, 7 + (n & 3), 1.25)
+        plantGardenTree(X, Z, 7 + (n & 3), 1.25)
         details.push(X, Z, 1.9, 1.9, c, s, 0.62, planter)
         details.push(X - s * 2.7, Z + c * 2.7, 1.5, 0.4, c, s, 0.75, bench)
       }
@@ -831,7 +837,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       },
       ({ x, z }, key) => {
         if (inside(x, z))
-          gardens.push(
+          plantGardenTree(
             x,
             z,
             6 + ((key >> 4) & 3) + (block.zone === 'Park' ? 4 : 0),
@@ -860,7 +866,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       !occupied(x, z)
     )
       return
-    gardens.push(x, z, 9 + (n & 7), 1.6)
+    plantGardenTree(x, z, 9 + (n & 7), 1.6)
     if (n & 8) {
       details.push(x, z, 3.8, 2.4, c, s, 0.65, planter)
       details.push(x + s * 3.1, z - c * 3.1, 1.6, 0.4, c, s, 0.8, bench)
