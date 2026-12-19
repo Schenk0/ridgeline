@@ -9,6 +9,7 @@ import { clamp, hash, mix } from './noise.ts'
 import { planetSample, riverChannels } from './planetTerrain.ts'
 
 export type Point = { x: number; z: number }
+export type Entrance = Point & { port?: { c: number; s: number } }
 type Marker = Point & { span?: number }
 export type Line = Point & {
   dx: number
@@ -31,7 +32,7 @@ export function alignment(from: Point, to: Point, sample: Survey, rail = false) 
 }
 
 function* traceAlignment(
-  from: Point,
+  from: Entrance,
   to: Point,
   sample: Survey,
   rail: boolean,
@@ -40,11 +41,12 @@ function* traceAlignment(
     return h <= water
   },
 ) {
+  const { port } = from
   const length = Math.hypot(to.x - from.x, to.z - from.z)
   if (length < 1) return []
   const c = (to.x - from.x) / length,
     s = (to.z - from.z) / length
-  const steps = Math.max(5, Math.ceil(length / 155)),
+  const steps = Math.max(5, Math.ceil(length / (port ? 55 : 155))),
     unit = length / steps
   const half = Math.min(11, Math.ceil(steps * 0.37))
   const width = steps + 5,
@@ -68,8 +70,9 @@ function* traceAlignment(
     const { h, water, reserved, valley } = sample(x, z)
     // The river apron extends farther than half a diagonal step.
     nearRiver[i] = +(valley !== 1)
-    heights[i] = Math.max(h, water)
-    wet[i] = reserved ? 1000 : h <= water ? 4 + Math.min(18, (water - h) * 0.5) : 0
+    const seaward = port && (x - from.x) * port.c + (z - from.z) * port.s > 0
+    heights[i] = port && i === start ? 3 : Math.max(h, water)
+    wet[i] = reserved || seaward ? 1000 : h <= water ? 4 + Math.min(18, (water - h) * 0.5) : 0
     remaining[i] = Math.hypot(to.x - x, to.z - z)
   }
   // Trace at half the 24 m raster spacing to catch narrow channels
@@ -239,7 +242,7 @@ export function* roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
       else sectors.set(key, [segment])
     }
   }
-  function* survey(local: Atlas, from: Point, to: Point, rail = false, key?: number) {
+  function* survey(local: Atlas, from: Entrance, to: Point, rail = false, key?: number) {
     const world = (x: number, z: number) =>
       local === atlas ? { x, z } : project(frame, direction(local.frame, x, z))
     const centre = world((from.x + to.x) / 2, (from.z + to.z) / 2)
@@ -271,10 +274,40 @@ export function* roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
     for (let n = 1; n < points.length; n++)
       line(points[n - 1], points[n], false, false, points[n - 1].y, points[n].y)
   }
-  function* access(from: Point, town: Point, nodes: Junction[]) {
-    const gate = nearestJunction(from, nodes)
-    pave(yield* survey(atlas, from, gate ?? town))
-    if (gate) feed(gate)
+  function* access(from: Entrance, town: Point, nodes: Junction[]) {
+    const { port } = from
+    if (!port) {
+      const gate = nearestJunction(from, nodes)
+      pave(yield* survey(atlas, from, gate ?? town))
+      if (gate) feed(gate)
+      return
+    }
+    // Try the closest inland junction first. A winding approach may have
+    // enough run even when a straight ramp would be too steep.
+    const limit = 0.12
+    const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
+    const inland = nodes.filter(p => (p.x - from.x) * port.c + (p.z - from.z) * port.s < -18)
+    const nearest = nearestJunction(from, inland)
+    const fallback = nearestJunction(from, inland.filter(p => Math.abs(p.h - 3) <= limit * distance(p, from)))
+    for (const gate of new Set([nearest, fallback])) {
+      if (!gate) continue
+      const points = yield* survey(atlas, from, gate)
+      const run = points.reduce((sum, p, i) => sum + (i ? distance(p, points[i - 1]) : 0), 0)
+      if (Math.abs(gate.h - 3) > limit * run) continue
+      points[0].y = 3
+      points[points.length - 1].y = gate.h
+      // Clip from both fixed endpoints, following the terrain between them.
+      for (const step of [1, -1]) {
+        for (let i = step > 0 ? 1 : points.length - 2; i > 0 && i < points.length - 1; i += step) {
+          const a = points[i - step], b = points[i]
+          const rise = limit * distance(a, b)
+          b.y = clamp(b.y, a.y - rise, a.y + rise)
+        }
+      }
+      pave(points)
+      feed(gate)
+      return
+    }
   }
   function connect(i: number, j: number) {
     if (!nodes.has(i)) nodes.set(i, new Set())

@@ -6,6 +6,7 @@ import { airportBuildings } from './airportBuildings.ts'
 import { direction, radiusM, transport, type Atlas } from './chart.ts'
 import { localSun, type Sky } from './solar.ts'
 import { settlements } from './settlements.ts'
+import { glowVert, glowFrag } from './skyglow.ts'
 import { buildingBatch } from './buildings.ts'
 import { planetFields } from './planetTerrain.ts'
 import { makeStone, resolution } from './material.ts'
@@ -217,6 +218,7 @@ export function renderer(gl: WebGL2RenderingContext) {
   const towns = settlements(gl)
   const blocks = program(shader.blockVert, shader.blockFrag)
   const lamps = program(shader.lampVert, shader.lampFrag)
+  const glow = program(glowVert, glowFrag)
   let changed = true
   let detailPage = -1
   function drawDistricts(world: World, x: number, z: number) {
@@ -1188,7 +1190,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       if (night) {
         use(lamps)
         gl.uniform2f(lamps.viewport, w, h)
-        towns.lights()
+        towns.lights(() => use(glow))
       }
       const width = gl.drawingBufferWidth,
         height = gl.drawingBufferHeight

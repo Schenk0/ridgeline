@@ -135,7 +135,11 @@ In flight, a [road survey](../src/roads.ts) finds a path between towns and junct
 
 The survey rounds the bends and smooths the elevation profile. Crews cut through rises and raise embankments, blending the shoulders back into the hillside. Water crossings keep the waterway open. Trucks and trains follow the surveyed curves. The map shows the regional routes.
 
-[City earthworks](../src/districts.ts) level each 96 m street block around the height of its center. Platforms step up the slope in 3 m increments with up to 8 m of cut or fill. These estimates let a hillside keep its overall shape. Intercity road grades take precedence over the blocks. At a port, a reclaimed apron meets a concrete quay. The basin beyond it is dredged to at least 8 m below sea level between the piers. The surrounding coast remains natural.
+[City earthworks](../src/districts.ts) level each 96 m street block around the height of its center. Platforms step up the slope in 3 m increments with up to 8 m of cut or fill. These estimates let a hillside keep its overall shape. Intercity road grades take precedence over the blocks.
+
+On steep coasts the harbour survey moves the quay seaward to reduce excavation behind the sheds. Small ports have workshops and offices on both sides of the gate. The approach follows the slope to an inland street, with a planned grade of at most 12%. If neither the nearest junction nor a gentler alternative works, the road ends at the gate. A level footing joins the apron to the quay, and the basin between piers is dredged to at least 8 m below sea level.
+
+![The harbour approach at Tifa on seed 458](tifa-harbour.jpg)
 
 ![The cargo quay, cranes and warehouses at Himeles on seed 458](harbour.jpg)
 

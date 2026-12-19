@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { appendBlock } from '../src/settlements.ts'
+import { cityGlow } from '../src/skyglow.ts'
 import { cityPlan, planCity, contains, lots, overlaps, type Plot } from '../src/cityPlan.ts'
 import {
   landscape,
@@ -31,6 +32,22 @@ const survey = () =>
     () => false,
     (_, z) => Math.abs(z),
   )
+
+test('skyglow follows occupied blocks when the town moves to a rotated chart', () => {
+  const block = survey().blocks[0]
+  const glow = cityGlow({ ...site, x: 12340, z: 970, c: 0.6, s: 0.8 })
+  // Two blocks straddle a chart grid line but share the town centre.
+  glow.add({ ...block, x: 12340, z: 670, density: 1, level: 30 })
+  glow.add({ ...block, x: 12340, z: 1270, density: 1, level: 60 })
+  // Along the town's main axis, a smaller suburb has its own weaker glow.
+  glow.add({ ...block, x: 12880, z: 1690, density: 0, level: 18 })
+  const pools: number[][] = []
+  glow.emit((...pool) => pools.push(pool))
+  assert.equal(pools.length, 2)
+  assert.deepEqual(pools[0].slice(0, 3).map(Math.round), [12340, 970, 45])
+  assert.deepEqual(pools[1].slice(0, 3).map(Math.round), [12880, 1690, 18])
+  assert.ok(pools[0][3] > pools[1][3])
+})
 
 test('avenues cross to dry banks, and every block fronts the connected network', () => {
   const { streets, blocks } = survey()

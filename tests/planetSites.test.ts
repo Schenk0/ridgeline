@@ -483,6 +483,46 @@ test('Meha receives its land routes at separate street junctions and keeps the q
   assert.ok(drive.some(l => junctions.some(a => Math.hypot(a.x-l.x-l.dx,a.z-l.z-l.dz)<1)))
 })
 
+test('Tifa fits a working harbour and a graded drive below the hillside', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.find(t => t.name === 'Tifa')!.cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  const city = w.districts!
+  const port = city.works.find(b => b.quay && Math.hypot(b.x, b.z) < 600)!
+  const { x, z, c, s, yard, quay, lots } = port
+  const at = (u: number, v: number) => ({ x: x + c * u - s * v, z: z + s * u + c * v })
+  const buildings = [0, 0]
+  for (let k = 0; k < lots.length; k += stride) {
+    if (lots[k + 7] >= 4) continue
+    const v = (lots[k + 1] - z) * c - (lots[k] - x) * s
+    assert.ok(Math.abs(v) - lots[k + 3] > 10)
+    buildings[Number(v > 0)]++
+  }
+  assert.ok(buildings.every(n => n >= 5))
+
+  // The rotated quay crosses a page boundary. Follow the join between
+  // the apron and the wall, including the corners of adjoining panels.
+  for (const row of [-1, 0]) generatePage(w, { x: 0, z: row })
+  for (let v = -quay; v <= quay; v += 5) {
+    const p = at(8, v)
+    assert.ok(Math.abs(ground(w, p.x, p.z) - 3) < 0.1)
+  }
+  const { junctions } = city.plans.get(i)!
+  let p = at(-yard - 32, 0)
+  let height = 3
+  const seen = new Set<(typeof city.lines)[number]>()
+  while (!junctions.some(j => Math.hypot(j.x - p.x, j.z - p.z) < 0.1)) {
+    const l = city.nearby(p.x, p.z, 1).find(l => Math.hypot(l.x - p.x, l.z - p.z) < 0.1)
+    assert.ok(l && !seen.has(l))
+    seen.add(l)
+    assert.ok(Math.abs(l.y - height) < 0.01)
+    assert.ok(Math.abs(l.dy) <= 0.12 * Math.hypot(l.dx, l.dz) + 1e-6)
+    p = { x: l.x + l.dx, z: l.z + l.dz }
+    height += l.dy
+  }
+})
+
 test('port earthworks reclaim the apron and dredge the water outside the quay', () => {
   const { grid, seed } = world
   const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell

@@ -11,7 +11,7 @@ import { mainTributaries } from './riverSurface.ts'
 import { clockLabel, localSun, solarMinutes, type Sky } from './solar.ts'
 import { cellAt } from './sphere.ts'
 import { age, aviation, countries, destinations, drawSociety, migration, readSociety, societyLayers } from './societyMap.ts'
-import { surfacePins, type Chart } from './surfaceMap.ts'
+import { surveyMap, surfacePins, type Chart } from './surfaceMap.ts'
 import { timeline } from './timeline.ts'
 import { regionInfo, wheelZoom } from './map.ts'
 
@@ -71,6 +71,53 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     draw()
   }
 
+  // Start the survey on the way in. Let input run between batches, and
+  // retain the previous chart while crossing into the neighbouring region.
+  let remote: (Chart & { range: number }) | undefined
+  let pending: { frame: number[]; range: number; timer: number } | undefined
+  function cancelSurvey() {
+    clearTimeout(pending?.timer)
+    pending = undefined
+  }
+  function chartForView() {
+    const distance = (axes: number[]) => {
+      const p = project(axes, focus)
+      return Math.hypot(p.x, p.z)
+    }
+    const local = view.chart
+    if (layer.selectedIndex || span > 55000 || (local && distance(local.frame) < 20000)) {
+      cancelSurvey()
+      return local
+    }
+    const range = clamp(span * .65 + 4000, 13000, 25000)
+    const covers = (survey: { frame: number[]; range: number }) =>
+      distance(survey.frame) < Math.min(9000, survey.range - range * .72)
+    if (remote && covers(remote)) {
+      cancelSurvey()
+      return remote
+    }
+    if (!pending || !covers(pending)) {
+      cancelSurvey()
+      const work = surveyMap({ planet: view.planet, frame }, range)
+      const job = { frame, range, timer: window.setTimeout(advance) }
+      function advance() {
+        const end = performance.now() + 12
+        do {
+          const step = work.next()
+          if (step.done) {
+            remote = { ...step.value, range }
+            pending = undefined
+            if (!queued) draw(!!settle)
+            return
+          }
+        } while (performance.now() < end)
+        job.timer = window.setTimeout(advance)
+      }
+      pending = job
+    }
+    if (remote && distance(remote.frame) < remote.range - 3000) return remote
+  }
+
   function draw(moving = false) {
     if (!panel.open) return
     const width = canvas.clientWidth, height = canvas.clientHeight
@@ -105,7 +152,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
           ' · ' + population.toLocaleString('en-US') + ' residents'
     }
     const landmarksInView = renderer.draw({
-      frame, chart: view.chart, surface: index === 0, scale: scale * ratio, layer: index, displacement: 0, generation,
+      frame, chart: chartForView(), surface: index === 0, scale: scale * ratio, layer: index, displacement: 0, generation,
       sun: index === 0 ? localSun(frame, view.sky.sun) : undefined,
       moving, grid: false, faults: index === 2, stage: 0,
     })
@@ -250,7 +297,10 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     if (!queued) queued = requestAnimationFrame(() => {
       queued = 0
       draw(true)
-      settle = window.setTimeout(draw, 140)
+      settle = window.setTimeout(() => {
+        settle = 0
+        draw()
+      }, 65)
     })
   }
   function zoom(factor: number, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
@@ -362,9 +412,10 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
   }
   window.addEventListener('resize', () => draw())
   function close(action?: Action) {
+    cancelSurvey()
     cancelAnimationFrame(queued)
     clearTimeout(settle)
-    queued = 0
+    queued = settle = 0
     history.pause()
     panel.close()
     pointers.clear()
@@ -419,6 +470,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     open(next: View) {
       prepare(next.planet)
       if (view?.planet !== next.planet) {
+        remote = undefined
         history.reset()
         cell = -1
         const main = mainTributaries(next.planet)

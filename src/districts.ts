@@ -18,7 +18,6 @@ import { foundations } from './foundations.ts'
 import { promenade, type Front } from './waterfront.ts'
 import { localPoint, reserved, type Airport } from './airports.ts'
 import { convergence, project, type Atlas } from './chart.ts'
-import { complete } from './generation.ts'
 import { planCity, type cityPlan, contains, lots, type Block, type Plot } from './cityPlan.ts'
 import { planetSample } from './planetTerrain.ts'
 import { civilisation, townRadius } from './civilisation.ts'
@@ -26,7 +25,7 @@ import { clamp, hash, mix, noise, smooth, tau } from './noise.ts'
 import { cell, ground, N, pageIndex, tile, type Page, type World } from './terrain.ts'
 import { infrastructure, type Development } from './infrastructure.ts'
 import { suspension } from './gorges.ts'
-import { roads, separation, type Point, type Line } from './roads.ts'
+import { roads, separation, type Point, type Line, type Entrance } from './roads.ts'
 
 const farmRadius = 60
 
@@ -77,11 +76,7 @@ function nearest<T extends Holding>(plots: T[], x: number, z: number) {
 
 // The Surface map can survey a remote region without allocating flight
 // textures or changing the terrain pages under the paused aircraft.
-export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number) {
-  return complete(planDistricts(atlas, fields, mapRange))
-}
-
-function* planDistricts(atlas: Atlas, fields: Airport[], mapRange?: number) {
+export function* planDistricts(atlas: Atlas, fields: Airport[], mapRange?: number) {
   const range = mapRange ?? 62000
   const { planet, frame } = atlas
   const { grid, seed } = planet
@@ -114,7 +109,7 @@ function* planDistricts(atlas: Atlas, fields: Airport[], mapRange?: number) {
     }
   })
   const { lines, line, access, finish, nearby } = yield* roads(atlas, fields, mapRange)
-  const drives: { from: Point; city: (typeof places)[number] }[] = []
+  const drives: { from: Entrance; city: (typeof places)[number] }[] = []
   const terminals: [Point, Point][] = []
   for (const a of fields) {
     // Avoid surveying access roads for airports on the far side of the globe.
@@ -171,7 +166,7 @@ function* planDistricts(atlas: Atlas, fields: Airport[], mapRange?: number) {
           const startX = p.x - side * south,
             startZ = p.z + side * east
           for (let u = 0; u < d + 130; u += 24) {
-            const x = startX + east * u,
+            let x = startX + east * u,
               z = startZ + south * u
             const shore = sample(x, z)
             if (shore.h > 0 || shore.water > 0) continue
@@ -203,6 +198,27 @@ function* planDistricts(atlas: Atlas, fields: Airport[], mapRange?: number) {
                 s = dz
               }
             }
+            // On a steep shore reclaim more of the apron from the sea.
+            // Keep the gate on land and minimise the worst cut across the back.
+            let shift = 0
+            best = Infinity
+            for (let fill = 0; fill <= yard; fill += cell) {
+              const back = fill - yard - 32
+              const height = (v: number) => sample(x + c * back - s * v, z + s * back + c * v).h
+              const gate = height(0)
+              if (fill && (gate < 2 || sample(x + c * (fill + 265), z + s * (fill + 265)).h > -3)) break
+              let cut = Math.abs(gate - 3)
+              for (const v of [-quay, -quay / 2, quay / 2, quay])
+                cut = Math.max(cut, Math.abs(height(v) - 3))
+              const cost = cut + Math.abs(gate - 3) + fill * 0.06
+              if (cost < best) {
+                best = cost
+                shift = fill
+              }
+              if (cut < 7) break
+            }
+            x += c * shift
+            z += s * shift
             const berth = site(x, z, c, s, Math.hypot(quay + 70, 300), false, { quay, yard })
             channels.set(
               town.cell,
@@ -211,10 +227,10 @@ function* planDistricts(atlas: Atlas, fields: Airport[], mapRange?: number) {
             // Keep a clear cross aisle from the apron through the sheds.
             const gate = { x: x - c * (yard + 32), z: z - s * (yard + 32) }
             terminals.push([{ x: x - c * 29, z: z - s * 29 }, gate])
-            drives.push({ city: p, from: gate })
+            drives.push({ city: p, from: { ...gate, port: { c, s } } })
             for (let v = -quay + 10; v < quay; v += 20) {
-              berth(26, v, 14, 10.05, 3, 5)
-              if (Math.abs(v) < 40) continue
+              berth(24, v, 16, 10.05, 3.25, 5)
+              if (Math.abs(v) < (big ? 40 : 20)) continue
               // Keep the gate and the quay road clear. Beyond the freight
               // sheds alternate tank farms with short rows of stacked cargo.
               const bay = hash(Math.floor((v + quay) / 100), seed, town.cell)
@@ -226,18 +242,24 @@ function* planDistricts(atlas: Atlas, fields: Airport[], mapRange?: number) {
                   if (n % 5) berth(-yard - 6 - 6 * r, v, 2, 7, 6 + (n % 3) * 3, 6 + (n & 3) / 4)
                 }
               }
-              if (!big) {
-                if (v < 0) berth(-77, v, 13, 9, 8, 3.32)
-                continue
-              }
               // Staging lanes face the water. Keep the head of every pier
               // clear so vehicles can turn off the quay road.
               const along = (v + quay + 100) % 180
-              if (along > 40 && along < 150 && bay & 3) {
+              if (along > 40 && along < 150 && (!big || (bay & 3))) {
                 for (const u of [-12, -6, 0]) {
                   const n = hash(u, v, town.cell)
                   if (n % 4) berth(u, v, 2, 7, 6 + (n & 1) * 3, 6 + ((n >> 2) & 3) / 4)
                 }
+              }
+              if (!big) {
+                // Small harbours mix workshops and offices along the quay,
+                // with a service aisle between them and the freight sheds.
+                const key = hash(v, town.cell, seed)
+                berth(-88, v, 12, 9, 8 + (key & 3), 3.1 + (key % 7) / 10)
+                if (Math.abs(v) === 30 || key % 3)
+                  berth(-53, v, 8, 7, 9 + (key % 9), 1.1 + (key % 5) / 10)
+                else for (const u of [-48, -54, -60]) berth(u, v, 2, 7, 6, 6 + (key & 3) / 4)
+                continue
               }
               // Freight depots occupy the inland row. Container stacks
               // leave a service lane along the full length of the apron.
@@ -610,6 +632,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   const works = city.works.filter(
     (p) => Math.max(Math.abs(p.x - midX), Math.abs(p.z - midZ)) < span / 2 + p.radius + 280,
   )
+  const ports = works.filter((p) => p.quay)
   // Cover a segment's entire footprint in every tile it touches. Endpoints
   // are rounded in chart space, so both sides of a cell edge agree exactly.
   const roadDistance = new Float32Array(tile * tile).fill(Infinity)
@@ -620,6 +643,13 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   const scores = new Float32Array(4 * tile * tile)
   // Use the page halo so both sides of a page boundary sample the same joint.
   function profile(x: number, z: number) {
+    // Routing predates reclamation. Do not build a bridge on the apron.
+    for (const p of ports) {
+      const dx = x - p.x, dz = z - p.z
+      const u = dx * p.c + dz * p.s
+      if (u >= -p.yard - 32 && u <= 8 && Math.abs(dz * p.c - dx * p.s) < p.quay)
+        return { water: 0, wet: false, top: 3 }
+    }
     const u = (x - west) / cell, v = (z - north) / cell
     const k = Math.floor(u) + halo + (Math.floor(v) + halo) * width
     const at = (data: Float32Array) =>
@@ -797,6 +827,10 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   houses.push(...spans)
   for (const p of works) {
     if (p.quay) {
+      // Overlap the wall with a level footing. A 24 m terrain cell can
+      // straddle both the paved apron and the dredged basin on a diagonal.
+      for (let v = 10 - p.quay; v < p.quay; v += 20)
+        pad(p.x - p.s * v, p.z + p.c * v, 18, 10, p.c, p.s, 5, 3)
       for (let v = 12 - p.quay; v < p.quay; v += 12) {
         const x = p.x - (p.yard + 40) * p.c - v * p.s,
           z = p.z - (p.yard + 40) * p.s + v * p.c
@@ -1051,7 +1085,8 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       const untouched = w.h[k]
       const clearance = untouched - w.water[k]
       const protectedSite = reserved(airport, x, z)
-      let developed = false, crop = 1
+      let developed = false, crop = 1, apron = false
+      let roadBase = untouched
       for (const b of works) {
         const d2 = (b.x - x) ** 2 + (b.z - z) ** 2
         // Taper crops before the nearest-sampled site coordinates replace
@@ -1061,26 +1096,33 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         // A stand is seeded at the corner of its cell and may grow
         // anywhere inside it, including the opposite corner.
         if (b.kind && d2 < (b.radius + cell * Math.SQRT2) ** 2) maps.suitability[k] = 0
-        if (d2 < (b.radius + 16) ** 2) {
+        if (d2 < (b.radius + (b.quay ? 112 : 16)) ** 2) {
           if (b.quay) {
             if (protectedSite || w.water[k] > 0) continue
             const u = (x - b.x) * b.c + (z - b.z) * b.s,
               v = (z - b.z) * b.c - (x - b.x) * b.s
-            const edge = Math.max(Math.abs(v) - b.quay, -u - b.yard - 24, u - 255)
-            if (edge >= 55) continue
-            const weight = 1 - smooth(0, 55, edge)
+            const side = Math.max(Math.abs(v) - b.quay, u - 255)
+            const back = -u - b.yard - 32
+            const weight = 1 - smooth(0, 1, Math.max(side / 55, back / 112))
+            if (!weight) continue
             // Keep the entire port apron, including its feathered edge,
             // out of the public bank grading pass.
             bank[n] = Infinity
             // Place the height transition inside the concrete retaining wall.
-            w.h[k] = mix(untouched, u < 24 ? 3 : Math.min(-8, untouched), weight)
+            roadBase = mix(untouched, u < 24 ? 3 : Math.min(-8, untouched), weight)
+            w.h[k] = roadBase
             w.climate[t + 3] *= 1 - weight
-            if (weight > 0.5) {
-              maps.suitability[k] = 0
-              layout[t] = u
-              layout[t + 1] = v
+            w.hydrology[t + 1] *= 1 - weight
+            const edge = Math.max(side, back)
+            if (edge < cell * Math.SQRT2) maps.suitability[k] = 0
+            // Include a half cell diagonal. Pack the yard dimensions with
+            // local coordinates so the shader can clip to the surveyed edges.
+            if (edge < cell * Math.SQRT1_2) {
+              layout[t] = u + 2048 * (b.yard + 24)
+              layout[t + 1] = v + 2048 * b.quay
               layout[t + 2] = Math.atan2(b.s, b.c) - 16
-              developed = true
+              apron = true
+              developed = back <= 0
             }
             continue
           }
@@ -1123,7 +1165,6 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       // floodplain. Keep wet samples submerged through narrow channels
       // and confluences, and never move the river's water surface.
       const distance = bank[n]
-      let roadBase = untouched
       if (distance < 54 && !protectedSite) {
         const weight = 1 - smooth(23, 54, distance)
         const face = clearance > 0 ? Math.min(2.5, distance * 0.19) : -clamp(distance * 0.13, 0.35, 1.6)
@@ -1144,6 +1185,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         w.climate[t + 3] *= 1 - shoulder
         maps.suitability[k] = 0
       }
+      if (apron) continue
       const { plot: p, margin } = nearest(plots, x, z)
       if (!p) continue
       const dx = x - p.x,
@@ -1257,7 +1299,7 @@ export function castShadows(w: World, page: Page) {
   const west = page.x * tile * cell,
     north = page.z * tile * cell
   for (let k = 0; k < blocks.length; k += stride) {
-    if (blocks[k + 7] >= 9) continue
+    if (blocks[k + 7] === 5 || blocks[k + 7] >= 9) continue
     const x = blocks[k] - west,
       z = blocks[k + 1] - north
     const a = blocks[k + 2],

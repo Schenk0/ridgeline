@@ -301,6 +301,10 @@ void main(){
   vec2 bed=riverWidth>0.?coastBed(p,change.x):terrainAt(p,false).xy;
   float h=before?ground(p):bed.x;
   float lake=before?0.:smoothstep(0.,2.,bed.y);
+  if(riverWidth>0.){
+    float edge=max(.002,.65*fwidth(bed.y));
+    lake=mix(smoothstep(-edge,edge,bed.y),lake,smoothstep(22000.,85000.,riverWidth));
+  }
   float level=h+(before?0.:max(0.,bed.y));
   float footprint=max(length(dFdx(p)),length(dFdy(p)));
   vec3 weight=1.-smoothstep(vec3(.4),vec3(1.6),footprint*vec3(197.,457.,1109.));
@@ -326,6 +330,19 @@ void main(){
     float grain=fine*mix(.38,1.,rugged);
     c=mix(surface(min(-.001,h),terrain.w,abs(p.y),grain),
           surface(max(0.,h),terrain.w,abs(p.y),grain),smoothstep(-coast,coast,h));
+    if(riverWidth>0. && level>0.){
+      // Smaller bands of the same seeded field resolve woodland and clearings.
+      vec3 site=p*${radiusM}.;
+      float metres=1000.*px;
+      vec3 grove=octave(site/114.);
+      vec3 crown=octave(site/28.+grove*.68);
+      float cover=smoothstep(-.32,.42,grove.x+.52*crown.z);
+      float leaf=octave(site/6.+crown*.53).y*(1.-smoothstep(3.,10.,metres));
+      float textureLight=.055*grove.y+.055*crown.x+.078*leaf;
+      c*=1.+textureLight*(1.-smoothstep(16.,65.,metres));
+      float green=smoothstep(.22,.62,terrain.w)*(1.-smoothstep(1650.,2700.,h+latitudeCooling(abs(p.y))));
+      c+=vec3(.049,.046,.014)*cover*green*smoothstep(12.,60.,h)*(1.-smoothstep(40.,90.,metres));
+    }
     if(level<0.)c+=vec3(.07,.1,.125)*pow(max(0.,dot(normal,normalize(sun+vec3(0,0,1)))),29.);
     if(!before && (level<0. || lake>0.)){
       // Ice hides both the seafloor relief and the sun's reflection.
@@ -358,7 +375,9 @@ void main(){
   // planet positions in the shader would lose the low bits of the offset.
   vec2 metres=uv*${radiusM}.;
   if(riverWidth>0.){
-    float river=texture(streams,metres/riverWidth+.5).r*smoothstep(-1.6,.1,h);
+    float bank=texture(streams,metres/riverWidth+.5).r-.5;
+    float edge=max(.004,.6*fwidth(bank));
+    float river=smoothstep(-edge,edge,bank)*smoothstep(-1.6,.1,h);
     float day=smoothstep(-.13,.14,sunlit);
     c=mix(c,layer==5?vec3(.23,.85,1.):mix(vec3(.045,.15,.23),vec3(.11,.47,.59),day),river);
   }
@@ -438,7 +457,7 @@ export function globe(canvas: HTMLCanvasElement, survey?: typeof landscape) {
   // Only the standalone geology viewer supplies the perspective renderer.
   let local: ReturnType<typeof landscape> | undefined
   let map: ReturnType<typeof surfaceMap> | undefined
-  const side = 768
+  const side = 1536
   let channels: Uint8Array<ArrayBuffer> | undefined
   for (const [unit, name] of [[5, 'streams'], [13, 'streets']] as const) {
     gl.activeTexture(gl.TEXTURE0 + unit)
@@ -598,9 +617,10 @@ export function globe(canvas: HTMLCanvasElement, survey?: typeof landscape) {
       }
       gl.useProgram(program)
       gl.viewport(0, 0, canvas.width, canvas.height)
-      const span = Math.max(canvas.width, canvas.height) * radiusM / view.scale
+      const pixels = Math.max(canvas.width, canvas.height)
+      const span = pixels * radiusM / view.scale
       const sheet = !survey && view.surface && span <= regionalSpan
-        ? (map ??= surfaceMap(true))(planet, view.frame, span, 0, view.moving, view.chart, view.sun) : undefined
+        ? (map ??= surfaceMap(true))(planet, view.frame, span, 0, view.moving, view.chart, view.sun, canvas) : undefined
       gl.uniform1f(uniform('chartWidth'), sheet?.width ?? 0)
       gl.uniform1f(uniform('detail'), sheet?.detail ?? 0)
       if (sheet) {
@@ -613,13 +633,13 @@ export function globe(canvas: HTMLCanvasElement, survey?: typeof landscape) {
           gl.generateMipmap(gl.TEXTURE_2D)
         }
       }
-      const width = sheet || (!survey && view.layer === 5 && span <= regionalSpan) ? Math.max(2400, span) : 0
+      const width = sheet || (!survey && view.layer === 5 && span <= regionalSpan) ? Math.max(640, span) : 0
       gl.uniform1f(uniform('riverWidth'), width)
       if (width) {
-        channels ??= new Uint8Array(side * side * 4)
-        planetFields(planet).raster(view.frame, width, side, channels)
+        channels ??= new Uint8Array(side * side)
+        planetFields(planet).raster(view.frame, width, side, channels, .85, 'banks')
         gl.activeTexture(gl.TEXTURE5)
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, channels)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, side, side, 0, gl.RED, gl.UNSIGNED_BYTE, channels)
       }
       gl.uniform2f(uniform('viewport'), canvas.width, canvas.height)
       gl.uniform1f(uniform('scale'), view.scale)
