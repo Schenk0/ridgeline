@@ -2,7 +2,7 @@ import { timeline } from './timeline.ts'
 import { surfacePins } from './surfaceMap.ts'
 import { aviation, countries, destinations, drawSociety, migration, readSociety, societyLayers } from './societyMap.ts'
 import { velocity } from './deformation.ts'
-import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills, dunes, volcano, ice } from './landmarks.ts'
+import { landmarks, names, river, lake, plain, fjord, plateau, steppe, folds, limestone, meander, alpine, summit, hills, dunes, volcano, ice, glacier, icebergs } from './landmarks.ts'
 import { iceCover } from './ice.ts'
 import { channelProjection } from './riverSurface.ts'
 import { contact, generatePlanet, rock, rockTypes, type Planet, type Vector } from './geology.ts'
@@ -103,6 +103,8 @@ const explanations = [
   'Long windward slopes climb to sharp crests. Smaller dunes cross the larger ridges as the sand thins toward the edge of the basin.',
   'Repeated eruptions built a cone around this vent. The crater cuts into the summit. Switch to Origins to trace the volcanic deposits.',
   'Cold air freezes the lake surface. Switch to Drainage to trace the streams that feed the lake.',
+  'Snow collects in the high catchment and feeds a tongue of ice that thins as it descends into warmer air.',
+  'The broken edge of the polar pack shelters floating ice. The tallest bergs need deep water below their exposed faces.',
 ]
 const loads = [['#efaf52', '0.1 km³+'], ['#ff7848', '1 km³+'], ['#fff0ac', '10 km³+']]
 const boundaries = [['#ff5440', 'Converging'], ['#38f0ff', 'Diverging'], ['#ffd138', 'Sliding']]
@@ -175,7 +177,7 @@ function summarize() {
   features.replaceChildren(features.options[0])
   const landscapes = document.createElement('optgroup')
   landscapes.label = '3D terrain'
-  for (const index of [alpine, fjord, volcano, ice, summit, hills, plateau, limestone, contact.arc, meander, steppe, dunes]) {
+  for (const index of [alpine, fjord, volcano, ice, glacier, icebergs, summit, hills, plateau, limestone, contact.arc, meander, steppe, dunes]) {
     if (sites[index] !== -1) landscapes.append(new Option(names[index], 't' + index))
   }
   const maps = document.createElement('optgroup')

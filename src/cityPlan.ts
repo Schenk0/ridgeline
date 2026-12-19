@@ -1,3 +1,4 @@
+import { complete } from './generation.ts'
 import { waterfront, type Front } from './waterfront.ts'
 import { cityMesh } from './cityMesh.ts'
 import { frontier } from './migration.ts'
@@ -62,7 +63,7 @@ function choose<T>(options: T[], key: number, weight: (option: T) => number) {
   return options.find((_, k) => (pick -= weights[k]) <= 0) ?? options[0]
 }
 
-function collapseZones(blocks: Parcel[], hospital?: Parcel) {
+function* collapseZones(blocks: Parcel[], hospital?: Parcel) {
   const buckets = zones.map(() => new Set<Parcel>())
   function queue(b: Parcel) {
     buckets[b.options.length - 1].add(b)
@@ -73,6 +74,7 @@ function collapseZones(blocks: Parcel[], hospital?: Parcel) {
   }
   for (const b of blocks) queue(b)
   for (let i = 0; i < blocks.length; i++) {
+    if (i % 128 === 0) yield
     const bucket = buckets.find((s) => s.size)!
     const b = bucket.values().next().value!
     bucket.delete(b)
@@ -94,7 +96,7 @@ function collapseZones(blocks: Parcel[], hospital?: Parcel) {
 // each street must agree. Keep the avenues and normally require at least
 // two exits. These are lower bounds, so opening every still-possible exit
 // is always a solution and we never need a random restart.
-function collapseStreets(nodes: Junction[], phase: number) {
+function* collapseStreets(nodes: Junction[], phase: number) {
   type Tile = { node: Junction; choices: Street[][]; density: number; key: number }
   const tiles = new Map<Junction, Tile>()
   const degree = nodes.reduce((max, a) => Math.max(max, a.links.length), 0)
@@ -107,6 +109,7 @@ function collapseStreets(nodes: Junction[], phase: number) {
     pending.add(tile)
   }
   for (const node of nodes) {
+    if (node.id % 256 === 0) yield
     if (!node.links.length) continue
     const key = hash(node.id, 71, phase)
     const density = node.density
@@ -121,10 +124,12 @@ function collapseStreets(nodes: Junction[], phase: number) {
     tiles.set(node, tile)
     restrict(tile, options)
   }
+  let processed = 0
   while (true) {
     // Propagate fixed exits and closed sides to a fixed point before
     // choosing another tile, including constraints forced by the shore.
     for (const tile of pending) {
+      if (++processed % 256 === 0) yield
       pending.delete(tile)
       for (const edge of tile.node.links) {
         const open = tile.choices[0].includes(edge)
@@ -222,13 +227,14 @@ function connected(nodes: Junction[]) {
 // Trace several through streets between opposite edges of the settlement.
 // Offset their endpoints so they serve different neighbourhoods. A turn
 // costs a little extra, and nearby routes can share a stretch of avenue.
-function avenues(nodes: Junction[], site: Site, c: number, s: number) {
+function* avenues(nodes: Junction[], site: Site, c: number, s: number) {
   const group = connected(nodes)
   if (!group.length) return
   const r = site.radius
   const count = Math.max(1, Math.round(r / 410))
   for (let axis = 0; axis < 2; axis++) {
     for (let i = 0; i < count; i++) {
+      yield
       const end = (sign: number) => {
         const offset = r * (1.64 * ((i + 0.5) / count - 0.5) + 0.13 * sign * noise(i, axis, 1.7, site.phase))
         return nearestJunction(
@@ -269,12 +275,16 @@ function avenues(nodes: Junction[], site: Site, c: number, s: number) {
 }
 
 // Plan a whole settlement once, independent of the order terrain pages arrive.
-export function cityPlan(
+export function cityPlan(...args: Parameters<typeof planCity>) {
+  return complete(planCity(...args))
+}
+
+export function* planCity(
   site: Site,
   sample: Survey,
   blocked: (x: number, z: number) => boolean,
   corridor: (x: number, z: number) => number,
-): { streets: Street[]; blocks: Block[]; junctions: Junction[]; fronts: Front[] } {
+): Generator<void, { streets: Street[]; blocks: Block[]; junctions: Junction[]; fronts: Front[] }> {
   const { town, phase, radius } = site
   const elevation = (u: number, v: number) =>
     sample(site.x + site.c * u - site.s * v, site.z + site.s * u + site.c * v).h
@@ -283,7 +293,7 @@ export function cityPlan(
   const turn = Math.hypot(dx, dz) > 14 ? Math.atan2(-dx, dz) : 0
   const c = site.c * Math.cos(turn) - site.s * Math.sin(turn)
   const s = site.s * Math.cos(turn) + site.c * Math.sin(turn)
-  const mesh = cityMesh(1.24 * radius, phase)
+  const mesh = yield* cityMesh(1.24 * radius, phase)
   const nodes: Junction[] = []
   const surveyed: Junction[] = []
   function junction(i: number) {
@@ -311,6 +321,7 @@ export function cityPlan(
   const tier = smooth(9000, 230000, town.population)
   const freight = clamp(Math.log1p(town.traffic) / 9)
   for (const [i, face] of mesh.blocks.entries()) {
+    if (i % 64 === 0) yield
     const u = face.reduce((sum, k) => sum + mesh.vertices[k].x, 0) / 4,
       v = face.reduce((sum, k) => sum + mesh.vertices[k].z, 0) / 4
     const r = Math.hypot(u, v) / radius
@@ -376,7 +387,8 @@ export function cityPlan(
   }
   const owners = new Map<number, Parcel>()
   const shore = new Set<Junction>()
-  for (const parcel of sites) {
+  for (const [i, parcel] of sites.entries()) {
+    if (i % 128 === 0) yield
     parcel.corners.forEach((a, i) => {
       const b = parcel.corners[(i + 1) % 4]
       const key = Math.min(a.id, b.id) * nodes.length + Math.max(a.id, b.id)
@@ -408,12 +420,14 @@ export function cityPlan(
   // along a shore or sharing a landing with an existing crossing.
   const banks = [...shore].filter((a) => a.links.length)
   const spans: { a: Junction; b: Junction; length: number }[] = []
-  for (const [i, a] of banks.entries())
+  for (const [i, a] of banks.entries()) {
+    if (i % 64 === 0) yield
     for (let j = 0; j < i; j++) {
       const b = banks[j]
       const length = Math.hypot(a.x - b.x, a.z - b.z)
       if (length < 345) spans.push({ a, b, length })
     }
+  }
   function facesBank(a: Junction, b: Junction, length: number) {
     return a.links.every((l) => {
       const q = opposite(l, a)
@@ -432,8 +446,9 @@ export function cityPlan(
     const span = connect(a, b, true)
     if (span) bridges.push(span)
   }
-  avenues(nodes, site, c, s)
-  collapseStreets(nodes, phase)
+  yield* avenues(nodes, site, c, s)
+  yield* collapseStreets(nodes, phase)
+  yield
   const reached = new Set(connected(nodes))
   const streets = new Set<Street>()
   for (const a of nodes) {
@@ -466,7 +481,8 @@ export function cityPlan(
   }
   const served = new Set(blocks)
   for (const b of blocks) b.neighbors = b.neighbors.filter((n) => served.has(n))
-  const { fronts, lots } = waterfront(
+  yield
+  const { fronts, lots } = yield* waterfront(
     site,
     blocks.filter((b) => low.has(b)),
     sample,
@@ -477,7 +493,7 @@ export function cityPlan(
       b.options = ['Waterfront']
       b.weights.Waterfront = 1
     }
-  collapseZones(blocks, hospital)
+  yield* collapseZones(blocks, hospital)
   return { streets: [...streets], blocks, junctions: [...reached], fronts }
 }
 

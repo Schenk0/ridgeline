@@ -1,10 +1,21 @@
 // This controller is only bundled for pnpm fps. Follow the benchmark's
 // original river course in planet coordinates, even after a chart change.
 import { gravity } from '../src/aerodynamics.ts'
-import { course, direction } from '../src/chart.ts'
+import { civilisation } from '../src/civilisation.ts'
+import type { Planet } from '../src/geology.ts'
+import { course, direction, frameAt, transport } from '../src/chart.ts'
 import type { Flight } from '../src/flight.ts'
 import { valleyCourse } from '../src/planetSites.ts'
 import { clamp, surface, type World } from '../src/terrain.ts'
+
+// Start 30 km from the chart origin so a jet crosses the normal 32 km
+// streaming threshold on final approach to the largest city.
+export function cityApproach(planet: Planet) {
+  const { x, y, z } = planet.grid
+  const { cell } = civilisation(planet).towns.reduce((a, b) => a.population >= b.population ? a : b)
+  const city = frameAt([x[cell], y[cell], z[cell]])
+  return transport(city, direction(city, 0, 35200))
+}
 
 const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 let aircraft: Flight | undefined
@@ -15,7 +26,7 @@ export function guide(f: Flight, world: World) {
   const { frame } = world.atlas!
   if (f !== aircraft) {
     aircraft = f
-    route = valleyCourse(world.atlas!).map(({ x, z }) => direction(frame, x, z))
+    route = document.body.dataset.route === 'city' ? [] : valleyCourse(world.atlas!).map(({ x, z }) => direction(frame, x, z))
   }
   const jet = f.kind !== 'cub'
   const ahead = jet ? clamp(f.speed * 5, 220, 4200) : clamp(f.speed * 4.7, 220, 530)

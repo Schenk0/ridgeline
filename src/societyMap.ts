@@ -1,5 +1,8 @@
 import { agriculture, civilisation, generations, goods, independence, industry, mechanisation, minerals, sailing, statehood, type Town, type Shipment } from './civilisation.ts'
+import { frameAt } from './chart.ts'
 import type { Planet } from './geology.ts'
+import { planetSample } from './planetTerrain.ts'
+import { services } from './airTraffic.ts'
 import { airfields } from './planetSites.ts'
 import { cellAt, radius } from './sphere.ts'
 
@@ -13,7 +16,7 @@ export const societyKeys = [
   [['#ffca44', 'Cultural origin'], ['#fff', 'Settlement']],
   [['#865843', 'Poor'], ['#d4c880', 'Moderate'], ['#4cb676', 'Fertile']],
   [['#ec865a', minerals[1]], ['#b2a1ed', minerals[2]], ['#47deca', minerals[3]], ['#fff', 'Working mine']],
-  [['#ffca44', 'Parallel runways'], ['#fff', 'Single runway']],
+  [['#ffca44', 'Parallel runways'], ['#fff', 'Single runway'], ['#e9ad70', 'Dirt strip']],
 ]
 
 const count = (n: number) => Math.round(n).toLocaleString('en-US')
@@ -43,10 +46,20 @@ export function destinations(planet: Planet) {
   }
   feature('Largest city', countries, order[0])
   feature('Trading port', trade, order.find(t => t.port && t.traffic))
+  const { x, y, z } = planet.grid
+  const polar = order.filter(t => Math.abs(y[t.cell]) >= Math.cos(23.44 * Math.PI / 180))
+  feature('Polar port', countries, polar.find(t => t.port))
+  feature('Snowy settlement', countries, polar.find(({ cell: i }) => {
+    const frame = frameAt([x[i], y[i], z[i]])
+    const site = planetSample({ planet, frame }, 0, 0)
+    return site.temp < 0.107 && site.h > Math.max(7, site.water) && site.volcanic < 0.25
+  }))
   feature('Mining town', resources, order.find(t => t.mine))
   feature('Former centre', migration, order.find(t => t.peak > 2 * t.population))
   const hub = airfields(planet).find(a => a.parallel)
   if (hub) add('Airport hub · ' + hub.name, cellAt(planet.grid.size, ...hub.unit), aviation)
+  const strip = airfields(planet).find(a => a.dirt)
+  if (strip) add('Dirt strip · ' + strip.name, cellAt(planet.grid.size, ...strip.unit), aviation)
   for (const t of order) if (t.capital) add(t.name + ' · Capital', t.cell, countries)
   return group
 }
@@ -114,6 +127,14 @@ export function readSociety(planet: Planet, layer: number, i: number, generation
       const airport = field ?? (present && airfields(planet).find(a => a.town === i))
       if (field) story = field.name + ' serves ' + town.name + '. The population shown is for the town.'
       if (airport) values.push([airport.name, (airport.parallel ? '2 × ' : '') + count(airport.halfLength * 2) + ' m'])
+      if (airport && layer === aviation) {
+        for (const { from, to, jet } of services(planet)) {
+          const other = from.field === airport ? to.field : to.field === airport ? from.field : undefined
+          if (!other) continue
+          const city = s.towns.find(t => t.cell === other.town)
+          values.push([jet ? 'Airliner' : 'Bush plane', [city?.name, other.name].filter(Boolean).join(' · ')])
+        }
+      }
       if (layer === trade) {
         const id = s.towns.indexOf(town)
         const orders = consignments(shipments, id)
@@ -242,13 +263,14 @@ export function drawSociety(ctx: CanvasRenderingContext2D, planet: Planet, frame
       if (dot(6) <= .04 || (span > 500 && !a.parallel)) continue
       const u = scale*dot(0), v = -scale*dot(3)
       const cell = cellAt(planet.grid.size, ...a.unit)
-      if (span > 60) marker(cell, u, v, span < 250 ? a.name : '', a.parallel ? 4 : 2, a.parallel ? '#ffca44' : '#fff')
+      const color = a.parallel ? '#ffca44' : a.dirt ? '#e9ad70' : '#fff'
+      if (span > 60) marker(cell, u, v, span < 250 ? a.name : '', a.parallel ? 4 : 2, color)
       else {
         ctx.save()
         ctx.translate(u,v)
         ctx.rotate(a.trueHeading)
         const px = scale / (radius*1000)
-        ctx.fillStyle = a.parallel ? '#ffca44' : '#fff'
+        ctx.fillStyle = color
         for (const offset of a.parallel ? [0,a.parallel] : [0]) {
           const w = Math.max(a.halfWidth*px, 1)
           ctx.fillRect(offset*px-w,-a.halfLength*px, 2*w, a.halfLength*2*px)

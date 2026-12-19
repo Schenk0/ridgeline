@@ -11,9 +11,10 @@ import {
   waterSupply,
   type Air,
 } from './climate.ts'
+import { complete } from './generation.ts'
 import { districts, develop } from './districts.ts'
 import { graded } from './foundations.ts'
-import { iceCover } from './ice.ts'
+import { iceCover, iceEdge } from './ice.ts'
 import { regionalErosion } from './erosion.ts'
 import { clamp, gx, gz, hash, mix, noise, random, smooth } from './noise.ts'
 import { planetAirports } from './planetSites.ts'
@@ -49,11 +50,17 @@ export function createWorld(seed: number, drops = 220000, atlas?: Atlas) {
 }
 
 export function createPlanetWorld(atlas: Atlas, drops: number) {
+  return complete(preparePlanetWorld(atlas, drops))
+}
+
+export function* preparePlanetWorld(atlas: Atlas, drops: number) {
   const airports = planetAirports(atlas)
+  const region = yield* districts(atlas, airports.nearby(0, 0, Infinity))
+  yield
   return {
     ...buffers(atlas.planet.seed, drops), atlas, geology: undefined,
     shape: (x: number, z: number) => planetSample(atlas, x, z),
-    airports, districts: districts(atlas, airports.nearby(0, 0, Infinity)),
+    airports, districts: region,
   }
 }
 
@@ -88,8 +95,7 @@ function buffers(seed: number, drops: number) {
     h,
     water: h.slice(),
     geography: new Uint8Array(N * N * 4),
-    // Lake influence and bank roughness, shared with the water shader.
-    hydrology: new Uint8Array(2 * N * N),
+    hydrology: new Uint8Array(4 * N * N), // lake, bank, glacier, floating ice
     dryFooting: map(),
     initial: h.slice(),
     maps,
@@ -344,6 +350,8 @@ function landform(w: Crust, x: number, z: number, air: Air) {
     alpine,
     hills,
     desert,
+    berg: 0,
+    glacier: 0,
     dune,
     shelf,
   }
@@ -451,6 +459,8 @@ export function* pageRows(w: World, page: Page) {
         alpine,
         hills,
         desert,
+        berg,
+        glacier,
         dune,
         shelf,
       } = survey(w, x, z)
@@ -463,9 +473,11 @@ export function* pageRows(w: World, page: Page) {
       // Carry the construction mask to the erosion and displacement pass.
       climate[k * 4 + 3] = Math.round(255 * (grade?.weight ?? 1))
       w.water[k] = water
-      w.hydrology[2 * k] = 255 * pool
+      w.hydrology[4 * k] = 255 * pool
+      w.hydrology[4 * k + 2] = glacier
+      w.hydrology[4 * k + 3] = berg ? 255 : 0
       // Carry the signed sediment bias into the slope pass.
-      w.hydrology[2 * k + 1] = Math.round(127 + 127 * bend)
+      w.hydrology[4 * k + 1] = Math.round(127 + 127 * bend)
       const packed = clamp(Math.round(water * (w.atlas ? 8 : 32)), 0, 65535)
       w.geography[k * 4] = packed >> 8
       w.geography[k * 4 + 1] = packed & 255
@@ -502,8 +514,8 @@ export function* pageRows(w: World, page: Page) {
       const slope = Math.hypot(base[i + 1] - base[i - 1], base[i + width] - base[i - width]) / (2 * cell)
       // Sand and silt smooth the bed of a low-gradient bay or point bar.
       // At a cut bank or a rocky headland the joints stay exposed.
-      const bend = (w.hydrology[2 * k + 1] - 127) / 127
-      w.hydrology[2 * k + 1] = 255 * smooth(0.018, 0.285, slope - 0.12 * bend)
+      const bend = (w.hydrology[4 * k + 1] - 127) / 127
+      w.hydrology[4 * k + 1] = 255 * smooth(0.018, 0.285, slope - 0.12 * bend)
       // On an elevated plain, exposed rock still follows the local slope.
       const exposure = w.atlas
         ? 0.71 * (maps.mountains[k] / 255) * smooth(0.06, 0.44, slope)
@@ -736,6 +748,10 @@ function chartPoint(world: World, x: number, z: number) {
 export function frozenWater(world: World, x: number, z: number, level: number) {
   if (!world.atlas) return false
   const [u, v] = chartPoint(world, x, z)
+  if (level > 0 && channel(world.hydrology, N, x / cell, z / cell, 4, 3) > 0) {
+    if (level >= iceEdge) return true
+    level = 0
+  }
   return iceCover(...direction(world.atlas.frame, u, v), level, world.seed) >= 0.5
 }
 
@@ -754,7 +770,7 @@ function naturalGround(world: World, x: number, z: number) {
   if (amplitude && h > 2) h += amplitude * smooth(2, 62, h) * relief(u, v, world.seed, h)
   const margin = 1 - smooth(1, 6, Math.abs(h - water))
   if (!margin) return h
-  const rock = channel(world.hydrology, N, x / cell, z / cell, 2, 1)
+  const rock = channel(world.hydrology, N, x / cell, z / cell, 4, 1)
   return h + margin * (0.14 + 0.86 * rock) * shoreRelief(u, v, world.seed)
 }
 export function surface(world: World, x: number, z: number) {
@@ -782,10 +798,11 @@ export function biome(world: World, x: number, z: number) {
   }
   if (y <= water) {
     if (frozenWater(world, x, z, water)) return 'Frozen water'
-    if (world.hydrology[i / 2] > 232) return 'Lake'
+    if (world.hydrology[i] > 232) return 'Lake'
     if (world.geography[i + 2] <= 127) return 'Ocean'
     return 'River'
   }
+  if (world.hydrology[i + 2] >= 20) return 'Ice and snow'
   if (y < 7 && world.geography[i + 2] < 139) return 'Coast'
   if (world.geography[i + 3] > 65) return 'Volcanic'
   if (t < 0.107 || (!world.atlas && y > 1200 + 900 * t)) return 'Ice and snow'

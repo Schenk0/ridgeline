@@ -14,6 +14,8 @@ function layout(site: Airport) {
   const office = Math.floor(bays / 2)
   const tower = site.halfLength > 920 || rand() < 0.21
   const trim = [0x526c79, 0x546560, 0x86493c, 0x444f57][Math.floor(rand() * 4)]
+  if (site.dirt)
+    return [{ x: 65, z: 0, depth: 14, width: 21, height: 5, cab: 0, admin: false, trim }]
   if (site.parallel) {
     const hangars = [-245, -178, 178, 245].map(z =>
       ({ x: 162, z, depth: 44, width: 58, height: 14, cab: 0, admin: false, trim }))
@@ -32,7 +34,7 @@ function layout(site: Airport) {
 }
 
 export function hitsBuilding(site: Airport, across: number, aft: number, agl: number) {
-  if (agl > 30 || across < 155 || across > 265 || Math.abs(aft) > 274) return false
+  if (agl > 30 || across < (site.dirt ? 65 : 155) || across > 265 || Math.abs(aft) > 274) return false
   if (site.parallel && agl < 7 && gates.some(z => Math.abs(aft - z) < 3)) {
     const x = Math.abs(across - 210)
     if (x > 49 || agl > 3) return true
@@ -158,6 +160,11 @@ function build(site: Airport) {
   for (const center of site.parallel ? [0, site.parallel] : [0]) {
     for (const side of [-1, 1]) {
       const x = center + side * (site.halfWidth + 2)
+      if (site.dirt) {
+        for (const z of [-site.halfLength, 0, site.halfLength])
+          box(x - 0.6, 0, z, 1.2, 0.65, 3, 0xfff6df)
+        continue
+      }
       for (let i = 0; i <= steps; i++) {
         const z = ((2 * i) / steps - 1) * site.halfLength
         box(x - 0.1, -0.1, z, 0.2, 0.47, 0.2, 0xe9a12a)

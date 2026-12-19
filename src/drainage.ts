@@ -245,6 +245,6 @@ export function drain(height: Float32Array, neighbors: Int32Array, area: Float32
     if (final.receiver[i] >= 0) fill(i, final.receiver[i])
   }
   // These volumes belong to the network that actually carried them.
-  return { flow: final.flow, receiver: final.receiver, erosion, deposition, lakeDepth,
+  return { order: final.order, flow: final.flow, receiver: final.receiver, erosion, deposition, lakeDepth,
     drift, sedimentOut: load, sedimentReceiver: receiver, sedimentCatchment: flow }
 }

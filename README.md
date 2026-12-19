@@ -35,6 +35,10 @@ The game opens on seed **458**. Use **Flight settings → Random seed → Genera
 
 Try **M → Explore → Frozen lake → Fly here** to practice an ice landing. Pale blue ice supports the wheels with reduced steering and braking grip. Dark open water between floes still ends the flight.
 
+On seed **458**, open **M → Explore → Icebergs** to see floating ice near the edge of the pack. Icebergs stay in place during flight. Choose **Glacier** to follow a tongue of ice from its snowy catchment. Compare **Polar port** at Kimener on the tundra with **Snowy settlement** at Fofidor on permanent snow. Explore only lists features found on that planet.
+
+![A bush plane flying over broken pack ice on seed 458](docs/polar-ice.jpg)
+
 For a separate geology lab with time stages and plate motion, open `dist/Planet.html` after `pnpm build`, or visit `/planet.html` during development. It uses the same planet for the same seed. [Read about its controls, model and sources](docs/planet.md).
 
 ## Follow a shipment
@@ -46,8 +50,6 @@ On seed **458**, open **M → Explore → Largest city**. Select **Trade** and e
 To compare the [daytime approach](docs/himeles-approach.jpg) with the city at night, set **Flight settings → Local solar time** to midnight after choosing **Fly here**. Look for the brighter avenues leading into Himeles. A white headlight, a string of wagon lights and a red tail light mark a moving freight train.
 
 ![Himeles and surrounding towns at midnight from 17 km south on seed 458](docs/himeles-night.jpg)
-
-Try **Explore → Airport hub**. Center either strip and choose **Take off left** or **Take off right**. **Set waypoint** also remembers which runway you picked.
 
 Choose **M → History** to center the globe on the first human origin. Press play or drag the slider through 280 generations. Compare generation 200 with today to see the growth of the big industrial cities. Switch between **Migration**, **Cultures**, **Countries**, **Trade**, **Fertility** and **Minerals** to compare the same generation. **Today** returns to the final generation. **Aviation** and flight always use the present day.
 
@@ -64,6 +66,18 @@ The truss bridge at **3.950° N, 170.962° E** carries an avenue across the inle
 Fly east from Laziman to the **Open pit** at **5.487° N, 173.749° E**. The coal seam continues outside town. The [site planner](src/infrastructure.ts) looks for the same mineral in the same country, with a dry approach from a regional road. These pits represent existing production in the trade ledger.
 
 Southwest of Himeles, look for the **Military base** at **2.835° N, 169.353° E**. Capitals and historic border forts can support a road-served base on gentle terrain. The marked helicopter pad is a visual landmark. The base has no runway or takeoff option.
+
+## Watch the airport traffic
+
+On seed **458**, stay parked on the starting runway at PA94. An airliner passes overhead on final and another rolls down the parallel runway. Traffic follows the flight clock and pauses with the game. Other aircraft are scenery and can pass through yours.
+
+![Airliner arriving at PA94 on seed 458](docs/arrival.jpg)
+
+Open **M → Explore → Airport hub**. Center either strip and choose **Take off left** or **Take off right**. **Set waypoint** also remembers which runway you picked. On the **Aviation** layer, expand **Local history and economy** at an airport to see its scheduled connections.
+
+Press **1** for the bush plane, then choose **M → Explore → Dirt strip → Take off**. At XP78, move **Flight settings → Local solar time** to **14:00** to see the white markers at the ends of the unlit 700 m strip. The Raptor needs 1,200 m for runway starts and landing practice. The Blackbird and Spirit need 1,600 m. Switching to a jet on a shorter strip moves you to the nearest suitable airport.
+
+![Bush plane at XP78 on seed 458 at 14:00 local time](docs/dirt-strip.jpg)
 
 ## Inspect the boats
 
@@ -207,12 +221,18 @@ cp dist/Benchmark.html dist/base.html
 pnpm fps --html dist/base.html > dist/before.json
 pnpm fps > dist/after.json
 pnpm fps --aircraft raptor --seed 109 --viewport 1920x1080 --warmup 5 --duration 30
+
+# Fly over Himeles and through a regional chart change.
+pnpm fps --route city --aircraft blackbird --seed 458 --warmup 2 --duration 62
 ```
+
+The city route starts 5.2 km south of the largest city, already 30 km from the chart origin. The aircraft flies straight ahead with terrain following. At 32 km the game starts preparing the next chart. Keep the warmup short to capture that crossing. Check `chartSwapsMs` for the times when a new chart actually took over. Use a benchmark built with city support for this route.
 
 Compare repeated runs on the same machine with matching Chromium version, renderer, window mode and flight settings. Read these JSON fields together.
 
 - `fps` counts completed frame intervals per elapsed second. The runner times browser animation frames with a WebGL scenery draw. It cannot verify physical display presentation.
 - `frameMs.p95` is the interval that 95% of frames met or beat. Check `p99` and `max` for hitches the average hides.
+- `longest` lists the five longest intervals with their start times in the sample. New benchmark builds include distance from the chart origin (`km`) and wall time spent on tile streaming, chart work, simulation and rendering at the start of each interval. Render time includes command submission. GPU execution can continue after the callback returns.
 - `sceneryFrames` counts frames at each terrain resolution. The game can keep FPS up by reducing scenery detail while leaving the aircraft and instruments sharp.
 
 ## Contributing

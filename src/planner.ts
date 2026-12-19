@@ -241,7 +241,8 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     el('processes').textContent = data ? [data.story, ...data.values.map(row => row.join('  ·  '))].filter(Boolean).join('\n') : info.explanation
     el('downstream').hidden = !!data || view.planet.receiver[cell] < 0
     const town = index === 0 && civilisation(view.planet).towns.find(t => t.cell === cell)
-    const airfield = runway && (runway.name + ' · ' + (runway.parallel ? '2 × ' : '') + 2 * runway.halfLength + ' m')
+    const airfield = runway && (runway.name + ' · ' + (runway.parallel ? '2 × ' : '') +
+      2 * runway.halfLength + (runway.dirt ? ' m dirt · Bush plane' : ' m'))
     const local = clockLabel(solarMinutes(focus, view.sky.sun)) + ' local'
     el('orbit-location').textContent = [airfield || (town && town.name), data?.title, local, coordinates(focus).replaceAll('° ', '°\u00a0')].filter(Boolean).join(' · ')
     const range = distance < 1 ? 'Aircraft position' : (distance / 1000).toFixed(2) + ' km · ' + degrees + '°'
