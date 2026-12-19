@@ -434,6 +434,31 @@ test('city collision follows a lot across a rotated terrain chart and clears a r
   assert.ok(!hitsHouse(w, x, z, 0))
 })
 
+test('Kivo keeps its street plan but plants fewer trees on dry soil and none in permanent snow', () => {
+  const { grid, seed } = world
+  const i = 536884
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const w = createWorld(seed, 0, { planet: world, frame })
+  const city = w.districts!
+  const shape = w.shape
+  const site = pageIndex(-1, -1)
+  function grow(temp: number, wet: number, dry: number) {
+    w.shape = (x, z) => ({ ...shape(x, z), temp, wet, dry })
+    generatePage(w, { x: -1, z: -1 })
+    return city.gardens[site]!
+  }
+  const lush = grow(0.6, 0.8, 0)
+  const buildings = city.blocks[site]
+  const desert = grow(0.7, 0.08, 1)
+  assert.ok(desert.length > 0 && desert.length < lush.length / 4)
+  const cold = grow(0.28, 0.8, 0)
+  assert.ok(cold.length > desert.length && cold.length < lush.length)
+  for (let k = 3; k < cold.length; k += 4) assert.ok(cold[k] < 1)
+  assert.equal(grow(0.06, 0.8, 0).length, 0)
+  assert.deepEqual(city.blocks[site], buildings)
+  assert.deepEqual(grow(0.7, 0.08, 1), desert)
+})
+
 test('Susifan hillside foundations stay level across page boundaries', () => {
   const { grid, seed } = world
   const i = 539430

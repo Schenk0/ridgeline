@@ -3,6 +3,7 @@ import {
   landscape,
   chimney,
   lampPost,
+  lawn,
   garden,
   patio,
   corners,
@@ -683,6 +684,18 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   function inside(x: number, z: number) {
     return x >= west && z >= north && x < west + span && z < north + span
   }
+  // Sample the owning cell, even at the edge of a freshly loaded page.
+  // A few irrigated trees survive drought. All need a growing season.
+  function plant(x: number, z: number, height: number, key: number) {
+    const k = 4 * ((Math.floor(x / cell) & (N - 1)) + (Math.floor(z / cell) & (N - 1)) * N)
+    const temp = w.climate[k] / 255
+    const water = smooth(0.2, 0.52, w.climate[k + 1] / 255) * (1 - w.climate[k + 2] / 255)
+    const growth = smooth(0.17, 0.34, temp) * (0.12 + 0.88 * water)
+    if ((key & 65535) / 65536 >= growth) return
+    const trait = (key >>> 16) / 65536
+    const broad = temp + 0.22 * (trait - 0.5) > 0.46
+    gardens.push(x, z, height * (0.65 + 0.35 * growth), Number(broad) + trait)
+  }
   function dryLot(x: number, z: number) {
     const k = halo + Math.floor((x - west) / cell) + (halo + Math.floor((z - north) / cell)) * width
     return [k, k + 1, k + width, k + width + 1].every(
@@ -700,7 +713,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         const x = p.x - (p.yard + 40) * p.c - v * p.s,
           z = p.z - (p.yard + 40) * p.s + v * p.c
         if (inside(x, z) && dryLot(x, z) && !nearby(x, z, 12).length && !reserved(airport, x, z))
-          gardens.push(x, z, 9 + (v & 4), 1.4)
+          plant(x, z, 9 + (v & 4), hash(v, p.quay, seed))
       }
     }
     // Fort walls share corners. Keep the whole enclosure on one terrace.
@@ -742,7 +755,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       if (f.shop && u >= 0) {
         details.push(X, Z, 1.8, 1.8, c, s, 2.7, parasol + (n % 4) / 4, X, Z, 0.16, 0.16, c, s, 2.7, counter)
       } else {
-        gardens.push(X, Z, 7 + (n & 3), 1.25)
+        plant(X, Z, 7 + (n & 3), hash(u, n, seed))
         details.push(X, Z, 1.9, 1.9, c, s, 0.62, planter)
         details.push(X - s * 2.7, Z + c * 2.7, 1.5, 0.4, c, s, 0.75, bench)
       }
@@ -848,20 +861,18 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       homes,
       clear,
       (points, material) => {
-        if (material < garden || material > patio) surface(points, material)
+        // Flight shades open lawns from the filtered land-use mask.
+        if (material !== lawn && (material < garden || material > patio)) surface(points, material)
         if (inside(block.x, block.z)) city.drawSurface?.(points, material)
       },
       ({ x, z, a, d, c, s }, h, style) => {
         if (inside(x, z)) details.push(x, z, a, d, c, s, h, style)
       },
       ({ x, z }, key) => {
-        if (inside(x, z))
-          gardens.push(
-            x,
-            z,
-            6 + ((key >> 4) & 3) + (block.zone === 'Park' ? 4 : 0),
-            1 + (key >>> 12) / 1048576,
-          )
+        if (inside(x, z)) {
+          const height = 6 + ((key >> 4) & 3) + (block.zone === 'Park' ? 4 : 0)
+          plant(x, z, height, hash(key, block.key, seed))
+        }
       },
     )
     for (const { x, z, a, d, c, s, style, yard } of homes) pad(x, z, a, d, c, s, style, block, yard)
@@ -885,7 +896,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       !occupied(x, z)
     )
       return
-    gardens.push(x, z, 9 + (n & 7), 1.6)
+    plant(x, z, 9 + (n & 7), n)
     if (n & 8) {
       details.push(x, z, 3.8, 2.4, c, s, 0.65, planter)
       details.push(x + s * 3.1, z - c * 3.1, 1.6, 0.4, c, s, 0.8, bench)
@@ -1036,7 +1047,8 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         Math.hypot(base[idx + 1] - base[idx - 1], base[idx + width] - base[idx - width]) / (2 * cell)
       if (slope > 0.27) continue
       const block = blocks[n]
-      const urban = !block || protectedSite ? 0 : block.zone === 'Park' ? 0.35 : 0.54 + 0.46 * block.density
+      // Separate open and paved blocks even after individual paths fade.
+      const urban = !block || protectedSite ? 0 : block.zone === 'Park' ? 0.35 : block.zone === 'Houses' ? 0.6 : 1
       if (block && urban > 0 && dry && shoulder < 1 && !landUse[t + 3]) {
         const weight = dry * (1 - shoulder)
         const pad = block.level
