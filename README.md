@@ -49,6 +49,10 @@ The same slider is available under **Civilisation** in `dist/Planet.html`.
 
 On seed **458**, zoom in on the **Surface** map southwest of Laziman. The rail depot at **5.158° N, 172.148° E** has a siding, a loading platform and a road into the yard. Set a waypoint or choose **Fly here**. Follow the main line southwest toward Milamir to catch a freight train.
 
+![Seed 458 freight depot near Laziman, truss bridge in Himeles, open pit and military base](docs/infrastructure.png)
+
+The truss bridge at **3.950° N, 170.962° E** carries an avenue across the inlet at Himeles. Watch your clearance over the crossbeams.
+
 Fly east from Laziman to the **Open pit** at **5.487° N, 173.749° E**. The coal seam continues outside town. The [site planner](src/infrastructure.ts) looks for the same mineral in the same country, with a dry approach from a regional road. These pits represent existing production in the trade ledger.
 
 Southwest of Himeles, look for the **Military base** at **2.835° N, 169.353° E**. Capitals and historic border forts can support a road-served base on gentle terrain. The marked helicopter pad is a visual landmark. The base has no runway or takeoff option.
