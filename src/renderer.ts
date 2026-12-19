@@ -231,6 +231,7 @@ export function renderer(gl: WebGL2RenderingContext) {
   const trailPoints = gl.getUniformLocation(vapor.p, 'points[0]')
   const lastPoint = gl.getUniformLocation(vapor.p, 'lastPoint')
   const plane = program(shader.planeVert, shader.planeFrag)
+  const gauges = gl.getUniformLocation(plane.p, 'gauges')
   const propSpin = gl.getUniformLocation(plane.p, 'propSpin')
   let bladeAngle = 0,
     lastTime = 0
@@ -957,13 +958,15 @@ export function renderer(gl: WebGL2RenderingContext) {
       const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight
       const speed = Math.min(1, f.speed / f.profile.top)
       const jet = jetId[f.kind]
-      const fov = Math.max(0.94 + speed * (jet ? 0.32 : 0.12), 2 * Math.atan(0.65 / aspect))
       mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
       const crash = f.impact
       const splash = crash?.effect === 'splash'
       if (!jet && !crash) bladeAngle = spinPropeller(bladeAngle, f.power, Math.max(0, time - lastTime))
       lastTime = time
       if (crash) mode = 'chase'
+      // A seated pilot should see the same instruments at idle and full speed.
+      const lens = mode === 'pilot' ? (jet ? 1.15 : 1.04) : 0.94 + speed * (jet ? 0.32 : 0.12)
+      const fov = Math.max(lens, 2 * Math.atan(0.65 / aspect))
       camera.update(f, mode, time, world, impactTime)
       mat4.perspective(
         projection,
@@ -1194,7 +1197,8 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.clear(gl.DEPTH_BUFFER_BIT)
         model[12] = model[13] = model[14] = 0
         gl.uniformMatrix4fv(plane.model, false, model)
-        gl.uniform1f(plane.jet, f.kind === 'spirit' ? -1 : 0)
+        gl.uniform1f(plane.jet, -1)
+        gl.uniform4f(gauges, speed, f.y / 1000, f.climb, f.trueHeading)
         aircraft.drawCockpit()
       }
       if (crash || mode === 'pilot') {

@@ -293,8 +293,10 @@ function propeller(mesh: Airframe) {
 export function cockpit(kind: Kind) {
   const mesh = new Airframe()
   const trim: V = [0.19, 0.21, 0.23]
-  const frame = kind === 'cub' ? gold : kind === 'raptor' ? trim : navy
-  const padding: V = kind === 'cub' ? [0.35, 0.19, 0.11] : [0.19, 0.21, 0.16]
+  const cub = kind === 'cub'
+  const fighter = kind === 'raptor'
+  const frame = cub ? gold : fighter ? trim : navy
+  const padding: V = cub ? [0.35, 0.19, 0.11] : [0.19, 0.21, 0.16]
   const webbing: V = [0.42, 0.39, 0.31]
   const liner: V = [0.12, 0.14, 0.16]
 
@@ -308,11 +310,39 @@ export function cockpit(kind: Kind) {
     mesh.loft([end(z - d / 2), end(z + d / 2)], color, color, color, false)
   }
 
+  // Negative blue selects instrument glass. Its integer part selects the
+  // display in planeFrag and the fraction gives its radius in metres.
+  const instrument = { attitude: 1, engines: 2, compass: 3, speed: 4, altitude: 5, climb: 6, power: 7, twins: 8 }
+  type Instrument = keyof typeof instrument
+  function face(x: number, y: number, r: number, type: Instrument): V {
+    return [1 + x, -y, -instrument[type] - r]
+  }
+
+  function dial(x: number, y: number, z: number, r: number, type: Instrument) {
+    mesh.hull(x, [
+      [z, y, r, r],
+      [z + 0.012, y, r, r],
+      [z + 0.018, y, r * 0.91, r * 0.91],
+      [z + 0.019, y, r * 0.82, r * 0.82],
+    ], (i) => (i === 1 ? trim : black), 24, black, face(x, y, r * 0.82, type))
+  }
+
+  function screen(x: number, y: number, z: number, r: number, type: Instrument) {
+    panel(x, y, z, 2 * r + 0.052, 2 * r + 0.05, 0.052, black)
+    panel(x, y, z + 0.027, 2 * r, 2 * r, 0.008, face(x, y, r, type))
+    for (let i = -2; i <= 2; i++) {
+      panel(x + i * r * 0.38, y + r + 0.012, z + 0.03, 0.018, 0.01, 0.012, i === 2 ? light : trim)
+      for (const s of sides)
+        panel(x + s * (r + 0.013), y + i * r * 0.37, z + 0.03, 0.01, 0.016, 0.012, trim)
+    }
+  }
+
+  const light: V = [0.23, 0.72, 0.61]
+
   if (kind === 'spirit') {
     // The pilot sits to the left of the center post. Both stations share
     // the glare shield, overhead console and the low wraparound sill.
     const center = 0.53
-    const light: V = [0.23, 0.72, 0.61]
     panel(center, -1.05, -0.21, 2.66, 0.12, 2.2, navy)
     panel(center, -0.3, 0.66, 2.7, 1.65, 0.16, liner)
     panel(center, 0.39, -0.05, 2.5, 0.14, 1.64, navy)
@@ -321,6 +351,15 @@ export function cockpit(kind: Kind) {
     panel(center, -0.273, -1.18, 2.62, 0.05, 0.32, black)
     panel(center, -0.296, -1.025, 2.52, 0.018, 0.032, trim)
     panel(center, -0.82, -0.25, 0.32, 0.5, 1.74, liner)
+    // Shared navigation screen, thrust quadrant and standby instruments.
+    screen(center, -0.448, -1.032, 0.104, 'compass')
+    for (let i = 0; i < 4; i++) {
+      const x = center + (i - 1.5) * 0.057
+      panel(x, -0.564, -0.802, 0.034, 0.016, 0.295, black)
+      mesh.tube([x, -0.57, -0.8], [x, -0.445, -0.735], 0.012, steel)
+      panel(x, -0.441, -0.732, 0.05, 0.056, 0.078, black)
+      panel(x, -0.435, -0.69, 0.026, 0.006, 0.01, ivory)
+    }
     mesh.tube([center, -0.265, -1.27], [center, 0.34, -0.84], 0.038, navy)
     for (const s of sides) {
       const wall = center + s * 1.28
@@ -347,12 +386,13 @@ export function cockpit(kind: Kind) {
         const x = seat + side * 0.23
         panel(seat + side * 0.16, -0.28, 0.22, 0.055, 0.49, 0.04, webbing)
         panel(seat + side * 0.16, -0.21, 0.19, 0.067, 0.045, 0.02, steel)
-        panel(x, -0.45, -1.032, 0.306, 0.267, 0.072, black)
-        // Mark the display glass with negative blue, as on the exterior windows.
-        panel(x, -0.45, -0.992, 0.245, 0.199, 0.012, [0.02, 0.06, -0.075])
+        screen(x, -0.45, -1.032, 0.106, side === s ? 'attitude' : 'engines')
+        dial(x, -0.674, -1.069, 0.074, side === s ? 'speed' : 'altitude')
+        panel(x, -0.293, -0.988, 0.315, 0.055, 0.082, navy)
         for (let i = -2; i <= 2; i++) {
-          panel(x + i * 0.048, -0.336, -0.99, 0.03, 0.014, 0.014, i === 2 ? light : trim)
-          panel(x - 0.137, -0.45 + i * 0.04, -0.99, 0.014, 0.023, 0.018, trim)
+          const knob = x + i * 0.056
+          mesh.tube([knob, -0.293, -0.95], [knob, -0.293, -0.92], 0.019, trim, 12)
+          panel(knob, -0.284, -0.92, 0.004, 0.014, 0.003, ivory)
         }
       }
       for (let i = 0; i < 4; i++) {
@@ -368,14 +408,13 @@ export function cockpit(kind: Kind) {
   }
 
   // Overlap the footwell, firewall and aft bulkhead so the corners stay opaque.
-  panel(0, -1.09, -0.07, 0.96, 0.1, 1.5, navy)
-  panel(0, -0.82, -0.72, 0.96, 0.55, 0.16, liner)
+  panel(0, -1.09, -0.12, 0.96, 0.1, 1.6, navy)
+  panel(0, -0.82, -0.84, 0.96, 0.55, 0.16, liner)
   panel(0, -0.48, 0.59, 0.98, 1.26, 0.12, liner)
   panel(0, 0.12, 0.57, 0.94, 0.08, 0.16, navy)
   // Only the Raptor has a clear bubble overhead.
-  if (kind !== 'raptor') {
-    const cub = kind === 'cub'
-    const roof = cub ? 0.2 : 0.32
+  if (!fighter) {
+    const roof = cub ? 0.2 : 0.19
     const width = cub ? 0.86 : 0.56
     panel(0, roof + 0.03, 0.08, width, 0.06, 1.08, liner)
     panel(0, roof / 2, 0.575, 0.9, roof + 0.03, 0.08, navy)
@@ -393,23 +432,79 @@ export function cockpit(kind: Kind) {
   panel(0, 0, 0.32, 0.244, 0.214, 0.036, padding)
   for (const x of [-0.08, 0, 0.08]) panel(x, 0, 0.302, 0.077, 0.19, 0.018, padding)
 
-  const brow = [
-    [0.14, -0.3],
-    [0.24, -0.32],
-    [0.3, -0.38],
-    [0.51, -0.42],
-    [0.51, -0.86],
-  ]
+  // Recess the instrument face under a projecting glare shield.
+  const brow = cub
+    ? [[0.18, -0.259], [0.32, -0.28], [0.43, -0.35], [0.43, -0.75]]
+    : [[0.17, -0.228], [0.285, -0.27], [0.33, -0.32], [0.455, -0.34], [0.455, -0.82]]
+  const fascia: V = cub ? [0.39, 0.26, 0.15] : fighter ? navy : [0.23, 0.26, 0.27]
+  const front = -0.74
   mesh.loft(
-    [-0.88, -0.64, -0.6].map((z) => section(z, brow)),
-    (i) => (i ? trim : navy),
-    black,
-    black,
-    false,
+    [-0.93, front].map((z) => section(z, brow)),
+    navy, black, fascia, false,
   )
   for (const s of sides) {
+    let a: V = [0, brow[0][1], front]
+    for (const [x, y] of brow.slice(0, -1)) {
+      const b: V = [s * x, y, front]
+      mesh.tube(a, b, 0.016, black)
+      a = b
+    }
+    for (let i = 0; i < 5; i++) {
+      const x = s * (0.19 + i * 0.041)
+      const y = cub ? -0.486 : -0.58
+      mesh.tube([x, y, front], [x, y, front + 0.016], 0.014, black)
+      mesh.tube([x, y, front + 0.016], [x, y + 0.014, front + 0.044], 0.006, steel)
+    }
+  }
+  if (cub) {
+    dial(0, -0.357, front, 0.076, 'attitude')
+    for (const s of sides) {
+      dial(s * 0.158, -0.36, front, 0.068, s < 0 ? 'speed' : 'altitude')
+      dial(s * 0.289, -0.387, front, 0.048, s < 0 ? 'power' : 'climb')
+      // Join the tubular windshield posts already drawn by the airframe.
+      mesh.tube([s * 0.31, -0.34, -0.79], [s * 0.31, -0.285, -0.735], 0.026, navy)
+      for (const x of [0.083, 0.234, 0.356]) {
+        const y = x > 0.3 ? -0.375 : -0.297
+        mesh.tube([s * x, y, front], [s * x, y, front + 0.006], 0.007, steel)
+      }
+    }
+    dial(0, -0.511, front, 0.063, 'compass')
+  } else if (fighter) {
+    // Unbroken bubble canopy, twin combiner supports and three multifunction displays.
+    screen(0, -0.39, -0.72, 0.117, 'attitude')
+    for (const s of sides) {
+      screen(s * 0.27, -0.447, -0.72, 0.086, s < 0 ? 'compass' : 'twins')
+      mesh.tube([s * 0.111, -0.065, -0.89], [s * 0.083, -0.038, -0.899], 0.006, trim)
+      mesh.tube([s * 0.128, -0.25, -0.8], [s * 0.111, -0.065, -0.89], 0.012, trim)
+      panel(s * 0.126, -0.214, -0.8, 0.05, 0.072, 0.084, black)
+      panel(s * 0.205, -0.316, -0.731, 0.075, 0.047, 0.038, black)
+      for (let i = -1; i <= 1; i++)
+        panel(s * 0.205 + i * 0.02, -0.316, -0.71, 0.014, 0.013, 0.01, i ? trim : light)
+    }
+    mesh.tube([-0.083, -0.038, -0.899], [0.083, -0.038, -0.899], 0.0025, [0.21, 0.51, 0.45])
+    panel(0, -0.218, -0.802, 0.21, 0.038, 0.104, black)
+    panel(0, -0.198, -0.8, 0.15, 0.006, 0.072, [0.08, 0.38, 0.31])
+  } else {
+    // Blackbird pressure cabin with a narrow, faceted windscreen and pairs of engine gauges.
+    dial(0, -0.359, front, 0.094, 'attitude')
+    dial(0, -0.554, front, 0.082, 'compass')
+    for (const s of sides) {
+      dial(s * 0.174, -0.36, front, 0.062, s < 0 ? 'speed' : 'altitude')
+      dial(s * 0.168, -0.493, front, 0.057, s < 0 ? 'climb' : 'power')
+      panel(s * 0.335, -0.451, front, 0.17, 0.19, 0.016, navy)
+      dial(s * 0.335, -0.422, front + 0.009, 0.055, 'power')
+      for (let i = -2; i <= 2; i++)
+        panel(s * 0.335 + i * 0.027, -0.508, -0.721, 0.018, 0.019, 0.025, i === 0 ? amber : trim)
+      const corner: V = [s * 0.163, 0.177, -0.417]
+      mesh.tube([s * 0.335, -0.331, -0.804], corner, 0.031, navy)
+      mesh.tube([s * 0.372, -0.336, -0.784], [s * 0.202, 0.18, -0.412], 0.013, trim)
+      mesh.tube(corner, [s * 0.218, 0.182, 0.44], 0.032, navy)
+      mesh.tube(corner, [0, 0.184, -0.414], 0.031, black)
+    }
+  }
+  for (const s of sides) {
     // Window sill, side console and rear canopy bow.
-    panel(s * 0.46, -0.73, -0.06, 0.08, 0.69, 1.46, liner)
+    panel(s * 0.46, -0.73, -0.11, 0.08, 0.69, 1.56, liner)
     panel(s * 0.36, -0.83, -0.04, 0.2, 0.49, 1.22, navy)
     panel(s * 0.35, -0.59, -0.1, 0.19, 0.04, 0.98, trim)
     panel(s * 0.35, -0.572, -0.31, 0.15, 0.012, 0.47, black)
@@ -421,7 +516,6 @@ export function cockpit(kind: Kind) {
     mesh.tube([s * 0.45, -0.4, 0.53], [s * 0.4, 0.17, 0.47], 0.034, frame)
     mesh.tube([s * 0.4, 0.17, 0.47], [s * 0.24, 0.33, 0.39], 0.035, frame)
     mesh.tube([s * 0.24, 0.33, 0.39], [0, 0.36, 0.38], 0.035, frame)
-    mesh.tube([s * 0.28, 0.315, -0.46], [s * 0.27, 0.31, 0.42], 0.018, navy)
 
     // Shoulder straps and adjustment buckles.
     panel(s * 0.17, -0.075, 0.31, 0.054, 0.024, 0.1, webbing)
@@ -434,31 +528,19 @@ export function cockpit(kind: Kind) {
       panel(s * 0.145, -0.91 - j * 0.04, -0.5, 0.13, 0.018, 0.012, black)
 
     mesh.tube([s * 0.46, -0.42, -0.74], [s * 0.46, -0.35, 0.55], 0.047, navy)
-    for (const [x, y] of [[0.11, -0.325], [0.23, -0.348], [0.33, -0.41]]) {
-      mesh.tube([s * x, y, -0.602], [s * x, y, -0.596], 0.006, steel)
+    if (fighter) {
+      // Canopy locking rail and latches.
+      panel(s * 0.436, -0.356, -0.102, 0.061, 0.048, 1.186, trim)
+      for (const z of [-0.62, -0.36, 0.1])
+        panel(s * 0.414, -0.35, z, 0.052, 0.067, 0.069, black)
     }
-
-    // The Cub already has structural windshield posts on its exterior mesh.
-    if (kind === 'cub') continue
-    // Sweep the inner seal and outer post together around the windshield.
-    const arch = [
-      [0.46, -0.45, -0.74, 0],
-      [0.44, 0.14, -0.56, 0.12],
-      [0.42, 0.21, -0.53, 0.6],
-      [0.37, 0.27, -0.49, 0.95],
-      [0.26, 0.33, -0.45, 1.3],
-      [0, 0.36, -0.44, Math.PI / 2],
-    ]
-    mesh.loft(
-      arch.map(([x, y, z, angle]) =>
-        circle(12, (c, h) => [
-          s * (x + 0.029 * c * Math.cos(angle)),
-          y + 0.029 * c * Math.sin(angle),
-          z + 0.022 * h,
-        ]),
-      ),
-      (_, j) => (j >= 4 && j <= 7 ? black : frame),
-    )
+  }
+  if (fighter) {
+    mesh.tube([0.334, -0.58, -0.19], [0.319, -0.403, -0.16], 0.037, black)
+    panel(0.315, -0.396, -0.168, 0.088, 0.074, 0.086, navy)
+    panel(0.298, -0.39, -0.121, 0.034, 0.023, 0.013, amber)
+    for (const x of [-0.387, -0.325]) panel(x, -0.507, -0.17, 0.057, 0.145, 0.126, black)
+    return mesh.vertices
   }
   // Control column and grip.
   mesh.tube([0, -1.06, -0.38], [0, -0.68, -0.34], 0.026, trim)
