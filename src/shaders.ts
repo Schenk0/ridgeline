@@ -1698,27 +1698,53 @@ vec3 spiritPaint(vec3 base,vec3 q,float aa){
   base=mix(base,vec3(.68,.095,.043),band(triangle,.031,aa));
   return base;
 }
-// The two seats have mirrored panels. Project world up into the display
-// so the horizon stays level through banks, including inverted flight.
-vec3 spiritDisplay(vec3 q){
-  float x=abs(q.x-.53)-.53;
-  vec2 p=vec2((abs(x)-.23)/.1225,(q.y+.45)/.0995);
-  vec3 mint=vec3(.39,.92,.79),dark=vec3(.017,.046,.054);
-  if(x>0.){
-    p.x*=sign(q.x-.53);
+// The glass paint encodes the centre, instrument and scale in seat space.
+// Keep the markings attached to each bezel when looking across the panel.
+uniform vec4 gauges; // speed fraction, altitude in km, climb in m/s, true heading
+vec3 display(vec3 q){
+  float instrument=floor(c.b);
+  vec2 p=(q.xy-vec2(c.r-1.,-c.g))/fract(c.b);
+  float aa=clamp(.55*length(fwidth(p)),.008,.1);
+  vec3 mint=vec3(.39,.92,.79),dark=vec3(.017,.046,.054),gold=vec3(1.,.72,.24);
+  if(instrument==1.){
     float horizon=dot(p,vec2(model[0].y,model[1].y))-2.3*model[2].y;
-    vec3 screen=mix(vec3(.12,.092,.057),vec3(.037,.16,.22),smoothstep(-.02,.02,horizon));
-    screen=mix(screen,mint,band(horizon,.012,.02));
+    vec3 screen=mix(vec3(.24,.15,.08),vec3(.045,.23,.36),smoothstep(-aa,aa,horizon));
+    screen=mix(screen,mint,band(horizon,.012,aa));
     float bars=max(abs(mod(horizon+.25,.5)-.25),abs(p.x)-.24);
-    screen=mix(screen,mint,.7*band(max(bars,0.),.011,.016));
-    return mix(screen,vec3(1.,.72,.24),band(max(abs(p.y),abs(abs(p.x)-.38)-.2),.026,.018));
+    screen=mix(screen,mint,.7*band(max(bars,0.),.011,aa));
+    return mix(screen,gold,band(max(abs(p.y),abs(abs(p.x)-.38)-.2),.031,aa));
   }
-  float lane=abs(mod(p.x+.8,.4)-.2);
-  if(abs(p.x)>.8 || abs(p.y)>.78)return dark;
-  if(lane>.108)return mix(dark,mint,.5*band(mod(p.y+.1,.2)-.1,.008,.014));
-  float level=p.y+.78-1.56*power;
-  vec3 fill=mix(mint*.6,vec3(.058,.12,.13),smoothstep(-.02,.02,level));
-  return mix(fill,mint,band(level,.023,.016));
+  if(instrument==2. || instrument==8.){
+    if(instrument==8.)p.x*=.5;
+    float lane=abs(mod(p.x+.8,.4)-.2);
+    if(abs(p.x)>(instrument==8.?.4:.8) || abs(p.y)>.78)return dark;
+    if(lane>.108)return mix(dark,mint,.5*band(mod(p.y+.1,.2)-.1,.008,aa));
+    float level=p.y+.78-1.56*power;
+    vec3 fill=mix(mint*.6,vec3(.058,.12,.13),smoothstep(-aa,aa,level));
+    return mix(fill,mint,band(level,.023,aa));
+  }
+  float radius=length(p);
+  float angle=atan(p.x,p.y+.00001);
+  bool compass=instrument==3.;
+  if(compass && radius>.94)return dark;
+  float dial=compass?angle+gauges.w:angle;
+  float stepAngle=6.283185/(compass?36.:40.);
+  float tick=abs(mod(dial+stepAngle*.5,stepAngle)-stepAngle*.5);
+  float major=stepAngle*(compass?3.:4.);
+  float inner=abs(mod(dial+major*.5,major)-major*.5)<.065?.65:.77;
+  vec3 ink=compass?mint:vec3(.92,.9,.77);
+  vec3 screen=mix(dark,ink,band(tick,.028,aa)*smoothstep(inner-aa,inner+aa,radius));
+  if(compass){
+    screen=mix(screen,mint*.6,band(radius-.62,.015,aa));
+    if(cos(dial)>.993 && radius>.62)return gold;
+    float wings=box(p,vec2(.26,.022));
+    return mix(screen,ink,band(max(0.,min(wings,box(p,vec2(.022,.32)))),.01,aa));
+  }
+  float needle=instrument==4.?gauges.x*5.-2.5:instrument==5.?fract(gauges.y)*6.283185:
+    instrument==6.?clamp(gauges.z*.065,-2.5,2.5):power*5.-2.5;
+  float line=dot(p,vec2(cos(needle),-sin(needle)));
+  if(cos(angle-needle)>0. && radius<.81)screen=mix(screen,ink,band(line,.039,aa));
+  return mix(screen,gold,1.-smoothstep(.085,.085+aa,radius));
 }
 vec3 livery(vec3 base){
   if(jet<0.)return base;
@@ -1750,7 +1776,7 @@ void main(){
   vec3 lit=surface*(.60+.19*normal.y+vec3(.53,.48,.43)*sunlight(visibleSun())*k);
   float highlight=max(0.,dot(reflected,sun))*direct;
   vec3 sky=mix(vec3(.085,.105,.135),skyColor(reflected),smoothstep(-.24,.42,reflected.y));
-  if(jet<0. && glass>0.)lit=spiritDisplay(local);
+  if(jet<0. && glass>0.)lit=display(local);
   else if(glass>0.){
     lit=c*(.55+.33*k*direct)+sky*(.36+.5*rim);
     lit+=vec3(.34,.32,.28)*exp(-abs(reflected.y)*16.);

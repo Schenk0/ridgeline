@@ -118,7 +118,9 @@ To start in the air, open **Flight settings**, choose **Bush plane** and **Alpin
 | Hide instruments, toggle sound | H, T |
 | Pause, restart | Space, R |
 
-Press **V** once from chase to enter **Horizon**. The camera follows your flight path through turns and climbs while the horizon stays level. You can circle the plane continuously in any exterior view. Let go to ease back behind the plane or resume automatic flybys in cinematic view.
+Press **V** once from chase to enter **Horizon**. The camera follows your flight path through turns and climbs while the horizon stays level. Press **V** three times from chase for the [pilot view](docs/flight.md#cockpits), then once more for cinematic view. [Cinematic view](docs/cinematic.jpg) alternates flybys with moving side and overhead shots.
+
+You can circle the plane continuously in any exterior view. Let go to ease back behind the plane. In cinematic view the camera continues around from your last angle before the next automatic shot.
 
 **Num** means the numeric keypad. Tap **Z** or **X** to set the throttle to 100% or 0% instantly. Engine power still takes time to respond. At 0% the engine goes quiet, but you can still hear wind and rolling tires while moving.
 

@@ -876,6 +876,66 @@ test('a flyby tracks the aircraft from one fixed point across an origin wrap, th
   assert.ok(vec3.distance(anchor, frame(6)) > 100)
 })
 
+test('cinematic tracking moves on the runway and hands the current angle to manual orbit', () => {
+  const f = new Flight(world, 'runway', 'spirit')
+  const camera = new FlightCamera()
+  camera.update(f, 'cinematic', 0, world, 0)
+  const start = vec3.clone(camera.eye)
+  for (let frame = 1; frame <= 180; frame++) {
+    const before = vec3.clone(camera.forward)
+    camera.update(f, 'cinematic', frame / 60, world, 0)
+    const [x, y, z] = camera.eye
+    assert.ok(y > surface(world, x, z))
+    assert.ok(vec3.angle(before, camera.forward) < 0.02)
+  }
+  assert.ok(vec3.distance(start, camera.eye) > f.profile.chase / 2)
+  const previous = vec3.clone(camera.eye)
+  const direction = vec3.clone(camera.forward)
+  camera.look(0.01, 0)
+  camera.update(f, 'cinematic', 3 + 1 / 60, world, 0)
+  assert.ok(vec3.distance(previous, camera.eye) < 1)
+  assert.ok(vec3.angle(direction, camera.forward) < 0.02)
+})
+
+test('a low cinematic orbit keeps the sight line above a steep ridge', () => {
+  const f = new Flight(world, 'valley', 'blackbird')
+  const camera = new FlightCamera()
+  // This slope on seed 458 rises over 350 m in the next 200 m.
+  f.x = -168
+  f.z = -3608
+  f.y = surface(world, f.x, f.z) + 10
+  f.speed = f.profile.top
+  camera.update(f, 'cinematic', 0, world, 0)
+  for (let i = 1; i <= 180; i++) {
+    camera.look(0.04, 0)
+    camera.update(f, 'cinematic', i / 60, world, 0)
+    const point = vec3.create()
+    for (let j = 1; j <= 40; j++) {
+      vec3.lerp(point, [f.x, f.y, f.z], camera.eye, j / 40)
+      assert.ok(point[1] > surface(world, point[0], point[2]))
+    }
+  }
+})
+
+test('fast passes and tracking shots keep the Blackbird nose and tail in frame', () => {
+  const f = new Flight(world, 'valley', 'blackbird')
+  const camera = new FlightCamera()
+  f.y = 6500
+  f.speed = f.profile.top
+  const model = mat4.create()
+  for (let i = 0; i < 720; i++) {
+    f.advance(world, 1 / 60, input)
+    camera.update(f, 'cinematic', i / 60, world, 0)
+    mat4.fromRotationTranslation(model, f.orientation, [f.x, f.y, f.z])
+    mat4.multiply(model, camera.matrix, model)
+    for (const z of [-18.31, 14.68]) {
+      const point = vec3.transformMat4(vec3.create(), [0, 0, z], model)
+      const half = -point[2] * Math.tan(camera.flybyFov / 2)
+      assert.ok(Math.max(Math.abs(point[0]), Math.abs(point[1])) < half)
+    }
+  }
+})
+
 test('wheel contact leaves chase framing unchanged and tail view stays in line', () => {
   for (const kind of ['cub', 'raptor', 'blackbird', 'spirit'] as const) {
     const f = new Flight(world, 'runway', kind)

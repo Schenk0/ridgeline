@@ -60,11 +60,17 @@ The simulator uses a fixed mass for each aircraft and still air. The following n
 | F-22 Raptor | [Joint Base Elmendorf-Richardson](https://www.jber.jb.mil/Portals/144/Info/AlaskanAirspaceInfo/PDF/AKAirpaceInfo-JBER-Midair-Collision-Avoidance-MACA-Pamphlet-2016.pdf) lists 150 to 170 KIAS on approach. [Lockheed Martin](https://www.lmco.eu/content/dam/lockheed-martin/aero/documents/f22/FG19-Product%20Card%20F-22.pdf) gives a wing area of 78 m². | 26,300 kg, 82 m/s approach (159 kt). More thrust per kilogram and a higher critical angle support tighter turns. The stabilators pivot as a whole. |
 | [B-2 Spirit](b2-spirit.jpg) | The [overhead photo](https://commons.wikimedia.org/wiki/File:B2PlanView.jpg), [rear view](https://commons.wikimedia.org/wiki/File:B-2_rear_view.jpg) and [oblique view](https://commons.wikimedia.org/wiki/File:RAF_F-35B_integration_flying_training_with_USAF_B-2_30092019_-_4.jpg) guided the silhouette, raised center section and markings. | The Spirit uses estimated handling with a slower roll than the Blackbird. Elevons share pitch and roll. The split outer panels open on one side for yaw and on both sides for braking. |
 
-The Spirit’s [pilot view](b2-cockpit.jpg) puts you in the left seat. The horizon follows the aircraft’s attitude and the four bars show the same engine power setting. Press **H** to see the panel without the HUD. The rumble deepens as you reduce power, and the heat shimmer behind the wing fades.
-
 The jet masses, stall references, critical angles, drag, damping and control effectiveness are estimates for gameplay. The jets start at low-altitude cruise speeds. The camera's speed scale does not impose a speed limit. The model omits fuel burn, wind, detailed supersonic engine behavior, thrust vectoring and aircraft-specific flight computers.
 
 The Raptor accelerates faster off the runway. For gameplay, the Blackbird gains extra inlet thrust between 115 and 240 m/s, giving it a higher top speed even in the valley. In full-power level flight with the gear up, it reaches about 2,060 km/h at 2 km above sea level and peaks near 3,480 km/h at 17 km. Above that, thinner air reduces the extra thrust. A dive can still take it faster.
+
+## Cockpits
+
+Press **V** three times from chase to sit in the cockpit. Press **H** to hide the HUD. The [four panels](cockpits.jpg) stay the same size as you accelerate. Use the HUD for exact readings.
+
+- In the bush plane and SR-71, look either side of the artificial horizon for airspeed on the left and altitude on the right. One turn of the altitude needle is 1,000 metres.
+- In the F-22, the left display shows heading, the middle shows attitude and the right shows engine power. Gold marks true north on the compass.
+- In the [B-2](b2-cockpit.jpg), you sit to the left of the shared compass and thrust levers. The four power bars follow the same engine setting, as do the two in the F-22. The Spirit’s rumble deepens as you reduce power and the heat shimmer behind the wing fades.
 
 ## Tuning and checks
 
