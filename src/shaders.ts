@@ -300,6 +300,19 @@ vec3 chartDirection(vec2 p){
 }
 `
 const distantShading = waterIce + latitudeGLSL + `
+// Beyond the local mirror, integrate the unresolved ocean slopes
+// into a broad highlight around the globe's changing surface normal.
+vec3 distantWater(vec3 p,float level,vec3 sea,float footprint){
+  if(level>=.5)return sea;
+  vec3 ray=normalize(curved(p)-eye);
+  vec3 up=arc(p.xz)+vec3(0.,1.,0.);
+  // Facets halfway between the viewer and sun form a long path at dawn.
+  vec3 halfRay=sun-ray;
+  float glint=clamp(dot(up,halfRay)*inversesqrt(max(.0001,dot(halfRay,halfRay))),0.,1.);
+  float gust=textureLod(grain,(p.xz+origin)/48000.,log2(max(1.,footprint/130.))).r;
+  return sea+sunlight(solarHeight(p))*vec3(.99,.88,.69)*(.55+.55*gust)
+    *(.88*pow(glint,362.)+.19*pow(glint,76.));
+}
 // A one-cell baseline at the planetary resolution keeps the distant
 // mountain light continuous even where the mesh crosses a cube edge.
 float gradient(vec3 q,vec3 axis){
@@ -314,10 +327,12 @@ vec3 outerLand(vec3 p){
   vec4 ledge=octave3(point/132.+.47*spur.xyz);
   vec3 surface=vec3(p.x,geo.r+ledge.x*geo.b*24.,p.z);
   vec3 dx=dFdx(surface),dy=dFdy(surface);
-  float footprint=max(length(dx),length(dy));
+  float footprint=max(length(dx.xz),length(dy.xz));
   vec3 n=normalize(vec3(gradient(q,planetFrame[0]),1.,-gradient(q,planetFrame[1])));
   vec3 local=cross(dx,dy);
-  n=normalize(mix(n,normalize(local)*sign(local.y),.79*(1.-smoothstep(230.,970.,footprint))));
+  // Screen differences resolve only the broad slopes once a pixel
+  // spans a ledge. Fall back to the stable planetary gradient there.
+  n=normalize(mix(n,normalize(local)*sign(local.y),.65*(1.-smoothstep(24.,151.,footprint))));
   float graininess=.18*hill.w*(1.-smoothstep(600.,1800.,footprint))
     +.22*spur.x*(1.-smoothstep(190.,710.,footprint))+.19*ledge.z*(1.-smoothstep(60.,218.,footprint));
   float temp=.96-(geo.r+latitudeCooling(q.y))/3700.+graininess*.09;
@@ -334,6 +349,7 @@ vec3 outerLand(vec3 p){
   if(geo.r<geo.g+2.){
     float cover=iceCover(q,geo.g);
     if(cover>=.5)sea=iceColor(q,cover);
+    else sea=distantWater(p,geo.g,sea,footprint);
   }
   c=mix(sea,c,smoothstep(-2.,2.,geo.r-geo.g));
   return fog(c,p);
@@ -861,19 +877,21 @@ out vec4 color;
 float outcrops(float grade,float variation) {
   return smoothstep(.135,.32,grade+clamp(variation,-.058,.058));
 }
+// Fade folded ridges before a pixel can straddle both lit and shaded
+// faces. Use the same filter on either side of the regional transition.
 vec3 rockSlope(vec2 p,float h,float footprint){
-  return relief(p,min(2450.,footprint*67.),h).yzw;
+  float d=footprint*137.;
+  return d<2450.?relief(p,d,h).yzw:vec3(0.);
 }
-vec3 skyline(vec3 pos){
+vec3 skyline(vec3 pos,float footprint){
   vec2 tex=distantUV(pos.xz);
   vec4 farTex=texture(distant,tex);
   float base;
   vec2 slope=fallLine(distant,tex*512.-.5,511,4.*cell,0.,base);
   vec3 land=normalize(vec3(slope.x,1.,slope.y));
   vec2 p=pos.xz+origin;
-  float footprint=max(length(dFdx(pos)),length(dFdy(pos)));
   vec3 detail=vec3(0.);
-  if(dot(slope,slope)>.0225 && footprint<36.57)
+  if(dot(slope,slope)>.0225)
     detail=rockSlope(p,base,footprint)*smoothstep(.15,.83,length(slope));
   vec2 grad=slope*(1.+detail.z)-detail.xy;
   vec3 n=normalize(vec3(grad.x,1.,grad.y));
@@ -925,8 +943,13 @@ vec3 sediment(float bars,float grit,float sand,float marsh){
   shingle=mix(shingle,vec3(.73,.649,.494),sand);
   return mix(shingle,vec3(.297,.288,.17),marsh*.84)*(.77+.46*grit);
 }
-vec3 waterColor(float waterDepth,float range,float surfaceLevel){
-  if(range>=9900.)return fog(vec3(.072,.157,.216),pos);
+// A wind ripple can be several pixels wide across the view but far
+// smaller than one pixel along the ray. Average it before tilting the
+// reflection, including where adjacent fragments land on a dry bank.
+float waveNoise(vec2 p,float width){
+  return textureLod(grain,p/256.,log2(max(1.,width*1.6))).r-.5;
+}
+vec3 waterColor(float waterDepth,float range,float surfaceLevel,float footprint){
   vec3 ray=normalize(pos-eye);
   vec2 p=pos.xz+origin;
   vec2 tex=uv(pos.xz);
@@ -942,13 +965,22 @@ vec3 waterColor(float waterDepth,float range,float surfaceLevel){
   mat2 wind=mat2(.84,.543,-.543,.84);
   vec2 q=wind*p;
   vec2 drift=time*vec2(.24,.14);
-  float gust=noise(q*vec2(.003,.012)-drift*.07);
-  float swell=noise(q*vec2(.033,.162)-drift)-.5;
-  float chop=noise((p+gust*16.)*vec2(.132,.073)+time*vec2(.18,-.086))-.5;
-  float wave=noise(q*vec2(.154,.73)-drift*2.+swell*.56+chop*.55)-.5;
-  float ripple=noise(p*vec2(.81,2.4)-drift*4.1)-.5;
+  float gust=.5+waveNoise(q*vec2(.003,.012)-drift*.07,.012*footprint);
+  float swell=waveNoise(q*vec2(.033,.162)-drift,.162*footprint);
+  float chop=waveNoise((p+gust*16.)*vec2(.132,.073)+time*vec2(.18,-.086),.132*footprint);
+  float wave=waveNoise(q*vec2(.154,.73)-drift*2.+swell*.56+chop*.55,.73*footprint);
+  float ripple=waveNoise(p*vec2(.81,2.4)-drift*4.1,2.4*footprint);
   float roughness=(.26+1.12*gust)*(.64+.55*ocean+.16*river);
-  vec2 slope=vec2(.049*chop+.027*swell+.044*ripple,.167*wave+.056*swell+.056*ripple)*wind*roughness;
+  vec2 slope=vec2(.049*chop+.027*swell+.044*ripple,.167*wave+.056*swell+.056*ripple)*roughness;
+  // Crossing deep-water swells. Longer waves travel faster. Bend the
+  // fronts in wind patches and lose them in the shallows and inland.
+  float sea=ocean*smoothstep(1.,24.,waterDepth);
+  vec3 k=vec3(.077,.149,.33);
+  vec3 phase=q.x*vec3(.024,-.027,.149)+q.y*vec3(.073,.147,.294)
+    -time*sqrt(9.81*k)+gust*vec3(3.,4.,8.);
+  vec3 roll=sin(phase)*(1.-smoothstep(.38,2.6,k*footprint))*sea;
+  slope+=vec2(dot(roll,vec3(.008,-.006,.009)),dot(roll,vec3(.024,.025,.018)));
+  slope*=wind;
   vec3 n=normalize(vec3(slope.x,1.,slope.y));
   float facing=clamp(-dot(ray,n),0.,1.);
   // Refracted light travels farther through water at oblique angles.
@@ -992,17 +1024,24 @@ vec3 waterColor(float waterDepth,float range,float surfaceLevel){
   vec4 projected=vp*vec4(bounce.x,-bounce.y,bounce.z,0.);
   vec2 screen=gl_FragCoord.xy/viewport;
   vec2 offset=.5+.5*projected.xy/max(.2,projected.w)-screen;
-  vec2 reflected=screen+clamp(offset,vec2(-.084),vec2(.084))*(.55-.48*shallows);
+  float blur=smoothstep(.15,5.,footprint);
+  vec2 reflected=screen+clamp(offset,vec2(-.084),vec2(.084))*(.49-.42*shallows)*(1.-.56*blur);
   // A river under the camera can be far above the sea in view. Fade
   // its mirrored banks out as the water leaves that plane, keeping sky
   // and wave distortion continuous. The land layer clears to transparent.
   vec3 sky=texture(reflection,vec3(reflected,0.)).rgb;
-  vec4 land=texture(reflection,vec3(reflected,1.));
+  // The land mirror is a third of the scenery resolution. Filter its
+  // premultiplied silhouette before compositing it over the sky.
+  vec2 tap=vec2(2.,2.)*blur/viewport;
+  vec4 land=.25*(texture(reflection,vec3(reflected+tap,1.))
+    +texture(reflection,vec3(reflected-tap,1.))
+    +texture(reflection,vec3(reflected+vec2(tap.x,-tap.y),1.))
+    +texture(reflection,vec3(reflected+vec2(-tap.x,tap.y),1.)));
   float weight=1.-smoothstep(1.,5.,abs(surfaceLevel-mirrorLevel));
   vec3 refl=sky*(1.-weight*land.a)+weight*land.rgb;
   c=mix(fog(c,pos),refl,fresnel*(1.-smoothstep(3300.,7800.,range)));
   float glint=max(0.,dot(bounce,sun));
-  c+=sunlight(sun.y)*vec3(.99,.88,.69)*light*(.77*pow(glint,470.)+.09*pow(glint,49.));
+  c+=sunlight(sun.y)*vec3(.99,.88,.69)*light*(mix(.77,.39,blur)*pow(glint,mix(470.,225.,blur))+.09*pow(glint,49.));
   if(splash){
     float d=distance(pos.xz,aircraftPos.xz);
     float radius=2.+14.*(1.-exp(-1.6*elapsed))+3.*elapsed;
@@ -1013,10 +1052,15 @@ vec3 waterColor(float waterDepth,float range,float surfaceLevel){
     c=mix(c,vec3(.83,.96,1.),clamp((crest+churn*.64)*foam,0.,1.)*exp(-.38*elapsed));
     c+=vec3(1.,.38,.055)*exp(-d*.12-elapsed*3.)*(1.9+wave);
   }
-  return mix(c,fog(vec3(.072,.157,.216),pos),smoothstep(6500.,9900.,range));
+  if(range>6500.){
+    vec3 farColor=distantWater(pos,surfaceLevel,vec3(.072,.157,.216),footprint);
+    c=mix(c,fog(farColor,pos),smoothstep(6500.,9900.,range));
+  }
+  return c;
 }
 void main(){
   vec4 t=texture(field,uv(pos.xz));
+  float footprint=max(length(dFdx(pos)),length(dFdy(pos)));
   float range=distance(pos.xz,eye.xz);
   if(range>=19500.){color=vec4(outerLand(pos),1.);return;}
   // A triangle can span a whole cove. Resolve sub-grid spits from the
@@ -1033,8 +1077,9 @@ void main(){
     if(waterDepth>0.){
       vec3 q=chartDirection(pos.xz);
       float cover=iceCover(q,surfaceLevel);
-      c=fog(cover>=.5?iceColor(q,cover):vec3(.072,.157,.216),pos);
-    }else c=skyline(pos);
+      vec3 sea=cover>=.5?iceColor(q,cover):distantWater(pos,surfaceLevel,vec3(.072,.157,.216),footprint);
+      c=fog(sea,pos);
+    }else c=skyline(pos,footprint);
     if(range>15000.)c=mix(c,outerLand(pos),smoothstep(15000.,19500.,range));
     color=vec4(c,1.);
     return;
@@ -1044,7 +1089,6 @@ void main(){
   vec2 lotOffset=mod(pos.xz+12.,24.)-12.;
   float contact=1.-smoothstep(8.,24.,distanceToEye);
   vec3 beachSlope=vec3(0.);
-  float footprint=max(length(dFdx(pos)),length(dFdy(pos)));
   if(range<9900.){
     float localWater=waterLevel(pos.xz);
     surfaceLevel=mix(localWater,surfaceLevel,smoothstep(7800.,9900.,range));
@@ -1071,7 +1115,7 @@ void main(){
       float light=mix(.66+.34*t.b,1.,smoothstep(7600.,9900.,range));
       water=fog(iceColor(q,cover)*light,pos);
     }else{
-      water=waterColor(waterDepth,range,surfaceLevel);
+      water=waterColor(waterDepth,range,surfaceLevel,footprint);
       // At walking height keep the actual lit bed visible through thin water.
       transmission=contact*(1.-smoothstep(.0,.54,waterDepth));
     }
@@ -1104,9 +1148,7 @@ void main(){
   // light. Filter the very same displaced surface by pixel footprint.
   if(highland>0.) {
     vec3 fine=rockSlope(p,baseY,footprint)*climate.a*smoothstep(2.,62.,baseY);
-    float face=smoothstep(.21,.76,length(broadSlope));
-    float resolved=1.-smoothstep(80.,660.,range);
-    localSlope=mix(localSlope,fine,highland*mix(.27+.6*face,1.,resolved));
+    localSlope=mix(localSlope,fine,highland);
   }
   if(bank<6.)localSlope.xy=mix(localSlope.xy,beachSlope.yz,smoothstep(42.,225.,distanceToEye));
   vec2 grad=broadSlope*(1.+localSlope.z)-localSlope.xy;
@@ -1385,7 +1427,7 @@ void main(){
     vec3 dataColor=mix(tint*shade,skyColor(normalize(pos-eye)),smoothstep(4200.,10500.,survey?range:distanceToEye));
     shaded=mix(shaded,dataColor,opacity);
   }
-  if(range>7600.)shaded=mix(shaded,skyline(pos),smoothstep(7600.,9900.,range));
+  if(range>7600.)shaded=mix(shaded,skyline(pos,footprint),smoothstep(7600.,9900.,range));
   color=vec4(shaded,1.);
 }`
 
