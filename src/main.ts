@@ -2,6 +2,7 @@ import { direction, frameAt, project, transport, type Atlas } from './chart.ts'
 import { clockLabel, setSolarTime, skyAt, solarMinutes } from './solar.ts'
 import { generatePlanet } from './geology.ts'
 import { startingFrame } from './planetSites.ts'
+import { mainMenu } from './menu.ts'
 import { planner } from './planner.ts'
 import type { CameraMode } from './camera.ts'
 import { navigation, wheelZoom, type Waypoint } from './map.ts'
@@ -93,7 +94,7 @@ function useChart(next: Atlas, ready?: World) {
 function chooseStart(start: Start, planet = atlas.planet) {
   return start === 'globe' && selection ? selection : startingFrame(planet, start)
 }
-async function generate() {
+async function generate(opening = false) {
   busy = true
   el('crash').hidden = true
   streaming = undefined
@@ -104,8 +105,24 @@ async function generate() {
   await frame()
   waypoint = undefined
   const planet = atlas?.planet.seed === currentSeed ? atlas.planet : generatePlanet(currentSeed)
+  if (opening) {
+    el('status').textContent = 'Growing settlements…'
+    await frame()
+    await frame()
+  }
   home = chooseStart(startPoint, planet)
-  useChart({ planet, frame: home })
+  const next = { planet, frame: home }
+  if (opening) {
+    kind = await mainMenu(planet, map.prepare(planet), kind, async () => {
+      el('status').textContent = 'Preparing runway…'
+      await frame()
+      await frame()
+      // Warm the default runway. Launch checks coverage again in case
+      // the selected aircraft needs a different field.
+      useChart(next)
+      await loadAround(departure(terrain, startPoint, kind))
+    })
+  } else useChart(next)
   await launch(flight ? clock.valueAsNumber : 15 * 60 + 30)
 }
 async function loadAround(site: { x: number; z: number }) {
@@ -121,16 +138,19 @@ async function loadAround(site: { x: number; z: number }) {
     for (const [i, page] of pages.entries()) {
       fill(page)
       if (i % 12 === 11) {
-        progress.value = (i + 1) / pages.length
+        progress.value = (i + 1) / (pages.length + horizon.length)
         await frame()
       }
     }
     for (const [i, page] of horizon.entries()) {
       generateDistant(terrain, page)
-      if (i % 18 === 17) await frame()
+      if (i % 18 === 17) {
+        progress.value = (pages.length + i + 1) / (pages.length + horizon.length)
+        await frame()
+      }
     }
+    progress.value = 1
     upload()
-    busy = false
     el('loading').hidden = true
   }
   centerX = Math.round(site.x / pageSpan)
@@ -145,6 +165,7 @@ async function launch(localTime?: number) {
   const site = departure(terrain, startPoint, kind)
   await loadAround(site)
   flight = new Flight(terrain, startPoint, kind, site)
+  busy = false
   if (localTime !== undefined) days = setSolarTime(days, aircraftDirection(), localTime)
   resetControls()
 }
@@ -345,7 +366,6 @@ function updateAudio() {
 function enableAudio() {
   if (muted || !sounds) return
   audio ??= soundscape(new AudioContext(), levels, sounds)
-  el('mix-mute').textContent = 'Mute all'
   if (audio.ctx.state === 'suspended') void audio.ctx.resume()
   el('sound').setAttribute('aria-pressed', 'true')
   el('waves').setAttribute('d', 'M16 9q3 3 0 6m3-9q6 6 0 12')
@@ -363,9 +383,9 @@ for (const name of ['engine', 'wind', 'effects'] as const) {
 }
 function setMuted(value: boolean) {
   muted = value
+  el('mix-mute').textContent = muted ? 'Unmute all' : 'Mute all'
   if (!muted) enableAudio()
   else {
-    el('mix-mute').textContent = 'Unmute all'
     el('waves').setAttribute('d', 'm16 9 6 6m0-6-6 6')
     el('sound').setAttribute('aria-pressed', 'false')
     updateAudio()
@@ -537,7 +557,7 @@ el('settings').onclick = () => {
   updateAudio()
   el('resume').hidden = true
 }
-panel.onclose = () => pause(paused)
+panel.onclose = () => { if (flight) pause(paused) }
 panel.onclick = (e) => {
   const bounds = panel.getBoundingClientRect()
   if (
@@ -909,7 +929,7 @@ async function start() {
     resize()
     if (!busy && !map.active) render()
   })
-  await generate()
+  await generate(!document.querySelector('meta[name=benchmark]'))
   // Synthesize while the GPU finishes the first draw. Only a user gesture
   // should open the audio device.
   if (window.AudioContext && window.AudioBuffer) sounds = flightSounds()
@@ -928,6 +948,8 @@ async function start() {
     busy = false
     el('loading').hidden = true
   }
+  el('hud').hidden = false
+  updateForces()
   flightFrame = requestAnimationFrame(tick)
 }
 start().catch(error)

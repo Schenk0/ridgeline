@@ -894,3 +894,185 @@ progress {
   #history { left: auto; right: 54px; width: min(320px,50% - 54px); }
   #orbit:has(#history:not([hidden])) #orbit-info { max-height: calc(100% - 64px); }
 }
+
+#menu {
+  position: fixed;
+  inset: 0;
+  overflow: hidden auto;
+  background: radial-gradient(ellipse at 73% 47%, #102331, #080f15 55%, #070c10);
+  display: flex;
+  align-items: safe center;
+  padding: 32px 0 56px max(9vw, env(safe-area-inset-left));
+}
+#planet {
+  position: fixed;
+  left: 73%;
+  top: 50%;
+  width: min(66vw, 106dvh);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+}
+#departure {
+  position: relative;
+  width: clamp(258px, 24vw, 355px);
+}
+#menu h1 {
+  font-size: clamp(54px, 6vw, 106px);
+  margin: 0 0 .55em -.045em;
+}
+#planes {
+  border: none;
+  padding: 0;
+  margin: 0 0 26px;
+}
+#planes legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font: 600 11px system-ui;
+  color: #a3b4be;
+  text-transform: uppercase;
+  letter-spacing: .18em;
+}
+#planes label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-height: clamp(48px, 7vh, 68px);
+  cursor: pointer;
+  font-size: clamp(17px, 1.4vw, 22px);
+  font-weight: 600;
+  color: #c1cdd4;
+}
+#planes small {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 400;
+}
+#planes svg {
+  width: 38px;
+  fill: currentColor;
+}
+#planes input {
+  position: absolute;
+  opacity: 0;
+}
+#planes label:hover {
+  color: white;
+}
+#planes label:has(:checked) {
+  color: var(--sun);
+}
+#planes label:has(:focus-visible) {
+  outline: 2px solid var(--sun);
+  outline-offset: 3px;
+}
+#departure button {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+#depart {
+  min-height: 52px;
+  background: var(--sun);
+  color: #12130d;
+  font-size: 18px;
+  font-weight: bold;
+}
+#depart:hover {
+  background: #ffda7c;
+}
+#options {
+  margin-top: 6px;
+  color: #d3dee6;
+}
+#menu:not([hidden]) ~ #panel > :is(.row:not(:first-child), .actions, input, #restart) {
+  display: none;
+}
+#menu:not([hidden]) ~ #panel::backdrop {
+  background: #06101680;
+}
+#menu:not([hidden]) ~ #loading {
+  inset: auto 0 max(18px, env(safe-area-inset-bottom));
+  height: auto;
+  padding: 0;
+  gap: 7px;
+  background: transparent;
+  text-shadow: 0 1px 3px black;
+  pointer-events: none;
+}
+#menu:not([hidden]) ~ #loading h2 {
+  display: none;
+}
+@media (max-aspect-ratio: 1/1), (max-width: 660px) {
+  #menu {
+    padding: max(24px, env(safe-area-inset-top)) 18px max(64px, env(safe-area-inset-bottom));
+    justify-content: center;
+    align-items: safe end;
+  }
+  #planet {
+    top: 24%;
+    left: 50%;
+    width: min(115vw, 63dvh);
+  }
+  #departure {
+    width: min(100%, 340px);
+    isolation: isolate;
+    text-shadow: 0 1px 5px #000;
+  }
+  #departure::before {
+    content: '';
+    position: absolute;
+    inset: -100px -50vw -64px;
+    background: linear-gradient(transparent, #070c10ed 36%, #070c10);
+    z-index: -1;
+  }
+  #menu h1 {
+    margin-bottom: .28em;
+  }
+  #planes {
+    margin-bottom: 14px;
+  }
+  #planes label {
+    min-height: 46px;
+  }
+  #depart {
+    text-shadow: none;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  #menu {
+    padding: 12px 0 15px max(6vw, env(safe-area-inset-left));
+    justify-content: start;
+    align-items: safe center;
+  }
+  #planet {
+    left: 76%;
+    top: 48%;
+    width: min(62vw, 98dvh);
+  }
+  #departure {
+    width: 245px;
+  }
+  #departure::before, #planes legend {
+    display: none;
+  }
+  #menu h1 {
+    font-size: 40px;
+    margin-bottom: 5px;
+  }
+  #planes {
+    margin-bottom: 8px;
+  }
+  #planes label, #options {
+    min-height: 39px;
+  }
+  #depart {
+    min-height: 44px;
+  }
+  #menu:not([hidden]) ~ #loading {
+    left: 50%;
+    width: 50%;
+  }
+}
