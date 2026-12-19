@@ -138,6 +138,14 @@ Press **M → Globe** on the **Surface** layer to find the sunset line. The map 
 
 ![Stars and runway lights from the pilot seat at midnight on seed 458](docs/night-flight.jpg)
 
+## Fly through weather
+
+On a fresh start with seed **458**, set **Local solar time** to **12:00** on the runway to see rain. Climb through the grey cloud base and watch for breaks in the layer. The highest cloud tops are below 5,000 m above sea level.
+
+Clouds drift with the planet clock. Changing the time moves the weather, and increasing **Day/night speed** moves it faster. Wet regions favour thicker banks. Heavy clouds bring showers that turn to snow in colder air at high altitude or near the poles. Weather affects visibility and lighting only.
+
+![An F-22 emerging above a sunlit cloud bank on seed 458](docs/cloud-tops.jpg)
+
 ## Read the flight instruments
 
 The yellow wings stay fixed as the navball rolls and pitches. Blue is sky and brown is ground. The pitch ladder is marked every 15°. The compass above shows heading.

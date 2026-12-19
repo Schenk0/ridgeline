@@ -71,3 +71,92 @@ vec3 disc(float angle,float altitude){
   return tint*(1.-smoothstep(.00465-edge,.00465+edge,angle));
 }
 `
+
+// Rotate the seeded air mass around the planet, leaving the moisture supply
+// fixed to windward slopes and rain shadows. Both precipitation and the
+// density march use the same vertical column, independent of flight charts.
+export const weather = `
+uniform mat3 wind;
+float humidity(vec3 q){
+  float wet=textureLod(planetTerrain,q,0.).a;
+  vec3 p=wind*q;
+  float front=octave3(p*19.).g;
+  float cell=octave3(p*73.).b;
+  return .41+.32*(wet-.38)+.46*front+.23*cell;
+}
+float storm(float wet){
+  return smoothstep(.62,.81,wet);
+}
+float precipitation(){
+  return storm(humidity(planetFrame[2]))*(1.-smoothstep(2300.,3800.,eye.y));
+}
+`
+
+export const clouds = weather + `
+// Intersect the outer sphere first. Stop at opaque scenery or when the
+// ray leaves the visible atmosphere. Height inside the shell is radial.
+vec4 cloudBank(vec3 r,float limit,bool mirror){
+  float radius=radiusM+eye.y;
+  float b=radius*r.y;
+  float det=b*b+(5000.-eye.y)*(radius+radiusM+5000.);
+  if(det<=0.)return vec4(0.);
+  float start=max(0.,-b-sqrt(det));
+  float end=min(limit,-b+sqrt(det));
+  float reach=23500.+max(0.,eye.y-5000.)*1.9;
+  end=min(end,reach);
+  float layer=b*b+(1200.-eye.y)*(radius+radiusM+1200.);
+  if(eye.y<1200.)start=-b+sqrt(layer);
+  else if(layer>0. && b<0. && -b+sqrt(layer)>end)end=-b-sqrt(layer);
+  if(start>=end)return vec4(0.);
+  vec3 ray=planetFrame*vec3(r.x,-r.z,r.y);
+  vec3 source=planetFrame*vec3(sun.x,-sun.z,sun.y);
+  vec3 origin3=planetFrame[2]*radius;
+  float glare=max(0.,dot(r,sun));
+  vec3 air=skyColor(r);
+  vec3 lightStep=(wind*source)*.34;
+  vec4 bank=vec4(0.);
+  float t=start;
+  // The stride grows with distance. Filter away the smallest billows
+  // as the samples spread out instead of jittering against the screen.
+  for(int i=0;i<44 && t<end;i++){
+    float stepSize=min(760.+.018*start,155.+.067*(t-start)+.022*start);
+    float stride=min(end-t,stepSize*(mirror?2.45:1.));
+    float d=t+stride*.5;
+    t+=stride;
+    vec3 point=origin3+ray*d;
+    float height=length(point)-radiusM;
+    if(height<1250.)continue;
+    vec3 q=normalize(point);
+    float wet=humidity(q);
+    float rain=storm(wet);
+    float base=2250.-950.*smoothstep(.26,.76,wet);
+    float cap=min(4900.,base+850.+2600.*smoothstep(.23,.89,wet));
+    float h=(height-base)/(cap-base);
+    if(h>0. && h<1.){
+      // A sharp condensation level and rounded, turbulent tops. Sample
+      // along the light direction for self-shadowing on the sunward edge.
+      vec3 p=wind*point/1550.;
+      float shape=octave3(p).r;
+      float fine=1.-smoothstep(220.,760.,stepSize);
+      float n=shape+(.34+.12*fine)*octave3(p*2.7).g+.21*fine*octave3(p*7.9).a;
+      float fill=wet-.47+.43*n*(1.-.55*rain)-.47*h*h-.32*(1.-smoothstep(.0,.13,h));
+      float density=smoothstep(-.09,.28,fill)*smoothstep(0.,.05,h)*(1.-smoothstep(.78,1.,h));
+      if(density>.001){
+        float altitude=dot(q,source)+sqrt(2.*height/radiusM);
+        float shade=octave3(p+lightStep).r;
+        float direct=clamp(.42+.74*h+.77*(shape-shade)-.42*rain-.38*density,0.,1.);
+        vec3 light=mix(vec3(.44,.55,.69),vec3(.71,.81,.94),h)*(1.-.27*rain);
+        light*=illumination(altitude-.06);
+        light+=sunlight(altitude)*vec3(.49,.39,.27)*(direct+.38*pow(glare,9.));
+        light-=.74*max(vec3(0.),light-.94);
+        float haze=1.-exp(-d*.000046);
+        light=mix(light,air,haze);
+        float opacity=1.-exp(-density*stride*.0037*(1.-smoothstep(reach*.48,reach,d)));
+        bank+=(1.-bank.a)*vec4(light,1.)*opacity;
+        if(bank.a>.994)break;
+      }
+    }
+  }
+  return bank;
+}
+`

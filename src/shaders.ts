@@ -1,4 +1,4 @@
-import { atmosphere, celestial, lighting } from './sky.ts'
+import { atmosphere, celestial, clouds, lighting, weather } from './sky.ts'
 import { latitudeGLSL } from './climate.ts'
 import { lifetime, samples } from './trails.ts'
 import { radiusM } from './chart.ts'
@@ -350,63 +350,126 @@ void main(){
   direction=(inverseView*gl_Position).xyz;
 }`
 
-export const skyFrag =
-  common +
-  `
+export const skyFrag = common + clouds + `
 in vec3 direction;
+uniform bool mirror;
 out vec4 color;
-float vapor(vec3 p){
-  // Two offset slices from a periodic noise atlas form a smooth 3D sample.
-  vec2 q=p.xz+floor(p.y)*vec2(37.,17.);
-  float a=fract(p.y);
-  return mix(textureLod(grain,(q+.5)/256.,0.).r,textureLod(grain,(q+vec2(37.5,17.5))/256.,0.).r,a*a*(3.-2.*a));
-}
-float cumulus(vec3 p){
-  return .54*vapor(p)+.255*vapor(p*2.15)+.132*vapor(p*4.3)+.073*vapor(p*9.);
-}
 void main(){
   vec3 r=normalize(direction);
   float glare=max(0.,dot(r,sun));
-  float h=max(0.,r.y);
   float altitude=visibleSun();
   float angle=length(r-sun);
   vec3 c=skyColor(r);
   float lightPath=smoothstep(-.045,.012,altitude);
   vec3 glow=mix(vec3(1.,.38,.085),vec3(1.,.81,.55),smoothstep(.01,.26,altitude));
   c+=glow*lightPath*(.14*pow(glare,9.)+.36*exp(-angle*10.)+.84*exp(-angle*64.));
-  float transmission=1.;
-  if(h>.025 && eye.y<5900.){
-    // Integrate an illuminated bank of clouds, front to back.
-    vec3 origin3=vec3((eye.x+origin.x+time*11.)/2040.,0.,(eye.z+origin.y)/2040.);
-    float base=max(.24,(4200.-eye.y)/2040.);
-    vec4 bank=vec4(0.);
-    for(int i=0;i<13;i++){
-      float t=(float(i)+.5)/13.;
-      float viewSlope=1./max(.28,h);
-      vec3 p=origin3+vec3(r.x*(base/h+t*.81*viewSlope),t,r.z*(base/h+t*.81*viewSlope));
-      float n=cumulus(p);
-      float density=smoothstep(.514,.665,n-.19*pow(abs(t*2.-1.),2.));
-      if(density<.001)continue;
-      float shade=clamp(.24+.67*t+2.35*(n-cumulus(p+sun*.21)),0.,1.);
-      vec3 light=mix(vec3(.58,.68,.795),vec3(1.,.959,.86),shade);
-      light+=vec3(.19,.136,.075)*pow(glare,4.);
-      bank+=(1.-bank.a)*vec4(light,1.)*density*.82;
-      if(bank.a>.988)break;
-    }
-    float veil=smoothstep(.035,.23,h)*(1.-smoothstep(3900.,5900.,eye.y));
-    float evening=smoothstep(-.19,-.058,altitude)*(1.-smoothstep(.035,.23,altitude));
-    vec3 tint=mix(vec3(.085,.124,.208),vec3(1.),smoothstep(-.135,.19,altitude));
-    tint+=evening*mix(vec3(.31,.084,.144),vec3(.74,.162,.024),pow(glare,3.));
-    // A dense bank has a cooler underside. Thin edges catch the last rays.
-    tint*=1.-evening*bank.a*vec3(.14,.26,.31);
-    transmission=1.-veil*bank.a;
-    c=c*transmission+bank.rgb*tint*veil;
+  if(mirror && r.y>0.){
+    vec4 bank=cloudBank(r,1e6,true);
+    c=c*(1.-bank.a)+bank.rgb;
   }
-  color=vec4(c,transmission);
+  color=vec4(c,1.);
 }`
 
-// The cloud pass runs at one third resolution. Composite small light sources
-// at scenery resolution through the cloud transmittance in destination alpha.
+export const cloudFrag = common + clouds + `
+in vec3 direction;
+uniform highp sampler2D sceneDepth;
+uniform vec2 viewport;
+out vec4 color;
+void main(){
+  float depth=texture(sceneDepth,gl_FragCoord.xy/viewport).r;
+  // Reverse the scenery projection, including oblique rays at the edges.
+  float limit=length(direction)/mix(1./1.1,1./240000.,depth);
+  vec4 bank=cloudBank(normalize(direction),limit,false);
+  float mist=.64*precipitation()*(1.-exp(-limit*.00052));
+  // Project broad cloud shadows onto visible scenery at the same reduced
+  // resolution, including towns and water. Leave night lights untouched.
+  if(limit<22000. && sun.y>0.){
+    vec3 p=normalize(direction)*limit;
+    float height=length(p+vec3(0.,radiusM+eye.y,0.))-radiusM;
+    p+=sun*max(0.,2300.-height)/max(.18,sun.y);
+    vec3 q=normalize(planetFrame*vec3(p.x,-p.z,radiusM+eye.y+p.y));
+    float shade=smoothstep(.42,.73,humidity(q))*(1.-smoothstep(1800.,3700.,height));
+    bank.a+=(1.-bank.a)*.29*shade*smoothstep(0.,.17,sun.y)*(1.-smoothstep(12000.,22000.,limit));
+  }
+  vec3 air=illumination(visibleSun())*vec3(.54,.62,.71);
+  color=mix(bank,vec4(air,1.),mist);
+}`
+
+// Reject samples across depth discontinuities so a distant cloud doesn't
+// bleed onto a foreground ridge or the edge of a nearby building.
+export const scatterFrag = `#version 300 es
+precision highp float;
+uniform highp sampler2DArray reflection;
+uniform highp sampler2D sceneDepth;
+in vec2 uv;
+out vec4 color;
+void main(){
+  vec2 size=vec2(textureSize(reflection,0).xy);
+  vec2 p=uv*size-.5;
+  float z=1.-texture(sceneDepth,uv).r;
+  float sum=0.;
+  color=vec4(0.);
+  for(int i=0;i<4;i++){
+    vec2 k=vec2(i&1,i>>1);
+    vec2 q=(floor(p)+k+.5)/size;
+    float dz=abs(1.-texture(sceneDepth,q).r-z);
+    vec2 w=1.-abs(fract(p)-k);
+    float weight=w.x*w.y/(1.+dz*12./(z+.00006));
+    color+=weight*texture(reflection,vec3(q,2.));
+    sum+=weight;
+  }
+  color/=sum;
+}`
+
+export const rainVert = common + weather + latitudeGLSL + `
+uniform vec3 velocity;
+uniform vec2 viewport;
+out vec2 uvDrop;
+out vec4 drop;
+void main(){
+  vec3 up=planetFrame[2];
+  float rain=precipitation();
+  if(rain<.001){
+    gl_Position=vec4(2.,2.,2.,1.);
+    return;
+  }
+  // Fade individual flakes into drops near the climate snowline. Keeping
+  // each particle's velocity fixed avoids jumps as the temperature changes.
+  vec3 seed=fract(float(gl_InstanceID+1)*vec3(.1031,.11369,.13787));
+  seed+=dot(seed,seed.yzx+19.19);
+  seed=fract((seed.xxy+seed.yzz)*seed.zyx);
+  float snow=smoothstep(2630.,3270.,latitudeCooling(up.y)+eye.y);
+  float flake=float(gl_InstanceID&1);
+  float weight=mix(1.-snow,snow,flake);
+  float age=fract(time*.25+seed.x*17.);
+  vec3 fall=3.*cross(vec3(0.,.96,.28),up)-up*mix(10.,1.4,flake)*(.7+.6*seed.z);
+  vec3 offset=36.*(fract(seed+age*fall/9.-up*((radiusM+eye.y)/36.))-.5);
+  vec3 local=offset*planetFrame;
+  vec3 v=fall*planetFrame;
+  vec3 p=vec3(local.x,local.z,-local.y);
+  vec3 motion=vec3(v.x,v.z,-v.y)-velocity;
+  float fade=smoothstep(0.,.1,min(age,1.-age))*(1.-smoothstep(11.,18.,length(p)));
+  vec4 a=vp*vec4(eye+p,1.);
+  vec4 b=vp*vec4(motion,0.);
+  vec2 line=(b.xy-a.xy/max(.1,a.w)*b.w)*viewport;
+  vec2 along=normalize(line+vec2(.0001));
+  float width=mix(1.65,3.,flake)*(.75+.7*seed.x);
+  float extent=width+min(18.*a.w,length(line)*mix(.009,.0013,flake));
+  uvDrop=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
+  a.xy+=(uvDrop.x*vec2(-along.y,along.x)*width*a.w+uvDrop.y*along*extent)/viewport;
+  gl_Position=a;
+  drop=vec4(illumination(visibleSun())*vec3(.86,.92,1.),fade*weight*rain*(.69+.3*flake));
+}`
+export const rainFrag = `#version 300 es
+precision highp float;
+in vec2 uvDrop;
+in vec4 drop;
+out vec4 color;
+void main(){
+  color=vec4(drop.rgb,drop.a*(1.-smoothstep(.15,1.,dot(uvDrop,uvDrop))));
+}`
+
+// Stars and the solar disc stay sharp behind the volume pass.
 export const lightsFrag = common + celestial + `
 in vec3 direction;
 out vec4 color;
@@ -1237,8 +1300,6 @@ void main(){
   vec3 woodland=forest*(.36+.32*mid+.28*exposure+.45*diffuse+.46*fleck+.55*(leaves-canopy));
   c=mix(c,woodland,aerial*(1.-snow)*stand);
   c=developLand(c,plot,lotOffset,useMask,footprint,.63+.54*diffuse,fleck);
-  float cloud=noise(p*.00057+time*.003)*.67+.33*noise(p*.00152);
-  c*=.8+.28*smoothstep(.26,.57,cloud);
   vec2 shift=sun.xz*(6./max(.17,sun.y));
   float shadow=texture(shadows,pos.xz/span).r;
   shadow=max(shadow,texture(shadows,(pos.xz+shift)/span).r);
@@ -1248,7 +1309,7 @@ void main(){
   float number,twin;
   vec4 fieldPos=runwayAt(pos.xz,number,twin);
   if(abs(fieldPos.x)<275. && abs(fieldPos.y)<fieldPos.w+100.){
-    float light=(.63+.39*diffuse)*(.8+.28*smoothstep(.26,.57,cloud));
+    float light=.63+.39*diffuse;
     c=runwayPaint(c,fieldPos,number,twin,p,fleck,wet,dry,light);
   }
   if(distanceToEye<311. && pos.y>1.){

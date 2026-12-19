@@ -10,7 +10,7 @@ import { planetFields } from './planetTerrain.ts'
 import { makeStone, resolution } from './material.ts'
 import { FlightCamera, pilotSeat, type CameraMode } from './camera.ts'
 import { layers, palette } from './overlays.ts'
-import { mat4, vec3 } from 'gl-matrix'
+import { mat3, mat4, quat, vec3 } from 'gl-matrix'
 import { aircraft, cockpit, spinPropeller } from './aircraft.ts'
 import type { Flight } from './flight.ts'
 import { WingtipTrails } from './trails.ts'
@@ -139,6 +139,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       gridScale: gl.getUniformLocation(p, 'gridScale'),
       origin: gl.getUniformLocation(p, 'origin'),
       sun: gl.getUniformLocation(p, 'sun'),
+      wind: gl.getUniformLocation(p, 'wind'),
       spin: gl.getUniformLocation(p, 'spin'),
       time: gl.getUniformLocation(p, 'time'),
       inverse: gl.getUniformLocation(p, 'inverseView'),
@@ -175,6 +176,17 @@ export function renderer(gl: WebGL2RenderingContext) {
     }
   }
   const sky = program(shader.skyVert, shader.skyFrag)
+  const mirrorSky = gl.getUniformLocation(sky.p, 'mirror')
+  const rain = program(shader.rainVert, shader.rainFrag)
+  const velocity = gl.getUniformLocation(rain.p, 'velocity')
+  const bank = program(shader.skyVert, shader.cloudFrag)
+  const scatter = program(shader.presentVert, shader.scatterFrag)
+  for (const pass of [bank, scatter]) {
+    gl.useProgram(pass.p)
+    gl.uniform1i(gl.getUniformLocation(pass.p, 'sceneDepth'), 10)
+  }
+  gl.uniform1i(scatter.reflection, 2)
+  const rotation = quat.create(), wind = mat3.create()
   const lights = program(shader.skyVert, shader.lightsFrag)
   // The reflection has one third the linear resolution. Keep each patch's
   // world extent and morph range but shade only one ninth of its triangles.
@@ -639,9 +651,14 @@ export function renderer(gl: WebGL2RenderingContext) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, point, gl.TEXTURE_2D, tex, 0)
+    return tex
   }
-  attachment(9, gl.COLOR_ATTACHMENT0, gl.LINEAR)
+  const sceneColor = attachment(9, gl.COLOR_ATTACHMENT0, gl.LINEAR)
   attachment(10, gl.DEPTH_ATTACHMENT, gl.NEAREST)
+  // Sample the depth texture while blending into its companion colour buffer.
+  const air = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, air)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneColor, 0)
   let w = 0,
     h = 0
   const detail = gl.createFramebuffer()
@@ -680,6 +697,7 @@ export function renderer(gl: WebGL2RenderingContext) {
     return target
   }
   const cloudTarget = reflectionLayer(0)
+  const bankTarget = reflectionLayer(2)
   const landTarget = reflectionLayer(1)
   const depth = buffer(gl.DEPTH_ATTACHMENT)
   const camera = new FlightCamera()
@@ -687,6 +705,7 @@ export function renderer(gl: WebGL2RenderingContext) {
   const projection = mat4.create(),
     vp = mat4.create()
   const inverse = mat4.create(),
+    forwardSky = mat4.create(),
     model = mat4.create()
   // Enclose both heat volumes at full power, in airframe coordinates.
   const wake = Array.from({ length: 8 }, (_, i) =>
@@ -937,7 +956,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         rw = Math.ceil(w / 3)
         rh = Math.ceil(h / 3)
         gl.activeTexture(gl.TEXTURE2)
-        gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, rw, rh, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+        gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, rw, rh, 3, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
         gl.bindRenderbuffer(gl.RENDERBUFFER, depth)
         gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, rw, rh)
       }
@@ -985,6 +1004,10 @@ export function renderer(gl: WebGL2RenderingContext) {
       const planetFrame = transport(frame, direction(frame, x, z))
       const [east, north, up] = localSun(planetFrame, skyState.sun)
       const sun = [east, up, -north]
+      // Roughly 10 m/s at the equator. Tilt the rotation axis so the
+      // weather keeps moving across both geographic poles.
+      quat.setAxisAngle(rotation, [0, .96, .28], -skyState.days * 2.7)
+      mat3.fromQuat(wind, rotation)
       // The visible sea horizon is tangent to the sphere. Allow the peaks
       // beyond that arc to rise into view before fading them into haze.
       const dip = Math.acos(radiusM / (radiusM + Math.max(0, eye[1])))
@@ -996,6 +1019,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.uniform2f(program.origin, originX, originZ)
         gl.uniform1f(program.time, time)
         if (program.sun) gl.uniform3fv(program.sun, sun)
+        if (program.wind) gl.uniformMatrix3fv(program.wind, false, wind)
         if (program.spin) gl.uniform2fv(program.spin, skyState.spin)
         gl.uniform1i(program.grain, 1)
         gl.uniform1i(program.distant, 7)
@@ -1058,7 +1082,7 @@ export function renderer(gl: WebGL2RenderingContext) {
         draw(altitude, eye, vp, innerRadius, mirror ? 24576 : reach)
         if (!mirror) gl.disable(gl.CULL_FACE)
       }
-      function clouds(mirror: boolean) {
+      function drawSky(mirror: boolean) {
         gl.bindVertexArray(null)
         // Invert the rotation only so the sky stays infinitely far away.
         mat4.copy(inverse, view)
@@ -1067,20 +1091,20 @@ export function renderer(gl: WebGL2RenderingContext) {
         if (mirror) mat4.scale(inverse, inverse, [1, -1, 1])
         mat4.invert(inverse, inverse)
         use(sky)
+        gl.uniform1i(mirrorSky, Number(mirror))
         gl.uniformMatrix4fv(sky.inverse, false, inverse)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, cloudTarget)
       gl.viewport(0, 0, rw, rh)
-      // Clouds are soft, but ray marching them at every output pixel
-      // is expensive. Reuse the reflection target before drawing water.
-      clouds(false)
+      drawSky(false)
+      mat4.copy(forwardSky, inverse)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, scenery)
       gl.blitFramebuffer(0, 0, rw, rh, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR)
       gl.viewport(0, 0, w, h)
       gl.disable(gl.DEPTH_TEST)
       gl.enable(gl.BLEND)
-      gl.blendFunc(gl.DST_ALPHA, gl.ONE)
+      gl.blendFunc(gl.ONE, gl.ONE)
       use(lights)
       gl.uniformMatrix4fv(lights.inverse, false, inverse)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -1088,7 +1112,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.enable(gl.DEPTH_TEST)
       gl.viewport(0, 0, rw, rh)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, cloudTarget)
-      clouds(true)
+      drawSky(true)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, landTarget)
       landscape(true)
       // The reduced reflection target only needs tree silhouettes.
@@ -1136,6 +1160,35 @@ export function renderer(gl: WebGL2RenderingContext) {
       }
       const width = gl.drawingBufferWidth,
         height = gl.drawingBufferHeight
+      // March only as far as the visible landscape, before drawing the
+      // nearby airframe or clearing depth for the pilot's interior.
+      gl.bindVertexArray(null)
+      gl.disable(gl.DEPTH_TEST)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bankTarget)
+      gl.viewport(0, 0, rw, rh)
+      use(bank)
+      gl.uniform2f(bank.viewport, rw, rh)
+      gl.uniformMatrix4fv(bank.inverse, false, forwardSky)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, air)
+      gl.viewport(0, 0, w, h)
+      gl.useProgram(scatter.p)
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, scenery)
+      gl.enable(gl.DEPTH_TEST)
+      if (eye[1] < 3800) {
+        use(rain)
+        const speed = mode === 'cinematic' ? 0 : f.speed
+        gl.uniform3f(velocity, f.track[0] * speed, f.track[1] * speed, f.track[2] * speed)
+        gl.uniform2f(rain.viewport, w, h)
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+        gl.depthMask(false)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 8192)
+        gl.depthMask(true)
+      }
+      gl.disable(gl.BLEND)
       function effects() {
         if (jet && !crash) {
           gl.enable(gl.BLEND)

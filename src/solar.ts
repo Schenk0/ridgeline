@@ -12,7 +12,7 @@ export function skyAt(days: number) {
   const s = Math.sin(spin), c = Math.cos(spin)
   const x = Math.sin(orbit) * Math.cos(tilt), z = Math.cos(orbit)
   const sun: Vector = [x * c - z * s, Math.sin(orbit) * Math.sin(tilt), x * s + z * c]
-  return { sun, spin: [c, s] }
+  return { sun, spin: [c, s], days }
 }
 export type Sky = ReturnType<typeof skyAt>
 
