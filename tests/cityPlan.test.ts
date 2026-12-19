@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { appendBlock } from '../src/settlements.ts'
 import { cityPlan, contains, lots, overlaps, type Plot } from '../src/cityPlan.ts'
 import {
   landscape,
@@ -241,4 +242,30 @@ test('private gardens fit behind houses and public paths meet the street', () =>
     )
   }
   for (const kind of [garden, patio, play, crossing]) assert.ok(materials.has(kind))
+})
+
+test('distant blocks preserve roof area, individual tower heights and open parks', () => {
+  const { blocks } = survey()
+  const distant: number[] = []
+  let area = 0
+  const towers: number[] = []
+  for (const block of blocks) {
+    const start = distant.length
+    appendBlock(distant, block, site.town.population, () => [])
+    if (block.zone === 'Park') assert.equal(distant.length, start)
+    lots(block, site.town.population, (x, z, a, d, c, s, h, style) => {
+      area += a * d
+      if (style >= 2 && style < 3) towers.push(x, z, h)
+    })
+  }
+  let covered = 0
+  const skyline: number[] = []
+  for (let k = 0; k < distant.length; k += 8) {
+    covered += distant[k + 2] * distant[k + 3]
+    if (distant[k + 7] >= 2 && distant[k + 7] < 3)
+      skyline.push(distant[k], distant[k + 1], distant[k + 6])
+  }
+  assert.ok(towers.length > 0)
+  assert.deepEqual(skyline, towers)
+  assert.ok(Math.abs(area - covered) < 1e-6)
 })

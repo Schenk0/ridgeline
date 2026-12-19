@@ -41,6 +41,10 @@ On seed **458**, open **M → Explore → Largest city**. Select **Trade** and e
 
 ![A bush plane over the outskirts of Himeles on seed 458](docs/himeles.jpg)
 
+To compare the [daytime approach](docs/himeles-approach.jpg) with the city at night, set **Flight settings → Local solar time** to midnight after choosing **Fly here**. Look for the brighter avenues leading into Himeles. A white headlight, a string of wagon lights and a red tail light mark a moving freight train.
+
+![Himeles and surrounding towns at midnight from 17 km south on seed 458](docs/himeles-night.jpg)
+
 Try **Explore → Airport hub**. Center either strip and choose **Take off left** or **Take off right**. **Set waypoint** also remembers which runway you picked.
 
 Choose **M → History** to center the globe on the first human origin. Press play or drag the slider through 280 generations. Compare generation 200 with today to see the growth of the big industrial cities. Switch between **Migration**, **Cultures**, **Countries**, **Trade**, **Fertility** and **Minerals** to compare the same generation. **Today** returns to the final generation. **Aviation** and flight always use the present day.

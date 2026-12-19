@@ -125,7 +125,7 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
   }
   const boxes: number[] = []
   let chart: Atlas | undefined, lines: ReturnType<typeof schedule> = []
-  return (world: World, time: number, x: number, z: number) => {
+  return (world: World, time: number, x: number, z: number, lights?: number[]) => {
     if (!world.atlas || !world.districts) return
     if (chart !== world.atlas) {
       chart = world.atlas
@@ -135,7 +135,8 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
     for (const l of lines) {
       const { dx, dz, speed, sea, rail, phase, spacing, length, start, end, paint } = l
       const reach = sea ? 6500 : rail ? 4000 : 1800
-      if (Math.max(Math.abs(l.x-x), Math.abs(l.z-z)) > reach+length) continue
+      const range = lights && !sea ? rail ? 20000 : 11000 : reach
+      if (Math.max(Math.abs(l.x-x), Math.abs(l.z-z)) > range+length) continue
       const sign = Math.sign(speed)
       const phaseAtStart = (phase + time*speed - start) % spacing
       const wagons = rail ? cars : 1
@@ -145,7 +146,8 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
           const along = d*length/(end-start)
           const lane = sea || rail ? 0 : 1.8*sign
           const a = l.x + dx*along - dz*lane, b = l.z + dz*along + dx*lane
-          if ((a-x)**2 + (b-z)**2 > reach**2) continue
+          const distance2 = (a-x)**2 + (b-z)**2
+          if (distance2 > range**2) continue
           if (sea) {
             if (ground(world,a,b) > -3 || sample(world.water,a,b) > 0) continue
             // Recover the ship's slot before wrapping at each leg so it keeps
@@ -155,9 +157,23 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
             ships[hash(l.key,slot,world.seed) % ships.length]()
             continue
           }
-          const y = roadHeight(world,a,b)
-          const slope = (roadHeight(world,a+dx*5,b+dz*5)-roadHeight(world,a-dx*5,b-dz*5))/10
+          const close = distance2 <= reach**2
+          const slope = close ? (roadHeight(world,a+dx*5,b+dz*5)-roadHeight(world,a-dx*5,b-dz*5))/10 : 0
           if (Math.abs(slope) > .3) continue
+          const y = close ? roadHeight(world,a,b) : 0
+          if (lights) {
+            // Use each car's own tangent through bends and reverse both ends
+            // when the cargo flow changes direction.
+            const u = sign * (rail ? 7.7 : 5.2)
+            // Negative values carry a resolved elevation, including bridge decks.
+            const lamp = (offset: number, height: number, kind: number) => {
+              lights.push(a+dx*offset, b+dz*offset, close ? -(y+height+slope*offset) : height, kind)
+            }
+            if (!k) lamp(u, rail ? 3.2 : 1.4, rail ? 4 : 3)
+            if (rail && k) lamp(0, 4.1, 5)
+            if (k === wagons-1) lamp(-u, 1.6, rail ? 6 : 7)
+          }
+          if (!close) continue
           function box(shift: number, floor: number, len: number, width: number, h: number, color: number) {
             const u = shift*sign
             boxes.push(a+dx*u, y+floor+h*.5+slope*u, b+dz*u,h*.5, len*.5,width*.5,dx,dz,

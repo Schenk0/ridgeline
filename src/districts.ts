@@ -2,6 +2,7 @@ import { roofProfile, roofHeight, stride } from './buildings.ts'
 import {
   landscape,
   chimney,
+  lampPost,
   garden,
   patio,
   corners,
@@ -494,6 +495,27 @@ export function onStreet(streets: Line[], x: number, z: number, a: number, b: nu
   })
 }
 
+// The close posts and distant lights share the same side of each surveyed road.
+export function streetLamps(
+  l: Line,
+  length: number,
+  place: (x: number, z: number, h: number, kind: number) => void,
+) {
+  if (l.track || l.rail || l.street === 'walk') return
+  const avenue = l.street === 'avenue'
+  const count = Math.round(length / (avenue ? 39 : l.street ? 65 : 85))
+  const offset = (avenue ? 8.5 : l.street ? 3.8 : 5) / length
+  for (let i = 0; i < count; i++) {
+    const t = (i + 0.5) / count
+    place(
+      l.x + l.dx * t - l.dz * offset,
+      l.z + l.dz * t + l.dx * offset,
+      avenue ? 9 : 6,
+      avenue ? 2 : l.street ? 1 : 0,
+    )
+  }
+}
+
 // Eight floats per instance describe both the mesh and the collision box.
 export { stride }
 
@@ -558,6 +580,9 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   }
   for (const l of roads) {
     const length = Math.hypot(l.dx, l.dz)
+    streetLamps(l, length, (x, z, h) => {
+      if (inside(x, z)) details.push(x, z, 0.095, 0.095, 1, 0, h, lampPost)
+    })
     const count = Math.ceil(length / 14)
     if (!l.track && l.street !== 'walk') {
       const dx = l.dx / count, dz = l.dz / count, run = length / count

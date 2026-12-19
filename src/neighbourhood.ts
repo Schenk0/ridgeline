@@ -24,7 +24,8 @@ export const hedge = 13,
   counter = 20,
   chimney = 21,
   trailer = 22,
-  cab = 23
+  cab = 23,
+  lampPost = 24
 
 function local(p: Plot, u: number, v: number) {
   return { x: p.x + p.c * u - p.s * v, z: p.z + p.s * u + p.c * v }
