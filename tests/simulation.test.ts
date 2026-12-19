@@ -521,6 +521,19 @@ test('holding S through liftoff keeps the tail clear and preserves power', () =>
   }
 })
 
+test('lowering the gear adds drag without taking away pitch control', () => {
+  for (const kind of ['raptor', 'blackbird', 'spirit'] as const) {
+    const clean = new Flight(world, 'valley', kind)
+    const down = new Flight(world, 'valley', kind)
+    down.toggleGear()
+    down.gearExtension = 1
+    const start = clean.pitch
+    for (const f of [clean, down]) fly(f, 0.5, { pitch: 1 })
+    assert.ok(down.speed < clean.speed, kind)
+    assert.ok(down.pitch - start > 0.95 * (clean.pitch - start), kind)
+  }
+})
+
 test('jets must finish extending the gear before runway contact', () => {
   for (const delay of [2, 6, 10]) {
     const f = new Flight(world, 'approach', 'raptor')

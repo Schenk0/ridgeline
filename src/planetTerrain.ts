@@ -90,6 +90,17 @@ function channels({ frame }: Atlas, raster: ReturnType<typeof riverMap>) {
   }
 }
 
+// Road surveys can trace a channel between terrain samples without
+// regenerating the hills, soil and climate along every candidate edge.
+export function riverChannels(atlas: Atlas) {
+  let rivers = charts.get(atlas)
+  if (!rivers) {
+    rivers = channels(atlas, planetFields(atlas.planet).raster)
+    charts.set(atlas, rivers)
+  }
+  return rivers
+}
+
 // A long windward ramp meets a shorter slip face at the crest.
 function duneRidge(phase: number) {
   const t = phase - Math.floor(phase)
@@ -223,12 +234,7 @@ export function planetSample(atlas: Atlas, x: number, z: number, streams = true)
   let water = lakeLevel, bank = 0, channel = 0, soil = moisture
   const shore = h - water
   if (streams && (shore > -1.6 || base > water)) {
-    let rivers = charts.get(atlas)
-    if (!rivers) {
-      rivers = channels(atlas, f.raster)
-      charts.set(atlas, rivers)
-    }
-    const stream = rivers(x, z)
+    const stream = riverChannels(atlas)(x, z)
     // A hollow in the fine terrain can dip below a lake long before
     // the inlet reaches it. Keep the stream on its regional grade until
     // the shore, allowing half a quarter-metre step for raster rounding.

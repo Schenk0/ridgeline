@@ -17,7 +17,7 @@ The [flight tests](../tests/simulation.test.ts) compare angle changes at 500 and
 ### Airspeed and control authority
 
 - The same control model runs during taxi, takeoff, flight and landing. Low-speed trim fades as the wheels take the aircraft's weight.
-- Jets blend into approach handling as the gear extends. At full extension the target pitch rate is 55% of the normal low-speed value. This tuning gives the Blackbird time to accelerate to about 210 kt during rotation. Pulling early can still bring the tail into the ground.
+- Extending the gear adds drag. At the same airspeed, lowering the wheels keeps the same control response. Near the runway, the low-speed nose-up command starts at 55% and returns to full strength by three times the aircraft’s gear height above ground. This gives the tail room to clear during rotation.
 - Blackbird and Spirit runway starts use the nearest strip at least 1,600 m long. This simulation estimate allows for the 115 m starting offset and a delayed pull at higher elevations. Shorter fields remain available for landings. Airport length never changes the forces on the plane.
 - In manual flight, rate assistance fades in between 1 and 1.2 times the density-adjusted stall speed. A pull toward a stall softens as the wing approaches its critical angle. Pushing out of the stall keeps its authority.
 - In thin air the same true speed gives less lift and weaker controls. Near stall, rotation damping follows equivalent airspeed so the nose settles after a correction. The controls respond more to the current angle of attack as density falls, while lift and drag still change gradually as the wing stalls.
