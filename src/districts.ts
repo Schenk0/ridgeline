@@ -590,9 +590,10 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         if (i === Math.floor(count / 2))
           spans.push(x, z, 1.8, half - 1, c, s, top - 1.25, 12.5)
         if (!profile(x - 2 * dx, z - 2 * dz).wet && !profile(x + 2 * dx, z + 2 * dz).wet) continue
+        const rise = l.rail ? 7 : 9
+        spans.push(x, z, 0.38, half, c, s, top + rise, 11.5)
         for (const side of [-1, 1]) {
           const u = x - s * (half - 0.4) * side, v = z + c * (half - 0.4) * side
-          const rise = l.rail ? 7 : 9
           function beam(shift: number, along: number, h: number, slope: number) {
             const style = 11.5 + Math.atan(slope) / Math.PI
             spans.push(u + c * shift, v + s * shift, along + 0.25, 0.38, c, s, h, style)
@@ -915,9 +916,13 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       const untouched = w.h[k]
       const clearance = untouched - w.water[k]
       const protectedSite = reserved(airport, x, z)
-      let developed = false
+      let developed = false, crop = 1
       for (const b of works) {
         const d2 = (b.x - x) ** 2 + (b.z - z) ** 2
+        // Taper crops before the nearest-sampled site coordinates replace
+        // the farm grid. The filtered land-use mask spans a 24 m cell.
+        if (b.kind && d2 < (b.radius + 75) ** 2)
+          crop = Math.min(crop, smooth(b.radius + 24, b.radius + 75, Math.sqrt(d2)))
         if (d2 < (b.radius + 16) ** 2) {
           if (b.quay) {
             if (protectedSite || w.water[k] > 0) continue
@@ -1017,7 +1022,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         cultivation(p, u, v, w.climate[t + 1] / 255, w.climate[t] / 255) *
         (1 - smooth(0.045, 0.15, slope)) *
         smooth(20, 92, margin)
-      landUse[t + 1] = 255 * (block ? 0 : farm)
+      landUse[t + 1] = 255 * (block ? 0 : farm * crop)
       landUse[t + 2] = 255 * urban
       if (urban > 0.2 || farm > 0.38) maps.suitability[k] = 0
     }

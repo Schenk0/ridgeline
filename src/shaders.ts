@@ -254,6 +254,8 @@ float rockScale(vec4 j,float slope,float d){
   return (.16+1.24*j.w*j.w*j.w)*(.74+.22*slope)*(1.-smoothstep(145.,311.,d));
 }
 float rockChance(vec2 p,float flow,float slope){
+  vec4 plot=uintBitsToFloat(texelFetch(districtMap,ivec2(floor((p+12.)/24.))&1023,0));
+  if(plot.z< -10.||plot.w!=0.)return -1.;
   float patchiness=.5+octave(p+origin,vec2(.052,.031),1.).x;
   float bank=bedrock(p)-waterLevel(p);
   float loose=.024+.38*flow*flow+.38*slope+.31*smoothstep(.55,.82,patchiness);

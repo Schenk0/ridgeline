@@ -362,9 +362,11 @@ test('a steep bridge keeps a continuous deck across terrain pages', () => {
     { x: edge - 48, z, dx: 96, dz: 0, y: 888, dy: 24, rail: false, track: false },
   ]
   for (const x of [1, 0]) generatePage(w, { x, z: 0 })
-  // The inclined top chord follows the deck across the page seam.
-  assert.ok(hitsHouse(w, edge, z + 5.1, 902.5 + 8.6))
-  assert.ok(!hitsHouse(w, edge, z, 902.5 + 8.6))
+  // A crossbeam sits on the seam. The side chord climbs with the deck.
+  assert.ok(hitsHouse(w, edge, z, 902.5 + 8.6))
+  assert.ok(!hitsHouse(w, edge, z, 902.5 + 7))
+  assert.ok(hitsHouse(w, edge + 4, z + 5.1, 903.5 + 8.6))
+  assert.ok(!hitsHouse(w, edge + 4, z, 903.5 + 8.6))
   for (let x = edge - 47; x <= edge + 47; x++) {
     const top = 902.5 + (x - edge) / 4
     const actual = deckHeight(w, x, z)
