@@ -324,6 +324,20 @@ test('port earthworks reclaim the apron and dredge the water outside the quay', 
   assert.ok(ground(w,x+120*c,z+120*s) <= -8)
 })
 
+test('the remote Surface map keeps the farmyards and access lanes around Mehis', () => {
+  const { grid, seed } = world
+  const i = civilisation(world).towns.find(t => t.name === 'Mehis')!.cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const atlas = { planet: world, frame }
+  const flight = createWorld(seed, 0, atlas).districts!
+  const map = mapChart(atlas).plan
+  const yards = (plan: typeof map) => plan.works.filter(p => Math.hypot(p.x, p.z) < 8000 &&
+    plan.nearby(p.x, p.z, 1).some(l => l.track && Math.hypot(l.x + l.dx - p.x, l.z + l.dz - p.z) < 1))
+  const expected = yards(flight)
+  assert.ok(expected.length)
+  assert.deepEqual(yards(map), expected)
+})
+
 test('a rural bend draws both connected approaches and its farm lane reaches the yard', () => {
   const { grid, seed } = world
   const i = civilisation(world).towns.reduce((a, b) => a.population > b.population ? a : b).cell

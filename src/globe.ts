@@ -3,9 +3,9 @@ import { landscape, regionalGLSL, type CloseView } from './landscape.ts'
 import { rockTypes, type Planet, type Vector } from './geology.ts'
 import { iceGLSL } from './ice.ts'
 import { lakeFields } from './riverSurface.ts'
-import { civilisation, generations, independence, statehood } from './civilisation.ts'
+import { civilisation, generations, independence, statehood, townRadius } from './civilisation.ts'
 import { societyKeys } from './societyMap.ts'
-import { radius } from './sphere.ts'
+import { radius, reachLength } from './sphere.ts'
 
 const originsKey = [['#b87dfa', 'Older collision'], ['#f25c30', 'Active uplift'], ['#ffdb3d', 'Volcanic deposits']]
 const moistureKey = [['#bd4a25', 'Dry · 0'], ['#f5b047', '0.25'], ['#ece8a1', '0.5'], ['#60c882', '0.75'], ['#087061', 'Wet · 1']]
@@ -26,6 +26,16 @@ export const layerKeys = [
 ]
 
 const overlays = `${iceGLSL}
+// Show settlement density across cube seams until the street plan takes over.
+uniform samplerCube urban;
+uniform bool showTowns;
+vec3 settlements(vec3 c,vec3 p,float daylight,float grain,float amount){
+  if(!showTowns)return c;
+  float density=textureLod(urban,p,0.).r*amount;
+  vec3 town=mix(vec3(1.,.58,.22),vec3(.69,.61,.49),smoothstep(-.13,.14,daylight));
+  return mix(c,town,clamp(density*(.84+.4*grain),0.,1.));
+}
+
 vec3 elevationColor(float h){
   if(h<0.)return mix(vec3(.055,.105,.27),vec3(.28,.74,.85),smoothstep(-5600.,0.,h));
   vec3 low=mix(vec3(.15,.39,.255),vec3(.855,.786,.45),smoothstep(0.,1200.,h));
@@ -266,7 +276,9 @@ void main(){
   float h=before?ground(p):bed.x;
   float lake=before?0.:smoothstep(0.,2.,bed.y);
   float level=h+(before?0.:max(0.,bed.y));
-  float fine=noise(197.*p)+.54*noise(457.*p)+.30*noise(1109.*p);
+  float footprint=max(length(dFdx(p)),length(dFdy(p)));
+  vec3 weight=1.-smoothstep(vec3(.4),vec3(1.6),footprint*vec3(197.,457.,1109.));
+  float fine=weight.x*noise(197.*p)+.54*weight.y*noise(457.*p)+.30*weight.z*noise(1109.*p);
   // Shading detail only. No extra mountains or changes to the waterline.
   float rugged=before?.25:.32*smoothstep(20.,220.,change.x)+.68*smoothstep(200.,1000.,change.x);
   float px=${radius}.0/scale;
@@ -284,7 +296,10 @@ void main(){
   float sunlit=dot(normal,sun);
   vec3 c;
   if(layer==0){
-    c=surface(h,terrain.w,abs(p.y),fine*mix(.38,1.,rugged));
+    float coast=max(.01,.65*fwidth(h));
+    float grain=fine*mix(.38,1.,rugged);
+    c=mix(surface(min(-.001,h),terrain.w,abs(p.y),grain),
+          surface(max(0.,h),terrain.w,abs(p.y),grain),smoothstep(-coast,coast,h));
     if(level<0.)c+=vec3(.07,.1,.125)*pow(max(0.,dot(normal,normalize(sun+vec3(0,0,1)))),29.);
     if(!before && (level<0. || lake>0.)){
       // Ice hides both the seafloor relief and the sun's reflection.
@@ -312,6 +327,7 @@ void main(){
     c*=mix(vec3(.18,.24,.39),vec3(1.),twilight);
     c+=vec3(.18,.057,.013)*exp(-abs(sunlit)*13.);
   }
+  if(level>0. && lake<.5)c=settlements(c,p,sunlit,fine,z);
   color=vec4(c,globe?1.:1.-.6*smoothstep(1.-aa,1.+aa,r));
 }`
 
@@ -337,14 +353,38 @@ export type View = {
 }
 
 export function globe(canvas: HTMLCanvasElement) {
-  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: false })
+  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: true })
   if (!gl) throw Error('Enable WebGL 2 to explore the planet.')
+  // Resolving multisampled IDs at a silhouette would decode a different location.
+  // Keep the displayed frame intact and rasterize just the pointer sample here.
+  const target = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+  for (const [attachment, format] of [[gl.COLOR_ATTACHMENT0, gl.RGBA8], [gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24]]) {
+    const buffer = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER, buffer)
+    gl.renderbufferStorage(gl.RENDERBUFFER, format, 1, 1)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, buffer)
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  const sample = (x: number, y: number, draw: () => void) => {
+    const pixel = new Uint8Array(4)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+    gl.viewport(-Math.floor(x), Math.floor(y) + 1 - canvas.height, canvas.width, canvas.height)
+    gl.clearColor(1,1,1,1)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.disable(gl.DITHER)
+    draw()
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, canvas.width, canvas.height)
+    return pixel
+  }
   const program = compile(gl,vertex,fragment)
   gl.useProgram(program)
   const uniform = (name: string) => gl.getUniformLocation(program, name)
-  const units = ['relief', 'geology', 'ids', 'processes', 'origins', 'inlets', 'people', 'resources'].map((name, i) => {
-    // Units 4 through 8 belong to the close terrain renderer.
-    const unit = i < 4 ? i : i + 5
+  const units = ['relief', 'geology', 'ids', 'processes', 'origins', 'inlets', 'people', 'resources', 'urban'].map((name, i) => {
+    // The local terrain uses units 4 through 8 and 13.
+    const unit = name === 'urban' ? 14 : i < 4 ? i : i + 5
     const texture = gl.createTexture()
     gl.activeTexture(gl.TEXTURE0 + unit)
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture)
@@ -379,12 +419,29 @@ export function globe(canvas: HTMLCanvasElement) {
       const society = civilisation(world)
       const count = size * size
       const data = new Float32Array(count * 4)
+      const urban = new Uint8Array(count)
       for (const unit of units) {
         gl.activeTexture(gl.TEXTURE0 + unit)
         for (let face = 0; face < 6; face++) {
           if (unit === 10) {
             gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.R8,
               size, size, 0, gl.RED, gl.UNSIGNED_BYTE, inlets, face * count)
+            continue
+          }
+          if (unit === 14) {
+            for (let j = 0; j < count; j++) {
+              const i = face * count + j
+              const town = society.towns[society.market[i]]
+              let density = 0
+              if (town?.population) {
+                const r = townRadius(town.population)
+                const d = 1000 * reachLength(world.grid, i, town.cell)
+                density = Math.min(1, r / 1600) * Math.max(0, 1 - d / (r + 850))
+              }
+              urban[j] = 255 * density
+            }
+            gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.R8,
+              size, size, 0, gl.RED, gl.UNSIGNED_BYTE, urban)
             continue
           }
           for (let j = 0; j < count; j++) {
@@ -450,21 +507,13 @@ export function globe(canvas: HTMLCanvasElement) {
     // from the frontmost triangle, including peaks above the sea-level disc.
     pickGlobe(x: number, y: number): Vector | undefined {
       const px = Math.floor(x), py = gl.drawingBufferHeight - 1 - Math.floor(y)
-      const pixel = new Uint8Array(4)
       gl.useProgram(program)
-      gl.enable(gl.SCISSOR_TEST)
-      gl.scissor(px, py, 1, 1)
-      gl.clearColor(1,1,1,1)
-      gl.clear(gl.COLOR_BUFFER_BIT)
-      gl.disable(gl.DITHER)
       // Sample at the exact pointer, independent of pixel density.
       gl.uniform2f(uniform('pixelShift'), px + .5 - x, py + .5 - (gl.drawingBufferHeight - y))
       gl.uniform1i(uniform('picking'), 1)
-      sphere()
-      gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+      const pixel = sample(x, y, sphere)
       gl.uniform2f(uniform('pixelShift'), 0, 0)
       gl.uniform1i(uniform('picking'), 0)
-      gl.disable(gl.SCISSOR_TEST)
       if (pixel.every(v => v === 255)) return
       const angle = (axis: number) => ((256 * pixel[axis] + pixel[axis + 2]) / 65534 - .5) * Math.PI
       const lon = 2 * angle(0), lat = angle(1)
@@ -473,7 +522,7 @@ export function globe(canvas: HTMLCanvasElement) {
     draw(view: View, close?: CloseView) {
       if (close) {
         if (!local) {
-          local = landscape(gl, compile, overlays)
+          local = landscape(gl, compile, overlays, sample)
           local.upload(planet, streams)
         }
         if (close.opacity === 1) return local.draw(view, close)
@@ -483,6 +532,7 @@ export function globe(canvas: HTMLCanvasElement) {
       gl.uniform2f(uniform('viewport'), canvas.width, canvas.height)
       gl.uniform1f(uniform('scale'), view.scale)
       gl.uniformMatrix3fv(uniform('frame'), false, view.frame)
+      gl.uniform1i(uniform('showTowns'), Number(!!view.surface))
       gl.uniform1i(uniform('cycle'), Number(!!view.sun))
       gl.uniform3fv(uniform('sun'), view.sun ?? [-.509, .518, .688])
       gl.uniform1i(uniform('layer'), view.layer)
@@ -498,22 +548,11 @@ export function globe(canvas: HTMLCanvasElement) {
           gl.drawArrays(gl.TRIANGLES, 0, 3)
           gl.uniform1i(uniform('halo'), 0)
         }
-        sphere(view.moving ? 96 : planet.grid.size)
+        sphere()
       } else gl.drawArrays(gl.TRIANGLES, 0, 3)
       if (close) return local!.draw(view, close)
     },
   }
 }
 
-export function orientation(longitude: number, latitude: number) {
-  const s = Math.sin(longitude), c = Math.cos(longitude), a = Math.sin(latitude), b = Math.cos(latitude)
-  return [c, 0, -s, -s * a, b, -c * a, s * b, a, c * b]
-}
-
-export function unproject(frame: number[], u: number, v: number): Vector | undefined {
-  const w = 1 - u * u - v * v
-  if (w < 0) return
-  const depth = Math.sqrt(w)
-  const project = (i: number) => frame[i] * u + frame[i + 3] * v + frame[i + 6] * depth
-  return [project(0), project(1), project(2)]
-}
+export { orientation, unproject } from './planetCamera.ts'

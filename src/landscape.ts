@@ -1,9 +1,11 @@
+import { buildingBatch } from './buildings.ts'
 import { latitudeGLSL } from './climate.ts'
 import { regionalSpan, surfaceMap } from './surfaceMap.ts'
 import { groundPlacement, groundCover } from './groundCover.ts'
 import { rock, type Planet, type Vector } from './geology.ts'
 import type { View } from './globe.ts'
 import { atmosphere, celestial, lighting } from './sky.ts'
+import { perspective } from './planetCamera.ts'
 import { radius } from './sphere.ts'
 import { riverMap } from './riverSurface.ts'
 import { random, smooth } from './noise.ts'
@@ -71,7 +73,7 @@ uniform vec3 sun;
 uniform bool cycle;
 ${lighting}
 uniform vec2 viewport;
-uniform float span, tilt, bearing, inner;
+uniform float span, tilt, bearing, inner, oblique;
 uniform int side;
 const float R=${R}.;
 uniform sampler3D grain;
@@ -95,11 +97,12 @@ vec3 direction(vec2 xy){
 }
 // A single continuous mesh. Spread the perimeter progressively toward
 // the horizon in perspective, keeping the center at full resolution.
+float halfWidth(){return span*mix(.505,1.35,oblique);}
 vec2 offset(vec2 node){
   vec2 q=node/float(side-1)*2.-1.;
-  if(tilt==0.)return q*span*.505;
+  if(tilt==0.)return q*halfWidth();
   vec2 t=max(vec2(0.),(abs(q)-inner)/(1.-inner));
-  return q*span*1.35+sign(q)*(exp2(t*log2(1.+60000./span))-1.)*span*t;
+  return q*halfWidth()+oblique*sign(q)*(exp2(t*log2(1.+60000./span))-1.)*span*t;
 }
 float unpackHeight(vec3 rgb){
   return dot(rgb,255.*vec3(256.,1.,1./256.))-32768.;
@@ -133,7 +136,7 @@ layout(location=1) out vec4 material;
 // false cliffs. Interpolate heights in highp before taking differences.
 // Even at the horizon, one axis of the stretched grid may stay fine.
 float minSpacing(){
-  return span*(tilt==0.?1.01:2.7)/float(side-1);
+  return 2.*halfWidth()/float(side-1);
 }
 vec4 landform(vec3 q){
   if(minSpacing()>24.)return field(q);
@@ -311,7 +314,7 @@ void main(){
   vec2 st=xy/riverSpan+.5;
   vec4 river=texture(rivers,st);
   float fade=1.-smoothstep(.28,.50,max(abs(st.x-.5),abs(st.y-.5)));
-  if(tilt==0.)fade=1.;
+  fade=mix(1.,fade,oblique);
   // Match planetSample. A dip in the fine detail cannot lower an inland
   // reach to the lake datum. River levels are rounded to the nearest 25 cm.
   float shore=h-water;
@@ -349,7 +352,7 @@ vec3 position(vec2 xy, float h){
   if(tilt==0.)return vec3(xy,h);
   float rr=dot(xy,xy);
   float drop=rr/(R+sqrt(max(0.,R*R-rr)));
-  return vec3(xy*(1.+h/R),h-drop*(1.+h/R));
+  return vec3(xy*(1.+oblique*h/R),h-oblique*drop*(1.+h/R));
 }
 // Orbit the central sample. Raise the eye on steep slopes so zooming
 // into an escarpment cannot put it inside the rock.
@@ -358,7 +361,7 @@ vec3 eye(out float aim){
   float approach=smoothstep(80.,290.,span);
   float back=.86*span*sin(tilt)*approach;
   vec2 foot=-forward()*back;
-  vec2 node=(foot/(1.35*span)+1.)*.5*float(side-1);
+  vec2 node=(foot/halfWidth()+1.)*.5*float(side-1);
   ivec2 ij=ivec2(floor(node));
   float floorH=max(max(heightAt(ij),heightAt(ij+ivec2(1,0))),
     max(heightAt(ij+ivec2(0,1)),heightAt(ij+1)));
@@ -386,6 +389,7 @@ vec4 project(vec3 pos,vec3 origin,float aim){
   vec2 f=forward();
   float along=dot(v.xy,f), depth=along*sin(aim)-v.z*cos(aim);
   vec2 plane=vec2(dot(v.xy,vec2(f.y,-f.x)),along*cos(aim)+v.z*sin(aim));
+  depth=mix(.86*span,depth,oblique);
   float near=max(.35,span*.0006);
   return vec4(plane*(1.72*max(viewport.x,viewport.y)/viewport),depth-2.*near,depth);
 }
@@ -522,12 +526,14 @@ void main(){
   float stepSize=max(.001,max(length(dFdx(local)),length(dFdy(local))));
   vec4 rock=texture(beds,p);
   rock.z=min(1.,rock.z*2.);
-  vec4 coarse=field(point/68.);
-  vec4 grainy=field(twist*point/19.+coarse.xyz*.38);
+  // Suppress unresolved bands before using them in colour, normals and
+  // canopy masks. A distant slope can span many trees in a single pixel.
+  vec4 coarse=field(point/68.)*(1.-smoothstep(24.,104.,stepSize));
+  vec4 grainy=field(twist*point/19.+coarse.xyz*.38)*(1.-smoothstep(7.,30.,stepSize));
   vec4 small=field(point/5.8+grainy.xyz*.21);
   vec4 grit=field(twist*point/1.5);
   vec4 speck=field(point/.41);
-  vec4 detail=coarse*.33+grainy*.31*(1.-smoothstep(8.,40.,stepSize))
+  vec4 detail=coarse*.33+grainy*.31
      +small*.34*(1.-smoothstep(2.,11.,stepSize))
      +grit*.24*(1.-smoothstep(.6,3.,stepSize))
      +speck*.22*(1.-smoothstep(.12,.75,stepSize));
@@ -566,7 +572,7 @@ void main(){
   vec3 blockFace=vec3(point.xy+15.*coarse.xy,h);
   vec3 cracks=field(blockFace/7.).xyz*(1.-smoothstep(3.,16.,stepSize));
   land+=.082*cracks.x*bare;
-  n=normalize(n+vec3(detail.xy*(.07+.22*bare+.64*grove),0.)+.19*bare*cracks);
+  n=normalize(n+vec3(detail.xy*(.07+.22*bare+.37*grove),0.)+.19*bare*cracks);
   if(stepSize<.35){
     // Offset from the camera tile keeps small stones and duff fixed underfoot.
     vec3 fine=originTile+frame*vec3(local.xy,-dot(local.xy,local.xy)/(2.*R));
@@ -611,13 +617,20 @@ void main(){
     c=mix(c,blue*(.65+.35*shade),smoothstep(.1,.86,water));
   }
   if(cycle)c*=illumination(altitude);
+  if(water<.5 && span>17000.)c=settlements(c,p,altitude,coarse.x,smoothstep(17000.,33000.,span));
   if(sheet>0.){
     vec2 uv=(axes()*local.xy+chart.xy)/sheet;
     vec4 ink=texture(streetMap,uv+.5);
     float edge=max(abs(uv.x),abs(uv.y));
     float weight=ink.a*(1.-smoothstep(.45,.5,edge));
     if(ink.a<.92)weight*=1.-water;
-    c=mix(c,ink.rgb,weight*.92);
+    vec3 pavement=ink.rgb/max(.001,ink.a);
+    if(cycle){
+      float night=1.-smoothstep(-.13,.06,altitude);
+      float road=smoothstep(.70,.89,pavement.r);
+      pavement=pavement*illumination(altitude)+night*road*vec3(.58,.29,.07);
+    }
+    c=mix(c,pavement,weight*.92);
   }
   if(grid||faults)c=lines(c,p,stepSize);
   if(tilt>0.){
@@ -625,7 +638,7 @@ void main(){
     float haze=(1.-exp(-distanceToEye/38500.))*smoothstep(.15,1.28,tilt);
     vec3 air=cycle?atmosphere(0.,sun.z,dot(normalize(local),sun),0.):vec3(.81,.878,.929);
     c=mix(c,air*vec3(.68,.82,.96),haze);
-    c=mix(c,air,smoothstep(.82,.995,max(abs(sampleNode.x-.5),abs(sampleNode.y-.5))*2.));
+    c=mix(c,air,oblique*smoothstep(.82,.995,max(abs(sampleNode.x-.5),abs(sampleNode.y-.5))*2.));
     float d=length((selected-p)*R)/max(.1,distanceToEye/(.86*max(viewport.x,viewport.y)));
     c=mix(c,vec3(.11,.088,.047),1.-smoothstep(2.,3.,abs(d-7.)));
     c=mix(c,vec3(1.,.79,.27),1.-smoothstep(1.,2.,abs(d-7.)));
@@ -633,51 +646,94 @@ void main(){
   color=vec4(c,opacity);
 }`
 
-// A compact map symbol for each real lot. Anchor the walls to the same
-// terrain triangle as the vegetation and let the depth buffer hide far streets.
+// Reuse flight's indexed roof rings, anchored to the map's own terrain.
 const buildings = `#version 300 es
 ${common}
 ${cameraShader}
 ${groundPlacement}
 layout(location=0) in vec4 lot;
 layout(location=1) in vec4 block;
-out vec3 color;
-out vec2 wall;
+layout(location=2) in vec4 roof;
+out vec3 model;
+flat out vec4 light;
+flat out vec3 size;
 void main(){
   gl_Position=vec4(2.,2.,2.,1.);
   vec2 root=axes()*(lot.xy-chart.xy);
-  if(length(root)>max(1.42*span,320.))return;
-  vec2 node=nodeAt(root);
-  float h=floorAt(node).z;
+  float edge=max(abs(lot.x),abs(lot.y))/sheet;
+  if(edge>=.5)return;
   float aim;
   vec3 origin=eye(aim);
   mat2 axis=axes()*mat2(block.xy,-block.y,block.x);
-  vec2 delta=(origin.xy-root)*axis;
-  if(all(lessThan(abs(delta),lot.zw+2.))&&origin.z<h+block.z+2.)return;
-  int face=gl_VertexID/6, k=gl_VertexID%6;
-  float u=k==1||k==2||k==4?1.:-1.;
-  float v=k==0||k==1||k==3?-1.:1.;
-  float signFace=face%2==0?1.:-1.;
-  vec2 edge=face<2?vec2(signFace,u):face<4?vec2(u,signFace):vec2(u,v);
-  float y=face==4||v>0.?block.z:-10.;
-  vec2 p=root+axis*(edge*lot.zw);
+  float h=tilt==0.?0.:floorAt(nodeAt(root)).z;
+  if(tilt>0. && all(lessThan(abs((origin.xy-root)*axis),lot.zw+2.))&&origin.z<h+block.z+2.)return;
+  int id=gl_VertexID,k=id%6;
+  float style=block.w;
+  vec2 corner=k<3?vec2(k-1,-1):vec2(4-k,1);
+  if(style==4.75 && abs(corner.x)>.5)corner.y*=.54;
+  vec2 offset=corner*lot.zw;
+  float y=id<6?-max(10.,length(lot.zw)):style<4.?roof.w:block.z;
+  if(id>=12){
+    offset=vec2(id%4==0||id%4==3?-1:1,id%4<2?-1:1)*roof.xy+vec2(roof.z,0.);
+    if(style<1.68)y+= (style<1.?.46:.33)*(roof.x>0.?lot.w:lot.z);
+    else if(id>=16)y=block.z;
+  }
+  if(tilt>0. && id>=6)y*=(1.-smoothstep(.42,.5,edge))*(1.-smoothstep(12000.,17000.,span));
+  vec2 p=root+axis*offset;
   gl_Position=project(position(p,h+y),origin,aim);
-  float t=fract(block.w);
-  vec3 roof=block.w>=4.9?vec3(.85,.51,.43):block.w>=4.3?vec3(.85,.55,.31):block.w>=3.?vec3(.49,.54,.56):
-    block.w>=2.?vec3(.71,.81,.86):t<.47?vec3(.72,.363,.199):vec3(.87,.774,.65);
-  vec3 side=block.w<2.?mix(vec3(.84,.72,.56),vec3(.665,.48,.37),t):vec3(.47,.566,.61);
-  color=face==4?roof:side*(face<2?.83:.68);
-  wall=face==4?vec2(0.):vec2(u*(face<2?lot.w:lot.z),y);
+  model=vec3(offset,y);
+  light=vec4(sun.xy*axis,sun.z,style);
+  size=vec3(lot.zw,block.z);
 }`
 const facade = `#version 300 es
 precision highp float;
-in vec3 color;
-in vec2 wall;
+in vec3 model;
+flat in vec4 light;
+flat in vec3 size;
+uniform float tilt, span;
+uniform bool cycle;
 out vec4 result;
+${lighting}
 void main(){
-  vec2 pane=abs(fract(wall/vec2(3.2,3.55))-.5);
-  float glass=(1.-smoothstep(.65,2.25,fwidth(wall.y)))*step(max(pane.x,pane.y),.29)*step(.3,wall.y);
-  result=vec4(mix(color,vec3(.155,.218,.26),.64*glass),1.);
+  vec3 dx=dFdx(model),dy=dFdy(model);
+  // Chart Z points south, so the local axes reverse winding.
+  vec3 n=normalize(cross(dy,dx));
+  float style=light.w,t=fract(style),tone=fract(t*13.);
+  bool tower=style>=2. && style<3.;
+  float pixel=max(length(dx),length(dy));
+  float detail=1.-smoothstep(.55,2.1,pixel);
+  vec3 c=mix(vec3(.94,.857,.69),vec3(.69,.32,.21),tone);
+  if(tower)c=mix(vec3(.36,.49,.56),vec3(.88,.85,.77),tone);
+  if(style>=3.)c=style>=4.9?vec3(.94,.78,.72):vec3(.60,.62,.62);
+  float lamp=0.;
+  if(n.z>.2){
+    if(style<1.68)c=tone<.32?vec3(.32,.36,.39):mix(vec3(.57,.24,.14),vec3(.83,.47,.29),fract(t*7.));
+    else c=mix(c,vec3(.74,.75,.73),.52);
+    vec2 gap=size.xy-abs(model.xy);
+    c*=1.-.26*detail*(1.-smoothstep(.05,.46,min(gap.x,gap.y)));
+    if(style>=4.95 && max(abs(model.x),abs(model.y))<6. && min(abs(model.x),abs(model.y))<1.5)c=vec3(.79,.18,.12);
+  }else{
+    float x=abs(n.x)>.7?model.y:model.x;
+    vec2 grid=vec2(x/(tower?2.45:3.25),model.z/size.z*max(1.,round(size.z/(tower?3.7:3.25))));
+    vec2 opening=tower?vec2(.34+.12*tone,.39):vec2(.27,.26);
+    vec2 aa=clamp(.5*fwidth(grid),.002,.25);
+    vec2 pane=1.-smoothstep(opening-aa,opening+aa,abs(fract(grid)-.5));
+    float coverage=4.*opening.x*opening.y;
+    float glass=pane.x*pane.y;
+    float room=fract(dot(floor(grid),vec2(.731,.347))+tone*31.);
+    float mask=step(.0,model.z)*float(style<4. || style>=4.9);
+    vec3 tint=mix(vec3(.10,.16,.20),vec3(.35,.52,.62),tone)*(.87+.36*model.z/size.z);
+    c=mix(c,tint,mask*mix(coverage,glass,detail));
+    lamp=mask*mix(coverage*.31,glass*step(.61,room)*room,detail);
+    c*=.7+.3*smoothstep(0.,3.,model.z);
+  }
+  float day=cycle?smoothstep(-.13,.06,light.z):1.;
+  float diffuse=max(0.,dot(n,light.xyz));
+  c*=vec3(.5,.53,.58)+diffuse*.76*sunlight(light.z);
+  if(cycle)c*=illumination(light.z);
+  c+=mix(vec3(1.,.57,.23),vec3(.78,.89,1.),tower?tone:.06)*lamp*(1.-day);
+  float haze=tilt>0.?1.-exp(-1./(gl_FragCoord.w*38500.)):0.;
+  result=vec4(mix(c,mix(vec3(.06,.09,.16),vec3(.59,.73,.86),day),haze),tilt>0.?1.:1.-smoothstep(3000.,8500.,span));
 }`
 
 const sky = `#version 300 es
@@ -725,7 +781,8 @@ function strips(side: number) {
 
 type Compiler = (gl: WebGL2RenderingContext, vs: string, fs: string) => WebGLProgram
 
-export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors: string) {
+export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors: string,
+  sample: (x: number, y: number, draw: () => void) => Uint8Array) {
   const bake = compile(gl, triangle, buildGround)
   const render = compile(gl, mesh, paint(colors))
   const air = compile(gl, triangle, sky)
@@ -736,6 +793,7 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     gl.useProgram(program)
     const samplers = ['relief', 'geology', 'ids', 'processes', 'beds', 'rivers', 'grain', 'groundMap', 'materialMap', 'origins', 'inlets']
     gl.uniform1i(gl.getUniformLocation(program, 'streetMap'), 13)
+    gl.uniform1i(gl.getUniformLocation(program, 'urban'), 14)
     samplers.forEach((name, unit) => gl.uniform1i(gl.getUniformLocation(program, name), unit))
   }
   function texture(unit: number, target: number, wrap: number = gl.CLAMP_TO_EDGE) {
@@ -750,16 +808,7 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
   texture(13, gl.TEXTURE_2D)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-  const instances = gl.createBuffer()
-  const vao = gl.createVertexArray()
-  gl.bindVertexArray(vao)
-  gl.bindBuffer(gl.ARRAY_BUFFER, instances)
-  for (const i of [0, 1]) {
-    gl.enableVertexAttribArray(i)
-    gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16)
-    gl.vertexAttribDivisor(i, 1)
-  }
-  gl.bindVertexArray(null)
+  const city = buildingBatch(gl)
   let worldMap: ReturnType<typeof surfaceMap>, planet: Planet
   let sheet: ReturnType<typeof worldMap> | undefined
   texture(4, gl.TEXTURE_CUBE_MAP)
@@ -794,16 +843,17 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     gl.uniform1f(loc('inner'), innerFraction(camera.span))
     gl.uniform1f(loc('bearing'), camera.bearing)
     gl.uniform1f(loc('tilt'), camera.tilt)
+    gl.uniform1f(loc('oblique'), perspective(camera.tilt))
     gl.uniform1i(loc('side'), side)
     gl.uniform3fv(loc('originTile'), view.frame.slice(6).map(v => (v * R) % 128))
     return loc
   }
 
   function build() {
-    // At rest use the finer mesh. Panning only regenerates the visible
-    // neighborhood. Orbiting, picking and toggling maps reuse its heights.
-    const size = view.moving ? 257 : 769
-    const key = [camera.span, !!camera.tilt, ...view.frame].join()
+    // Refine after panning. A change in the patch width invalidates the
+    // heights during the first part of the tilt, but a full orbit reuses them.
+    const size = view.moving ? 513 : 769
+    const key = [camera.span, perspective(camera.tilt), ...view.frame].join()
     if (previous === key && size <= side) return
     if (size !== side) {
       side = size
@@ -818,7 +868,7 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     }
     // Keep an entire valley in the map at ground level. Cutting it off
     // at a tiny viewport edge would raise a wall across the stream.
-    const riverSpan = Math.max(3600, camera.span * (camera.tilt ? 3.4 : 1.01))
+    const riverSpan = Math.max(3600, camera.span * (1.01 + 2.39 * perspective(camera.tilt)))
     map(view.frame, riverSpan, side, channels)
     gl.activeTexture(gl.TEXTURE5)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, channels)
@@ -832,15 +882,12 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
   }
 
   function draw(picking: boolean) {
-    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
+    if (!picking) gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
     if (camera.tilt) {
       gl.enable(gl.DEPTH_TEST)
       gl.clearDepth(1)
       gl.clear(gl.DEPTH_BUFFER_BIT)
-      if (picking) {
-        gl.clearColor(1,1,1,1)
-        gl.clear(gl.COLOR_BUFFER_BIT)
-      } else {
+      if (!picking) {
         use(air)
         gl.depthMask(false)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -852,6 +899,7 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     }
     const l = use(render)
+    gl.uniform1i(l('showTowns'), Number(!!view.surface))
     gl.uniform1i(l('picking'), Number(picking))
     gl.uniform1i(l('layer'), view.layer)
     gl.uniform1i(l('faults'), Number(view.faults))
@@ -863,11 +911,17 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
     gl.drawElements(gl.TRIANGLE_STRIP, count, gl.UNSIGNED_INT, 0)
     gl.frontFace(gl.CCW)
     gl.disable(gl.CULL_FACE)
-    if (!picking && camera.tilt && sheet?.buildings.length) {
+    // At city scale the mipmapped sheet represents small footprints.
+    // Bring out individual roof profiles once their ridges can be resolved.
+    if (!picking && sheet?.buildings.length && camera.span < (camera.tilt ? 17000 : 8500)) {
+      if (!camera.tilt) {
+        gl.enable(gl.BLEND)
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      }
       use(houses)
-      gl.bindVertexArray(vao)
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, sheet.buildings.length / 8)
+      city.draw()
       gl.bindVertexArray(null)
+      gl.disable(gl.BLEND)
     }
     if (!picking && view.layer === 0 && camera.span < 5000) {
       use(cover.program)
@@ -912,31 +966,24 @@ export function landscape(gl: WebGL2RenderingContext, compile: Compiler, colors:
       view = next
       camera = close
       sheet = view.surface && camera.span <= regionalSpan
-        ? worldMap(planet, view.frame, camera.span, camera.tilt, view.moving, view.chart) : undefined
+        ? worldMap(planet, view.frame, camera.span, camera.tilt, view.moving, view.chart, view.sun) : undefined
       if (sheet?.repaint) {
         gl.activeTexture(gl.TEXTURE13)
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet.canvas)
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
         gl.generateMipmap(gl.TEXTURE_2D)
-        gl.bindBuffer(gl.ARRAY_BUFFER, instances)
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(sheet.buildings), gl.STATIC_DRAW)
+        city.upload(new Float32Array(sheet.buildings))
       }
       build()
       draw(false)
       return sheet?.places
     },
     pick(x: number, y: number) {
-      const px = Math.floor(x), py = gl.drawingBufferHeight - 1 - Math.floor(y)
-      const value = new Uint8Array(4)
-      if (camera.tilt) {
-        gl.enable(gl.SCISSOR_TEST)
-        gl.scissor(px, py, 1, 1)
-        draw(true)
-        gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, value)
-        gl.disable(gl.SCISSOR_TEST)
-        if (value.every(v => v === 255)) return
-      }
+      const value = camera.tilt ? sample(x, y, () => draw(true)) : undefined
+      if (value?.every(v => v === 255)) return
       const longest = Math.max(gl.drawingBufferWidth, gl.drawingBufferHeight)
-      const project = (v: number, size: number, axis: number) => camera.tilt ?
+      const project = (v: number, size: number, axis: number) => value ?
         (256 * value[axis] + value[axis + 2]) / 65534 : .5 + (v - size / 2) / (1.01 * longest)
       const u = project(x, gl.drawingBufferWidth, 0), v = project(gl.drawingBufferHeight - y, gl.drawingBufferHeight, 1)
       const i = Math.min(side - 2, Math.floor(u * (side - 1))), j = Math.min(side - 2, Math.floor(v * (side - 1)))
@@ -971,5 +1018,6 @@ function offsetAt(t: number, camera: Pick<CloseView, 'span' | 'tilt'>) {
   if (!camera.tilt) return q * camera.span * .505
   const inner = innerFraction(camera.span)
   const u = Math.max(0, (Math.abs(q) - inner) / (1 - inner))
-  return (q * 1.35 + Math.sign(q) * ((1 + 60000 / camera.span) ** u - 1) * u) * camera.span
+  const stretch = perspective(camera.tilt)
+  return (q * (.505 + .845 * stretch) + stretch * Math.sign(q) * ((1 + 60000 / camera.span) ** u - 1) * u) * camera.span
 }

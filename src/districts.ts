@@ -382,7 +382,7 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
   const sites = infrastructure(atlas, local, fields, works, { nearby, line, paths, verges })
   works.push(...sites)
   for (const { start, end, key } of verges) {
-    if (mapRange || Math.hypot(start.x, start.z) > 52000) continue
+    if (Math.hypot(start.x, start.z) > (mapRange ?? 52000)) continue
     const length = Math.hypot(end.x - start.x, end.z - start.z)
     const side = key & 2 ? 1 : -1
     const c = (side * (end.x - start.x)) / length,

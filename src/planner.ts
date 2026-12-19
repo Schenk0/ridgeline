@@ -386,7 +386,10 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
       layer.selectedIndex = 0
       changeLayer()
     }
-    if (terrain) span = Math.min(span, 10200)
+    if (terrain) {
+      const town = !layer.selectedIndex && civilisation(view.planet).towns.find(t => t.cell === cell)
+      span = Math.min(span, town ? Math.max(1800, townRadius(town.population)) : 10200)
+    }
     pitch = heading = 0
     draw()
   }
