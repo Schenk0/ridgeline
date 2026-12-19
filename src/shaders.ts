@@ -667,7 +667,10 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
   ballast=mix(ballast,vec3(.21,.22,.23),rail);
   return mix(c,light*ballast,1.-smoothstep(3.1-aa,3.1+aa,d.y));
 }
-vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float light,float fleck,float frost){
+vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float light,float fleck,
+                 float season,float water){
+  vec3 turf=light*vec3(.31,.445,.182)*(1.+fleck);
+  float distantLots=smoothstep(4.,9.,pixel);
   if(plot.z < -24.){
     float angle=plot.z+16.*floor(-plot.z/16.+.5),a=cos(angle),b=sin(angle);
     vec2 p=plot.xy+mat2(a,-b,b,a)*offset;
@@ -729,10 +732,10 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
       crop=mix(hedge,crop,smoothstep(.15-aa,1.+field.y*3.+aa,inner));
       c=mix(c,crop*light,smoothstep(.18,.58,useMask.x)*.97);
     }
-    if(useMask.y>.03){
-      vec3 yard=mix(vec3(.255,.334,.188),vec3(.479,.447,.385),.65+fleck);
-      c=mix(c,yard*light,useMask.y*(1.-frost));
-    }
+    // Keep the soil and snow under open lots. Use the filtered block
+    // mask at every distance so the last house has no hard lawn edge.
+    c=mix(c,turf,useMask.y*season*water);
+    c=mix(c,light*vec3(.555,.53,.49),distantLots*smoothstep(.62,1.,useMask.y));
   }
   if(useMask.z>.01){
     float pit=useMask.z+.044*noise((plot.xy+offset)/65.)+.035*fleck;
@@ -742,6 +745,7 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
     c=mix(c,soil,smoothstep(.04,.16,pit));
   }
   if(pixel<9.){
+    vec3 ground=c;
     vec4 lot;
     float kind;
     vec4 yard;
@@ -754,15 +758,16 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
       float bars=step(.49,fract(yard.y*9.));
       return mix(corridor(c,plot,offset,pixel,light),vec3(.92,.9,.845)*light,bars*(1.-smoothstep(.48,2.,pixel)));
     }
-    vec3 lawn=mix(light*vec3(.31,.445,.182)*(.92+fleck+.23*noise(pos.xz/26.)),c,frost);
     if(yard.w>0.){
       float x=abs(yard.x),y=yard.y;
-      c=yard.w==1.?lawn:yard.w==2.?stone*.925:stone;
+      c=yard.w==2.?stone*.925:stone;
       if(yard.w>=4.){
+        vec3 lawn=mix(ground,turf,season*(.18+.82*water));
         c=mix(lawn,stone,smoothstep(.78,.93,1.-x*.2));
         if(yard.w==5. && x>1.3 && yard.z>1.1){
           float row=smoothstep(.3,.52,fract(y*5.));
-          c=mix(mix(vec3(.402,.282,.15),vec3(.285,.475,.13),row)*light,lawn,frost);
+          vec3 bed=mix(vec3(.402,.282,.15),vec3(.285,.475,.13),row*(.48+.52*water));
+          c=mix(ground,bed*light,season);
         }
         if(yard.w==6. && y<.47)c=stone;
         if(yard.w==7.){
@@ -791,6 +796,7 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
       float path=min(edge-(kind==0.?.9:1.55),abs(lot.x)-1.);
       if(yard.w<4.)c=mix(c,stone,(1.-smoothstep(-aa,aa,path))*(1.-smoothstep(5.,6.,edge)));
     }
+    c=mix(c,ground,distantLots);
   }
   return corridor(c,plot,offset,pixel,light);
 }
@@ -1363,7 +1369,9 @@ void main(){
   float stand=smoothstep(.015,.42,.71*canopy+.29*leaves)*(1.-smoothstep(.03,.2,useMask.y));
   vec3 woodland=forest*(.36+.32*mid+.28*exposure+.45*diffuse+.46*fleck+.55*(leaves-canopy));
   c=mix(c,woodland,aerial*(1.-snow)*stand);
-  c=developLand(c,plot,lotOffset,useMask,footprint,.63+.54*diffuse,fleck,max(snow,1.-smoothstep(.17,.27,temp)));
+  float season=(1.-tundra)*(1.-snow);
+  float supply=smoothstep(.2,.52,wet)*(1.-dry);
+  c=developLand(c,plot,lotOffset,useMask,footprint,.63+.54*diffuse,fleck,season,supply);
   vec2 shift=sun.xz*(6./max(.17,sun.y));
   float shadow=texture(shadows,pos.xz/span).r;
   shadow=max(shadow,texture(shadows,(pos.xz+shift)/span).r);
@@ -2458,6 +2466,7 @@ out vec3 model;
 out vec3 where;
 flat out vec4 dimensions;
 flat out vec3 lighting;
+flat out vec2 climateTint;
 flat out vec4 upper;
 void main(){
   vec2 root=lot.xy-origin;
@@ -2503,6 +2512,8 @@ void main(){
   dimensions=vec4(lot.zw,top,style);
   upper=style<4.?roof:vec4(0.,0.,0.,top);
   lighting=vec3(sun.xz*axis,.6+.4*textureLod(field,uv(root),0.).b);
+  vec2 site=textureLod(climateMap,uv(root),0.).rg;
+  climateTint=1.-smoothstep(vec2(.12,.22),vec2(.45,.48),site.yx);
   gl_Position=vp*vec4(curved(where),1.);
 }`
 
@@ -2520,10 +2531,12 @@ in vec3 model;
 in vec3 where;
 flat in vec4 dimensions;
 flat in vec3 lighting;
+flat in vec2 climateTint;
 flat in vec4 upper;
 out vec4 color;
 void main(){
   float style=dimensions.w, t=fract(style), tone=fract(t*13.);
+  float cold=climateTint.y, dry=climateTint.x*(1.-cold);
   float range=distance(where,eye);
   vec3 dx=dFdx(model),dy=dFdy(model);
   vec3 n=normalize(cross(dx,dy));
@@ -2549,6 +2562,10 @@ void main(){
     vec3 paint=mix(vec3(.94,.857,.69),vec3(.69,.32,.21),tone);
     if(tower)paint=mix(vec3(.26,.39,.45),vec3(.88,.85,.77),tone);
     if(style<2. && tone<.24)paint=vec3(.74,.796,.77);
+    if(style<2.){
+      paint=mix(paint,mix(vec3(.99,.913,.764),vec3(.758,.498,.302),tone),dry);
+      paint=mix(paint,mix(vec3(.74,.76,.74),vec3(.42,.215,.154),tone),cold);
+    }
     if(mill)paint=t<.28?vec3(.55,.243,.152):t<.62?vec3(.216,.344,.403):vec3(.479,.473,.411);
     if(clinic)paint=vec3(.855,.86,.81);
     if(roof){
@@ -2557,6 +2574,8 @@ void main(){
       if(style<1.68){
         vec2 tile=upper.x>0.?local.yx:local.xy;
         c=tone<.32?vec3(.22,.27,.31):mix(vec3(.48,.16,.085),vec3(.85,.38,.18),fract(t*7.));
+        c=mix(c,mix(vec3(.89,.755,.541),vec3(.625,.304,.172),tone),dry);
+        c=mix(c,mix(vec3(.215,.251,.285),vec3(.426,.465,.482),tone),cold);
         c*=1.+fine*(.055*sin(tile.y*22.)-.14*step(.85,fract(abs(tile.x)*2.5)));
         if(rim<.19)c*=1.-.5*detail;
         if(abs(tile.x)<.17 && abs(tile.y)<max(upper.x,upper.y))c*=1.+.27*detail;
@@ -2697,8 +2716,10 @@ void main(){
   if(style>11.&&style<12.)c=vec3(.748,.196,.096);
   if(style==12.5)c=vec3(.532,.511,.465);
   if(style>=13.){
-    c=style<14.?vec3(.175,.312,.082):style<15.?mix(vec3(.48,.31,.16),vec3(.22,.257,.244),local.z):vec3(.58,.349,.17);
-    if(style>=16.)c=local.z>.5&&max(abs(local.x),abs(local.y))<.84?vec3(.277,.393,.129):vec3(.65,.571,.47);
+    vec3 border=mix(vec3(.175,.312,.082),vec3(.692,.53,.356),dry);
+    border=mix(border,vec3(.39,.354,.301),cold);
+    c=style<14.?border:style<15.?mix(vec3(.48,.31,.16),vec3(.22,.257,.244),local.z):vec3(.58,.349,.17);
+    if(style>=16.)c=local.z>.5&&max(abs(local.x),abs(local.y))<.84?border*1.2:vec3(.65,.571,.47);
     if(style>=17.){
       c=t<.2?vec3(.9,.298,.165):t<.45?vec3(.16,.555,.542):t<.7?vec3(.976,.633,.185):vec3(.416,.606,.74);
       c=mix(c,vec3(.98,.926,.796),.86*step(.5,fract(local.x*3.)));

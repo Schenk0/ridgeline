@@ -303,7 +303,9 @@ export function forces(
   if (assist > 0) {
     // At stick centre balance the current airflow and arrest rotation.
     // Seeking the cruise trim angle here would pull the nose back on release.
-    const pitchSpeed = mix(p.approachPitchSpeed * (1 - 0.45 * gear), p.pitchSpeed, cruise)
+    // Keep low-speed rotation gentle until the tail clears the runway.
+    const rotation = kind !== 'cub' && stick.pitch > 0 ? mix(0.55, 1, smooth(0, p.gear * 3, f.agl)) : 1
+    const pitchSpeed = mix(p.approachPitchSpeed * rotation, p.pitchSpeed, cruise)
     // Ease into a stall without reducing authority when pushing out of one.
     const easing = smooth(0.7, 1, (alpha * Math.sign(stick.pitch)) / p.critical)
     const pitch = pitchSpeed * stick.pitch * (1 - 0.55 * easing)

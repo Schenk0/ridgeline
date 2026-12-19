@@ -284,13 +284,16 @@ export class FlightCamera {
     const floor = chase ? Math.max(floorAt(1), floorAt(1 / closest)) : floorAt(1)
     if (eye[1] < floor) {
       // Keep the plane framed when the orbit would put the eye underground.
-      vec3.normalize(axis, eye)
-      eye[1] = floor
       if (!pilot) {
-        vec3.normalize(forward, eye)
-        quat.rotationTo(delta, axis, forward)
+        // Even a small lift needs a matching tilt. rotationTo rounds small angles to zero.
+        const horizontal = Math.hypot(eye[0], eye[2])
+        const lift = Math.atan2(floor, horizontal) - Math.atan2(eye[1], horizontal)
+        if (horizontal) vec3.set(axis, -eye[2] / horizontal, 0, eye[0] / horizontal)
+        else vec3.set(axis, 1, 0, 0)
+        quat.setAxisAngle(delta, axis, lift)
         quat.multiply(view, delta, view)
       }
+      eye[1] = floor
     }
     if (!pilot) {
       // Stop additional zoom at intervening terrain.

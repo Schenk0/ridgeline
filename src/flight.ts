@@ -367,8 +367,8 @@ export class Flight {
     // Benchmark steering supplies its own rate feedback.
     const pressure = pilot ? 0 : q / loading(p, p.stall, 1)
     const assist = smooth(1, 1.2 ** 2, pressure)
-    // Blend to cruise handling as the wheels retract, independently of touchdown.
-    const cruise = (1 - gear) * smooth(1.4 ** 2, 2 ** 2, pressure)
+    // Blend by airspeed and density. Gear drag slows the jet without changing stick response.
+    const cruise = smooth(1.4 ** 2, 2 ** 2, pressure)
     const rollTravel = dt * mix(p.travel, p.rollTravel, cruise)
     const pitchTravel = dt * mix(p.travel * 1.45, p.tailTravel, cruise)
     const yawTravel = dt * mix(p.travel, p.tailTravel, cruise)
