@@ -4,6 +4,7 @@ import { runwayNumber } from './airports.ts'
 import { airportBuildings } from './airportBuildings.ts'
 import { direction, radiusM, transport, type Atlas } from './chart.ts'
 import { localSun, type Sky } from './solar.ts'
+import { settlements } from './settlements.ts'
 import { buildingBatch } from './buildings.ts'
 import { planetFields } from './planetTerrain.ts'
 import { makeStone, resolution } from './material.ts'
@@ -194,6 +195,9 @@ export function renderer(gl: WebGL2RenderingContext) {
   const vehicles = program(vehicleVert, vehicleFrag)
   const drawFreight = freight(gl, vehicles.p)
   const buildings = buildingBatch(gl)
+  const towns = settlements(gl)
+  const blocks = program(shader.blockVert, shader.blockFrag)
+  const lamps = program(shader.lampVert, shader.lampFrag)
   let changed = true
   let detailPage = -1
   function drawDistricts(world: World, x: number, z: number) {
@@ -1093,10 +1097,20 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.viewport(0, 0, w, h)
       landscape(false)
       drawAirports(sites, originX, originZ, vp, eye, sun)
+      if (world.districts) {
+        use(blocks)
+        gl.enable(gl.BLEND)
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+        towns.draw(world.districts, x, z)
+        gl.disable(gl.BLEND)
+      }
       use(houses)
       drawDistricts(world, x, z)
       use(vehicles)
-      drawFreight(world, time, x, z)
+      // Allow for a lower sun at the far edge of the visible towns.
+      const night = up < 0.12 && !!world.districts
+      towns.moving.length = 0
+      drawFreight(world, time, x, z, night ? towns.moving : undefined)
       if (eye[1] < silhouetteRange + 3200) {
         use(fir)
         drawTrees(world, distance, false, treeRange)
@@ -1111,6 +1125,11 @@ export function renderer(gl: WebGL2RenderingContext) {
         use(cover)
         gl.bindVertexArray(grassMesh)
         gl.drawElementsInstanced(gl.TRIANGLES, blades.length, gl.UNSIGNED_BYTE, 0, 128 * 128 * 2)
+      }
+      if (night) {
+        use(lamps)
+        gl.uniform2f(lamps.viewport, w, h)
+        towns.lights()
       }
       const width = gl.drawingBufferWidth,
         height = gl.drawingBufferHeight

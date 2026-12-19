@@ -111,6 +111,9 @@ ${atmosphere}
 float solarHeight(vec3 p){
   return sun.y+dot(arc(p.xz),sun);
 }
+float night(vec3 p){
+  return 1.-smoothstep(-.11,.03,solarHeight(p));
+}
 float visibleSun(){
   return sun.y+horizon.x;
 }
@@ -418,15 +421,7 @@ void main(){
   color=vec4(light,0.);
 }`
 
-export const groundVert =
-  common +
-  `
-layout(location=0) in vec2 grid;
-layout(location=1) in vec3 patchOrigin;
-uniform float altitude;
-uniform vec2 gridScale;
-out vec3 reliefSlope;
-out float depth;
+const terrainSurface = `
 // Morph the bed and its shoreline together. One grid can carry every
 // water elevation without drawing a second landscape or a plane per lake.
 vec2 surface(vec2 p,out vec3 slope){
@@ -451,6 +446,18 @@ vec2 surface(vec2 p,out vec3 slope){
   vec2 profile=mix(vec2(bed,water),farBed,smoothstep(15000.,19500.,d));
   return vec2(max(profile.r,profile.g),profile.g-profile.r);
 }
+`
+
+export const groundVert =
+  common +
+  `
+layout(location=0) in vec2 grid;
+layout(location=1) in vec3 patchOrigin;
+uniform float altitude;
+uniform vec2 gridScale;
+out vec3 reliefSlope;
+out float depth;
+${terrainSurface}
 out vec3 pos;
 void main(){
   float stepSize=patchOrigin.z;
@@ -2305,7 +2312,7 @@ void main(){
   vec2 root=lot.xy-origin;
   float d=distance(root,eye.xz);
   float style=building.w;
-  if(d>(style>=13.?1350.:8000.)){gl_Position=vec4(2.,2.,2.,1.);return;}
+  if(d>=(style==24.?640.:style>=13.?1350.:9900.)){gl_Position=vec4(2.,2.,2.,1.);return;}
   float y=style>=9.?building.z:style>=5.?0.:bedrock(root);
   vec4 clip=vp*vec4(curved(vec3(root.x,y,root.y)),1.);
   if(abs(clip.x)>clip.w+230. || abs(clip.y)>clip.w+230.){
@@ -2324,9 +2331,9 @@ void main(){
     if(style<1.68)h=top+(style<1.?.46:.33)*(roof.x>0.?lot.w:lot.z);
     else if(id>=16)h=top;
   }
-  float shrink=1.-smoothstep(6000.,8000.,d);
+  float shrink=1.-smoothstep(8100.,9900.,d);
   if(style<9.){
-    if(id>=6)h*=shrink;
+    if(id>=6 && (style<2. || style>=3.))h*=shrink;
     else if(style>=8.)h=30.*shrink;
   }else{
     bool beam=style>11.&&style<12.;
@@ -2349,7 +2356,15 @@ void main(){
 }`
 
 export const houseVert = common + houseModel
-export const houseFrag = common + `
+const windows = `
+vec3 windowLight(float style,vec3 p){
+  float tone=style>=2. && style<3.?fract(fract(style)*13.):.12;
+  vec3 glow=mix(vec3(1.,.59,.23),vec3(.76,.87,1.),tone);
+  float range=length(p-eye);
+  return glow*night(p)*(1.+.66*smoothstep(750.,3200.,range))*exp(-range*.000085);
+}
+`
+export const houseFrag = common + windows + `
 in vec3 model;
 in vec3 where;
 flat in vec4 dimensions;
@@ -2539,12 +2554,113 @@ void main(){
     }
     if(style>=18.&&style<19.)c=length(local.xy)<.77?vec3(.178,.549,.625):vec3(.82,.764,.65);
     if(style>=20.)c=style>=21.?vec3(.42,.295,.235):vec3(.51,.349,.23);
-    if(style>=22.){
+    if(style==24.)c=vec3(.21,.23,.26);
+    else if(style>=22.){
       c=t<.21?vec3(.67,.221,.109):t<.48?vec3(.19,.328,.443):vec3(.86,.85,.77);
       if(style>=23.&&local.z<.5)c=vec3(.142,.193,.209);
     }
   }
-  lamp*=1.-smoothstep(1800.,5000.,range);
-  vec3 glow=mix(vec3(1.,.59,.23),vec3(.76,.87,1.),style>=2.&&style<3.?tone:.12);
-  color=vec4(fog(c*light,where)+lamp*glow*(1.-smoothstep(-.11,.03,sun.y)),1.);
+  color=vec4(fog(c*light,where)+lamp*windowLight(style,where),1.);
+}`
+
+// Share the terrain's cache transitions and spherical projection. In particular
+// never wrap the local height texture onto a town beyond the loaded pages.
+const settlement = common + terrainSurface + `
+vec2 groundAt(vec2 p){
+  vec3 unused;
+  return surface(p,unused);
+}
+`
+
+export const blockVert = settlement + `
+layout(location=0) in vec4 lot;
+layout(location=1) in vec4 building;
+out vec3 pos;
+flat out vec2 material;
+void main(){
+  vec2 root=lot.xy-origin;
+  float d=distance(root,eye.xz);
+  float style=building.w;
+  bool road=style<0.;
+  bool tower=style>=2. && style<3.;
+  if(d<(tower?9900.:7800.) || d>=28000. || (road && d>16500.)){
+    gl_Position=vec4(2.,2.,2.,1.);return;
+  }
+  vec2 corner=vec2(gl_VertexID%2,gl_VertexID/2%2)*2.-1.;
+  float fade=(tower?1.:smoothstep(7800.,9750.,d))*(1.-smoothstep(19000.,28000.,d));
+  vec2 axis=building.xy;
+  vec2 offset=mat2(axis,-axis.y,axis.x)*(corner*lot.zw);
+  vec2 p=root+offset;
+  vec2 ground=style>=5.?vec2(0.):groundAt(road?root+corner.x*axis*lot.z:root);
+  // A coarse shoreline can cut through a dry block. Keep decks over water.
+  if(!road && ground.y>0.){gl_Position=vec4(2.,2.,2.,1.);return;}
+  float h=gl_VertexID<4?-18.:building.z*fade;
+  if(road){
+    fade*=1.-smoothstep(11500.,16500.,d);
+    h=gl_VertexID<4?-3.:2.;
+  }
+  if(style>=8. && gl_VertexID<4)h=30.*fade;
+  pos=vec3(p.x,ground.x+h,p.y);
+  material=vec2(style,fade);
+  gl_Position=vp*vec4(curved(pos),1.);
+}`
+
+export const blockFrag = common + windows + `
+in vec3 pos;
+flat in vec2 material;
+out vec4 color;
+void main(){
+  vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+  float style=material.x;
+  vec3 c=style<0.?vec3(.31,.30,.28):style<1.?vec3(.61,.39,.29):
+    style<2.?vec3(.78,.68,.54):style<3.?vec3(.47,.59,.65):vec3(.63,.60,.55);
+  c*=.47+.19*abs(n.y)+.65*sunlight(sun.y)*max(0.,dot(n,sun));
+  c=fog(c*(.85+.27*fract(style*13.)),pos);
+  if(style>=0. && style<4.){
+    float lit=style>=2. && style<3.?.19:.08;
+    c+=lit*(1.-abs(n.y))*windowLight(style,pos);
+  }
+  color=vec4(c,material.y);
+}`
+
+export const lampVert = settlement + `
+// Height above the local surface, followed by road, street, avenue,
+// truck headlight, locomotive, wagon marker or rear lamp.
+layout(location=0) in vec4 lamp;
+uniform vec2 viewport;
+out vec3 glow;
+void main(){
+  vec2 p=lamp.xy-origin;
+  float d=distance(p,eye.xz),kind=lamp.w;
+  if(d>=28000.){gl_Position=vec4(2.,2.,2.,1.);return;}
+  vec3 pos=vec3(p.x,lamp.z<0.?-lamp.z:groundAt(p).x+lamp.z,p.y);
+  vec3 q=curved(pos);
+  float r=distance(q,eye);
+  float power=night(pos)*(1.-smoothstep(20500.,28000.,d));
+  vec3 tint=kind==2.?vec3(1.,.8,.53):vec3(1.,.55,.18);
+  float size=6.;
+  if(kind<3.){
+    power*=(kind==0.?1.36:kind==1.?.67:1.16)/(1.+r*.00016);
+  }else{
+    bool truck=kind==3.||kind==7.;
+    float reach=truck?11000.:20000.;
+    power*=(1.-smoothstep(.72*reach,reach,d))/(1.+r*.000086);
+    tint=kind>=6.?vec3(1.,.065,.01):vec3(1.,.94,.76);
+    size=kind==4.?12.:kind==5.?5.5:7.;
+    power*=kind==4.?3.6:kind==5.?1.12:2.;
+  }
+  // Keep the integrated glow stable as the scenery buffer scales.
+  float scale=clamp(viewport.y/900.,.45,2.);
+  glow=tint*power*min(1.,scale);
+  gl_PointSize=(size+min(11.,550./max(1.,r)))*max(scale,sqrt(scale));
+  gl_Position=vp*vec4(q,1.);
+}`
+export const lampFrag = `#version 300 es
+precision highp float;
+in vec3 glow;
+out vec4 color;
+void main(){
+  vec2 p=gl_PointCoord*2.-1.;
+  float r=dot(p,p);
+  color=vec4(glow*(exp(-r*11.)+.23*exp(-r*3.6)),0.);
 }`

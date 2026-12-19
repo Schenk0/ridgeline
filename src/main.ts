@@ -31,6 +31,7 @@ import {
 } from './terrain.ts'
 import { drawForces } from './vectors.ts'
 import { Flight, departure, input, minimumRunway, type Start, type Kind } from './flight.ts'
+import { prepareSettlements } from './settlements.ts'
 import { renderer } from './renderer.ts'
 import { contours, instruments, readout } from './instruments.ts'
 import { speedKmh } from './units.ts'
@@ -211,6 +212,7 @@ function* nextChart(x: number, z: number) {
   const { planet, frame } = atlas
   const next = { planet, frame: transport(frame, direction(frame, x, z)) }
   const fresh = createPlanetWorld(next, currentDrops)
+  yield* prepareSettlements(fresh.districts)
   let focus
   for (;;) {
     const p = position()
