@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { regionalClimate, treeSuitability } from '../src/climate.ts'
 import { regionalErosion } from '../src/erosion.ts'
-import { plant } from '../src/forest.ts'
+import { distantTrees, plant } from '../src/forest.ts'
 import {
   biome,
   cell,
@@ -152,6 +152,20 @@ test('mature trees close over a moist plain while dry ground stays open', () => 
   const available = half * (tile - 1)
   assert.ok(mature.size > 0.95 * available)
   assert.ok(dry.size < 0.5 * available)
+})
+
+test('distant silhouettes retain whole trees across species and block replacements', () => {
+  const block = new Float32Array(2 * 256 * 4)
+  for (let i = 0; i < 512; i++) block.set([i, 12, 8 + i % 20, i / 256], 4 * i)
+  const far = distantTrees(block)
+  const counts = [0, 0]
+  for (let i = 0; i < far.length; i += 4) {
+    const start = 4 * far[i]
+    assert.deepEqual(far.subarray(i, i + 4), block.subarray(start, start + 4))
+    counts[Math.floor(far[i + 3])]++
+  }
+  assert.deepEqual(counts, [32, 32])
+  assert.equal(distantTrees(new Float32Array()).length, 0)
 })
 
 test('a fast crossing loads both visible rings before their distant corners', () => {

@@ -4,6 +4,7 @@ import { lifetime, samples } from './trails.ts'
 import { radiusM } from './chart.ts'
 import { iceShading } from './ice.ts'
 import { reliefGLSL } from './relief.ts'
+import { standRange, silhouetteRange } from './canopy.ts'
 import { overlayShader } from './overlays.ts'
 
 // Keep height above sea level for terrain lookups and collision. Only bend
@@ -791,7 +792,12 @@ vec3 skyline(vec3 pos){
   float wet=.365+.635*max(0.,balance);
   float dry=smoothstep(.26,.96,-balance);
   vec3 c=mix(vec3(.549,.455,.283),vec3(.193,.304,.15),smoothstep(.19,.62,wet)*smoothstep(.12,.38,temp));
-  c=mix(c,vec3(.134,.229,.147),smoothstep(.49,.81,wet)*smoothstep(.19,.35,temp));
+  // Beyond the planting cache only regional moisture and warmth remain.
+  // Break the treeline into stands on sheltered, soil-bearing slopes.
+  float stands=smoothstep(.43,.69,wet+.25*(broad-.5)+.14*(mid-.5))*
+    smoothstep(.17,.34,temp)*(1.-smoothstep(.05,.21,incline))*
+    smoothstep(0.,310.,2250.+900.*temp-base);
+  c=mix(c,vec3(.13,.229,.134)*(.58+.84*mid),stands);
   c=mix(c,vec3(.48,.445,.385),mineral);
   c=mix(c,mix(vec3(.254,.245,.242),vec3(.454,.431,.41),broad),ridge);
   c=mix(c,mix(vec3(.79,.581,.329),vec3(.562,.312,.174),ridge),dry);
@@ -1185,12 +1191,18 @@ void main(){
   c*=occlusion*ambient+vec3(1.153,1.061,.942)*sunlight(altitude)*diffuse*(1.-.19*snow);
   c*=1.-.14*stone*(1.-snow);
   c*=1.+(fleck*.34+.13*(ridge-.5)+.14*(mid-.5))*(1.-.86*snow)*(1.-.4*highland)*(1.-.7*desert);
-  float aerial=smoothstep(1390.,2880.,distanceToEye);
-  float leaves=textureLod(shadows,pos.xz/span,clamp(log2(distanceToEye/3000.),0.,2.)).r;
-  vec3 woodland=forest*.9;
-  woodland*=.34+.38*mid+.53*exposure+.52*diffuse+.91*fleck+.43*(leaves-.5);
-  c=mix(c,woodland,aerial*(1.-snow)*clamp(canopy*1.03+leaves*.73,0.,.92));
-  c=developLand(c,plot,lotOffset,texture(runoff,tex).gba,footprint,.63+.54*diffuse,fleck);
+  // Resolve the same planted crowns as sunlit clumps over darker gaps
+  // when individual branches shrink below a pixel. Filter grazing views
+  // by ground footprint so the pattern stays still through a bank.
+  float aerial=smoothstep(1250.,2450.,distanceToEye);
+  float lod=clamp(log2(max(footprint,1.)/6.),0.,2.5);
+  float leaves=textureLod(shadows,pos.xz/span,lod).r;
+  // Buildings also write to the shadow map. Leave developed lots clear.
+  vec3 useMask=texture(runoff,tex).gba;
+  float stand=smoothstep(.015,.42,.71*canopy+.29*leaves)*(1.-smoothstep(.03,.2,useMask.y));
+  vec3 woodland=forest*(.36+.32*mid+.28*exposure+.45*diffuse+.46*fleck+.55*(leaves-canopy));
+  c=mix(c,woodland,aerial*(1.-snow)*stand);
+  c=developLand(c,plot,lotOffset,useMask,footprint,.63+.54*diffuse,fleck);
   float cloud=noise(p*.00057+time*.003)*.67+.33*noise(p*.00152);
   c*=.8+.28*smoothstep(.26,.57,cloud);
   vec2 shift=sun.xz*(6./max(.17,sun.y));
@@ -1760,7 +1772,7 @@ uniform bool nearTree;
 uniform bool reflectedTree;
 uniform float treeRange;
 out vec3 tint;
-out vec2 leaf;
+out vec2 leaf, plan;
 flat out vec2 species;
 flat out float transition;
 flat out float overhead;
@@ -1768,16 +1780,21 @@ flat out float trunk;
 void main(){
   vec2 root=eye.xz+mod(instance.xy-eye.xz+span*.5,span)-span*.5;
   float horizontal=distance(eye.xz,root);
-  if(horizontal>(nearTree?280.*treeRange:3300.)){gl_Position=vec4(2.,2.,2.,1.);return;}
+  bool skyline=fract(instance.w*16.)<.125;
+  float limit=skyline && !reflectedTree?${silhouetteRange}.:${standRange}.;
+  if(horizontal>(nearTree?280.*treeRange:limit)){gl_Position=vec4(2.,2.,2.,1.);return;}
   // The coarse clip test does not need the precise contact elevation.
   float ground=level(textureLod(field,uv(root),0.));
   vec4 clip=vp*vec4(root.x,ground,root.y,1.);
   if(abs(clip.x)>clip.w+200. || abs(clip.y)>clip.w+200. ||
-     abs(eye.y-ground)>(nearTree?360.:3380.)){gl_Position=vec4(2.,2.,2.,1.);return;}
+     abs(eye.y-ground)>(nearTree?360.:limit+80.)){gl_Position=vec4(2.,2.,2.,1.);return;}
   float y=height(root);
   vec3 pos=vec3(root.x,y,root.y);
   float d=distance(pos,eye);
-  float scale=instance.z*(1.-smoothstep(2310.,3300.,d));
+  // Stagger the handoff within each grove. Keep the remaining trees
+  // tall enough to break up ridgelines even at a grazing angle.
+  float fade=d/limit+.13*fract(instance.w*43.);
+  float scale=instance.z*(1.-smoothstep(.81,1.,fade));
   float start=154.+66.*fract(instance.w*67.51);
   transition=reflectedTree?1.:smoothstep(start,start+60.,d/treeRange);
   if(reflectedTree)scale*=1.-smoothstep(165.,360.,(eye.y-waterLevel(root))/treeRange);
@@ -1798,18 +1815,20 @@ void main(){
   species=vec2(nearTree?broad:2.+broad+2.*raised,6.+broad);
   float width=.86+.53*fract(trait*9.7)+.18*raised-.18*humid;
   float light;
+  float a=instance.w*6.283185;
+  mat2 spin=mat2(cos(a),sin(a),-sin(a),cos(a));
+  vec2 lean=(fract(instance.w*vec2(4.5,2.8))-.5)*mix(.057,.155,broad);
   if(nearTree){
     vec3 limb=mix(pine,broadleaf,broad);
     if(limb.y>0.)limb.y+=raised*.48*(1.-limb.y)*(1.+(1.-broad)*limb.y);
-    float a=instance.w*6.283185;
-    limb.xz=mat2(cos(a),sin(a),-sin(a),cos(a))*limb.xz;
+    limb.xz=spin*limb.xz;
     float facing=daylight(sun.y)*dot(limb.xz,sun.xz)*inversesqrt(dot(limb.xz,limb.xz)+.0001);
     float exposure=.68+.48*max(0.,facing)+.27*limb.y;
     trunk=float(spray.z<0.);
     light=exposure*abs(spray.z);
     leaf=spray.xy;
     limb.xz*=width;
-    limb.xz+=limb.y*(fract(instance.w*vec2(4.5,2.8))-.5)*mix(.057,.155,broad);
+    limb.xz+=limb.y*lean;
     pos+=limb*scale;
   }else{
     float side=gl_VertexID%2==1?1.:-1.;
@@ -1819,13 +1838,21 @@ void main(){
     vec3 toEye=(eye-pos)/d;
     vec3 right=horizontal<.001?vec3(1.,0.,0.):normalize(vec3(toEye.z,0.,-toEye.x));
     vec3 up=cross(toEye,right);
-    overhead=smoothstep(.49,.95,abs(toEye.y));
+    overhead=smoothstep(.38,.86,abs(toEye.y));
     float breadth=width*mix(.69,1.06,broad)*(1.+.23*smoothstep(220.,930.,d));
     float tall=mix(1.02,1.11,broad);
-    pos.y+=scale*mix(.49,.59+.22*raised,overhead);
+    float center=mix(.49,.59+.22*raised,overhead);
+    pos.y+=scale*center;
+    pos.xz+=scale*center*lean;
     pos+=scale*(right*(.5*side*breadth)+up*((top-.5)*mix(tall,breadth,overhead)));
     leaf=vec2(.5+side*(trait>.5 ? .5 : -.5),top);
-    light=.48+.68*top+.36*daylight(sun.y)*dot(right*side+up*(top-.5),sun);
+    // Express the overhead image in the same fixed axes as the limbs.
+    // The projected quad can turn through the pole without spinning the
+    // pattern of branches or rotating the gradient of light across them.
+    vec2 radial=right.xz*(.5*side)+vec2(right.z,-right.x)*(top-.5);
+    plan=.5+radial*spin;
+    vec3 normal=mix(right*side+up*(top-.5),vec3(2.*radial.x,.42,2.*radial.y),overhead);
+    light=mix(.48+.68*top,.92,overhead)+.36*daylight(sun.y)*dot(normal,sun);
   }
   vec3 pineColor=mix(vec3(.069,.165,.141),vec3(.218,.341,.204),trait);
   pineColor+=vec3(.055,.014,-.044)*warm;
@@ -1842,7 +1869,7 @@ export const firFrag =
 uniform bool nearTree;
 uniform highp sampler2DArray canopy;
 in vec3 tint;
-in vec2 leaf;
+in vec2 leaf, plan;
 flat in vec2 species;
 flat in float transition;
 flat in float overhead;
@@ -1857,7 +1884,7 @@ void main(){
     return;
   }
   vec2 mask=texture(canopy,vec3(leaf,species.x)).rg;
-  if(overhead>0.)mask=mix(mask,texture(canopy,vec3(leaf,species.y)).rg,overhead);
+  if(overhead>0.)mask=mix(mask,texture(canopy,vec3(plan,species.y)).rg,overhead);
   if(mask.g<.32)discard;
   float detail=mask.r/mask.g;
   color=vec4(tint*(.26+1.34*detail),1.);
