@@ -725,13 +725,21 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
     }
   }else if(plot.z < -10.){
     float angle=plot.z+16.,a=cos(angle),b=sin(angle);
-    vec2 at=plot.xy+mat2(a,-b,b,a)*offset;
-    float lane=1.-smoothstep(5.,7.,min(abs(at.x+29.),abs(at.y)));
-    float seam=step(.93,fract(at.y/22.));
-    vec3 pavement=mix(vec3(.46,.456,.42),vec3(.255,.26,.26),lane);
-    if(abs(at.x+29.)<.25 && fract(at.y*.08)<.6 || abs(abs(at.x+29.)-6.)<.36 || abs(at.x-9.)<.55)
-      pavement=vec3(.94,.74,.28);
-    return corridor(pos.xz,light*pavement*(1.-.06*seam+.22*fleck),plot,offset,pixel,light);
+    vec2 extent=round(plot.xy/2048.);
+    vec2 at=plot.xy-2048.*extent+mat2(a,-b,b,a)*offset;
+    float rim=max(abs(at.y)-extent.y,-at.x-extent.x);
+    float road=length(vec2(at.x+29.,max(0.,abs(at.y)-extent.y+10.)));
+    float seam=step(.95,fract(at.y/20.));
+    vec3 pavement=vec3(.46,.456,.42)*(1.-.06*seam+.22*fleck);
+    c=mix(c,light*pavement,1.-smoothstep(0.,2.,rim));
+    c=corridor(pos.xz,c,plot,offset,pixel,light);
+    if(road<7. && rim<0.){
+      bool stripe=road<.25 && fract(at.y*.08)<.6 || abs(road-6.)<.36;
+      bool entry=abs(at.y)<6. && at.x< -28.;
+      vec3 lane=stripe&&!entry?vec3(.94,.74,.28):vec3(.24,.25,.255);
+      c=mix(c,light*lane,1.-smoothstep(6.,7.,road));
+    }
+    return c;
   }else if(max(useMask.x,useMask.y)>.03){
     float phase=floor((plot.z+4.)/16.), angle=plot.z-phase*16.;
     float a=cos(angle), b=sin(angle);
@@ -1176,7 +1184,9 @@ void main(){
       beachSlope=shoreRelief(pos.xz+origin,footprint)*bankRelief(pos.xz)*(1.-smoothstep(1.,6.,abs(shore)));
       shore-=beachSlope.x;
     }
-    waterDepth=mix(waterDepth,shore,smoothstep(42.,225.,distanceToEye)*(1.-smoothstep(7800.,9900.,range)));
+    // The quay footing overrides the interpolated seabed under the wall.
+    if(plot.z>= -10. || plot.z< -24.)
+      waterDepth=mix(waterDepth,shore,smoothstep(42.,225.,distanceToEye)*(1.-smoothstep(7800.,9900.,range)));
     if(contact>0. && abs(depth)<1. && iceCover(chartDirection(pos.xz),surfaceLevel)<.5){
       // Resolve the last few centimetres between mesh vertices. Use the
       // same stone grains as the wet ground on the other side of the edge.
@@ -2825,6 +2835,11 @@ void main(){
     if(!roof&&side&&style<4.82&&abs(model.z)<10.)c=vec3(.25,.275,.25);
   }
   if(style>=5.)c=vec3(.47,.481,.467);
+  if(style==5. && roof){
+    c*=1.-.12*step(dimensions.y-.12,abs(model.z));
+    float edge=dimensions.x>12.?dimensions.x-model.x:dimensions.y-abs(model.z);
+    if(abs(edge-1.5)<.44)c=vec3(.94,.74,.28);
+  }
   if(style>=6. || style>4.24 && style<4.3){
     float tone=style<5.?(t-.25)*25.:t;
     c=tone<.2?vec3(.713,.218,.094):tone<.46?vec3(.195,.347,.44):tone<.7?vec3(.828,.62,.208):vec3(.31,.49,.43);
