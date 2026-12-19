@@ -4,7 +4,7 @@ import { direction, frameAt, project, radiusM, type Atlas } from './chart.ts'
 import { civilisation, type Route } from './civilisation.ts'
 import { frontier } from './migration.ts'
 import { hash, mix } from './noise.ts'
-import { planetSample } from './planetTerrain.ts'
+import { planetSample, riverChannels } from './planetTerrain.ts'
 
 export type Point = { x: number; z: number }
 type Station = Point & { y: number }
@@ -17,12 +17,21 @@ export type Line = Point & {
   track: boolean
   street?: 'local' | 'avenue' | 'walk'
 }
-type Survey = (x: number, z: number) => { h: number; water: number; reserved?: boolean }
+type Survey = (x: number, z: number) => { h: number; water: number; valley?: number; reserved?: boolean }
 
 // A* on a strip aligned with the two intersections. The queue contains
 // construction cost so far plus the straight-line distance still to go.
 // Allow sideways and backward steps so the road can double back on a slope.
-export function alignment(from: Point, to: Point, sample: Survey, rail = false) {
+export function alignment(
+  from: Point,
+  to: Point,
+  sample: Survey,
+  rail = false,
+  channel = (x: number, z: number) => {
+    const { h, water } = sample(x, z)
+    return h <= water
+  },
+) {
   const length = Math.hypot(to.x - from.x, to.z - from.z)
   if (length < 1) return []
   const c = (to.x - from.x) / length,
@@ -43,19 +52,36 @@ export function alignment(from: Point, to: Point, sample: Survey, rail = false) 
   const parent = new Int32Array(count).fill(-1)
   const heights = new Float32Array(count).fill(NaN),
     wet = new Float32Array(count)
+  const nearRiver = new Uint8Array(count)
   const remaining = new Float64Array(count)
   function probe(i: number) {
     if (!Number.isNaN(heights[i])) return
     const { x, z } = position(i)
-    const { h, water, reserved } = sample(x, z)
+    const { h, water, reserved, valley } = sample(x, z)
+    // The river apron extends farther than half a diagonal step.
+    nearRiver[i] = +(valley !== 1)
     heights[i] = Math.max(h, water)
     wet[i] = reserved ? 1000 : h <= water ? 4 + Math.min(18, (water - h) * 0.5) : 0
     remaining[i] = Math.hypot(to.x - x, to.z - z)
+  }
+  // Trace at half the 24 m raster spacing to catch narrow channels
+  // between dry stakes. Charge once on entry, even on a long span.
+  function bridges(a: Point, b: Point, run: number) {
+    const n = Math.ceil(run / 12)
+    let wet = channel(a.x, a.z)
+    let count = 0
+    for (let k = 1; k <= n; k++) {
+      const next = channel(mix(a.x, b.x, k / n), mix(a.z, b.z, k / n))
+      if (next && !wet) count++
+      wet = next
+    }
+    return count
   }
   probe(start)
   offer(start, remaining[start])
   for (let i = take(); i !== end && i >= 0; i = take()) {
     const spent = distance[i] - remaining[i]
+    const origin = position(i)
     for (let b = -1; b <= 1; b++)
       for (let a = -1; a <= 1; a++) {
         const j = i + b * width + a
@@ -67,20 +93,45 @@ export function alignment(from: Point, to: Point, sample: Survey, rail = false) 
         const grade = Math.abs(heights[i] - heights[j]) / run
         const cost =
           run * (1 + wet[j] + (rail ? 740 : 440) * grade ** 2 + 1800 * Math.max(0, grade - 0.075) ** 2)
-        if (offer(j, spent + cost + remaining[j])) parent[j] = i
+        const estimate = spent + cost + remaining[j]
+        if (estimate >= distance[j]) continue
+        // Starting a bridge costs as much as 800 m of level road.
+        // Lakes and the sea have no river raster, so use the wet stakes there.
+        const entries = nearRiver[i] || nearRiver[j]
+          ? bridges(origin, position(j), run)
+          : +(!wet[i] && wet[j] > 0 && wet[j] < 1000)
+        if (offer(j, estimate + 800 * entries)) parent[j] = i
       }
   }
   let path = [to]
   for (let i = parent[end]; i >= 0 && i !== start; i = parent[i]) path.push(position(i))
   path.push(from)
   path.reverse()
-  // Round survey corners before staking and grading the centreline.
-  for (let pass = 0; pass < (rail ? 5 : 3); pass++)
-    path = path.map((p, i) => {
-      const a = path[i - 1],
-        b = path[i + 1]
+  function crossings(points: Point[]) {
+    let count = 0
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i]
+      count += bridges(a, b, Math.hypot(b.x - a.x, b.z - a.z))
+    }
+    return count
+  }
+  // Rounding a bend can cut back through the river. Keep the smoothest
+  // survey that doesn't add crossings.
+  let rounded = path
+  let best = crossings(path)
+  for (let pass = 0; pass < (rail ? 5 : 3); pass++) {
+    rounded = rounded.map((p, i) => {
+      const a = rounded[i - 1],
+        b = rounded[i + 1]
       return a && b ? { x: (a.x + 2 * p.x + b.x) / 4, z: (a.z + 2 * p.z + b.z) / 4 } : p
     })
+    const spans = crossings(rounded)
+    if (spans <= best) {
+      path = rounded
+      best = spans
+    }
+  }
   const stations: Station[] = []
   for (let i = 1; i < path.length; i++) {
     const a = path[i - 1],
@@ -173,6 +224,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
     const centre = world((from.x + to.x) / 2, (from.z + to.z) / 2)
     const range = Math.hypot(to.x - from.x, to.z - from.z) * 0.84 + 2500
     const nearby = fields.filter((a) => (a.x - centre.x) ** 2 + (a.z - centre.z) ** 2 < range ** 2)
+    const rivers = riverChannels(local)
     const stations =
       (key !== undefined ? previousSurveys?.get(key) : undefined) ??
       alignment(
@@ -189,6 +241,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
           return q
         },
         rail,
+        (x, z) => rivers(x, z).coverage > 0,
       )
     if (key !== undefined) currentSurveys.set(key, stations)
     return stations.map((p) => ({ ...world(p.x, p.z), y: p.y }))
