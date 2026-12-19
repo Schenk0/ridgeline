@@ -1,20 +1,34 @@
 # Ridgeline
 
-Ridgeline is a flight simulator that fits in one HTML file. Your browser builds a whole planet to explore. Follow a river in a bush plane, fly a jet above the clouds, or try landing on a frozen lake.
+Ridgeline is a flight simulator that runs in your browser. Pick one of four planes and fly anywhere on a planet your computer builds from scratch.
 
-**[Play in your browser](https://ridgeline.schenk.technology/)** or save [Ridgeline.html](Ridgeline.html) to fly offline. On GitHub, click **Download raw file**, then open the saved file in your browser.
+**The whole game fits in one HTML file, about 143 KB.** That’s smaller than the first screenshot below.
+
+**[Play in your browser](https://ridgeline.schenk.technology/)** or open [Ridgeline.html](Ridgeline.html) on GitHub and click **Download raw file** to play offline.
 
 <p align="center">
-  <img src="docs/forest-flight.jpg" width="100%" alt="A yellow bush plane following a river between rocky hills and farm fields">
+  <img src="docs/summit-sunrise.jpg" width="100%" alt="An SR-71 Blackbird banking over snowy peaks as the sun rises above the curved horizon">
   <img src="docs/cloud-tops.jpg" width="49%" alt="An F-22 above the clouds beside a snowy peak">
-  <img src="docs/desert-flight.jpg" width="49%" alt="An SR-71 Blackbird flying over the desert at sunrise">
+  <img src="docs/digu-cockpit.jpg" width="49%" alt="The view from the bush plane cockpit on approach to the suspension bridge in Digu gorge">
 </p>
+
+Fly under a bridge, race through a fjord in a B-2, or try landing on a frozen lake. Change the time of day to watch the lights come on along the waterfront.
+
+<p align="center">
+  <img src="docs/himeles-dusk.jpg" width="100%" alt="Streetlights and apartment windows glowing beside the port of Himeles at dusk">
+  <img src="docs/himeles-docks.jpg" width="49%" alt="A bush plane flying past high-rises, stacks of containers and cargo cranes in the same harbour by day">
+  <img src="docs/fjord.jpg" width="49%" alt="A B-2 Spirit flying between the ice-covered walls of a fjord">
+</p>
+
+Press **M** to open the map. Zoom from the globe to a [city street](docs/map-kuvor.jpg), trace a shipment of steel back to the mill, or see how glaciers carved a valley. Choose **History** to watch settlements grow into cities over [280 generations](docs/migration.jpg).
+
+Want a different world? Open **Flight settings**, click **Random seed**, then **Generate terrain**. You’ll get new mountains, rivers, countries and trade routes.
 
 ## First flight
 
 Press **Enter** to start in the F-22. Hold **Shift** to speed up. At about **270 km/h**, hold **S** to lift the nose. Once airborne, press **G** to raise the landing gear.
 
-To fly over the river in the first screenshot, open **Flight settings** on the runway. Choose **Bush plane** and **Forest pass**, then click **Fly**.
+To skip takeoff, open **Flight settings** on the runway. Pick **Bush plane** and **Forest pass** for a [flight along the river](docs/forest-flight.jpg), or **SR-71 Blackbird** and **Desert mesas** to [fly over the dunes](docs/desert-flight.jpg). Click **Fly**.
 
 Use **A** and **D** to bank left and right, **V** to change the view and **M** to open the map.
 
