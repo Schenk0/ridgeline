@@ -1,3 +1,4 @@
+import { compassLabel } from './units.ts'
 import type { Flight } from './flight.ts'
 import { clamp, tau } from './terrain.ts'
 
@@ -36,7 +37,7 @@ function stroke(color: string | CanvasGradient, width: number) {
   dial.stroke()
 }
 
-function horizon({ pitch, bank, heading }: Flight) {
+function horizon({ pitch, bank }: Flight, heading: number) {
   dial.save()
   dial.scale(0.86, 0.86)
   dial.beginPath()
@@ -73,13 +74,25 @@ function horizon({ pitch, bank, heading }: Flight) {
     }
   }
   dial.beginPath()
-  for (let i = 0; i < 12; i++)
-    gridLine(i * 30 * degree - heading, -Math.PI / 2, 0, 5 * degree, 36)
+  dial.fillStyle = 'white'
+  for (let angle = 0; angle < 360; angle += 30) {
+    const lon = angle * degree - heading
+    gridLine(lon, -Math.PI / 2, 0, 5 * degree, 36)
+
+    // Anchor each heading at its meridian and follow the curve of the horizon.
+    const forward = Math.cos(lon), side = Math.sin(lon)
+    if (forward * cos < 0.6) continue // Leave the outer fifth of the radius for the roll scale.
+    dial.save()
+    dial.translate(100 * side, 100 * forward * sin)
+    dial.rotate(Math.atan2(-side * sin, forward))
+    dial.fillRect(-0.6, 0, 1.2, 3)
+    dial.fillText(compassLabel(angle), 0, 13)
+    dial.restore()
+  }
   for (let i = -75; i <= 75; i += 15)
     if (i) gridLine(-Math.PI, i * degree, 5 * degree, 0, 72)
   stroke('#ffffff4a', 0.7)
 
-  dial.fillStyle = 'white'
   dial.beginPath()
   for (let i = -60; i <= 60; i += 15) {
     const lat = i * degree
@@ -89,11 +102,8 @@ function horizon({ pitch, bank, heading }: Flight) {
     const radius = 100 * Math.cos(lat)
     const y = radius * Math.cos(22 * degree) * sin - 100 * Math.sin(lat) * cos
     const offset = radius * Math.sin(22 * degree)
-    for (const x of [-offset, offset]) {
-      // Keep pitch labels clear of the fixed wings and the roll scale.
-      if (Math.abs(y * Math.cos(bank) - x * Math.sin(bank)) > 13 && Math.hypot(x, y) < 82)
-        dial.fillText(String(Math.abs(i)), x, y + 4)
-    }
+    if (Math.hypot(offset, y) < 82)
+      for (const x of [-offset, offset]) dial.fillText(String(Math.abs(i)), x, y + 4)
   }
   stroke('white', 1.25)
   dial.fillStyle = shade
@@ -175,9 +185,9 @@ function tape(side: number, value: number, step: number) {
   dial.restore()
 }
 
-export function drawAttitude(f: Flight) {
+export function drawAttitude(f: Flight, heading: number) {
   dial.clearRect(-160, -96, 320, 192)
-  horizon(f)
+  horizon(f, heading)
   gauges(f)
   tape(-1, f.speed * 3.6, 20)
   tape(1, f.y, f.y < 100 ? 10 : 100)
