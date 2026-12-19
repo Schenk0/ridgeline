@@ -5,8 +5,9 @@ import { planetSample } from './planetTerrain.ts'
 import type { Point, roads } from './roads.ts'
 import { cellAt } from './sphere.ts'
 
-type Network = ReturnType<typeof roads>
-type Corridors = Pick<Network, 'nearby' | 'line'> & ReturnType<Network['finish']>
+type SurveyResult<T> = T extends Generator<void, infer R> ? R : never
+type Network = SurveyResult<ReturnType<typeof roads>>
+type Corridors = Pick<Network, 'nearby' | 'line'> & SurveyResult<ReturnType<Network['finish']>>
 type Place = Point & { town: Town; radius: number }
 type Works = Point & {
   c: number
@@ -26,7 +27,7 @@ export type Development = Site | (Works & { kind?: undefined; level?: undefined 
 
 export const siteNames = { mine: 'Open pit', base: 'Military base', depot: 'Rail depot' }
 
-export function infrastructure(
+export function* infrastructure(
   atlas: Atlas,
   places: Place[],
   fields: Airport[],
@@ -77,6 +78,7 @@ export function infrastructure(
   for (const p of places) {
     const { town } = p
     if (!town.traffic) continue
+    yield
     for (const mine of [true, false]) {
       if (!(mine ? town.mine : town.fort || town.capital)) continue
       const radius = mine ? 315 : 200
@@ -134,6 +136,7 @@ export function infrastructure(
   // a busy line. Both switches meet actual surveyed track points.
   for (const [route, legs] of paths) {
     if (!route.rail || route.traffic < 300) continue
+    yield
     const points = [...legs.values()].flat()
     for (let i = 0; i < points.length; i++) {
       const a = points[i]

@@ -45,7 +45,9 @@ function* shoreline(site: Site, blocks: Block[], sample: Survey) {
     lattice.set(k, p)
     return p
   }
+  let scanned = 0
   for (const [k, adjacent] of cells) {
+    if (++scanned % 128 === 0) yield
     const i = Math.round(k / 65536),
       j = k - i * 65536
     const a = point(i, j),
@@ -88,7 +90,7 @@ function* shoreline(site: Site, blocks: Block[], sample: Survey) {
   }
 }
 
-export function waterfront(
+export function* waterfront(
   site: Site,
   blocks: Block[],
   sample: Survey,
@@ -111,7 +113,12 @@ export function waterfront(
   function near(p: Point, q: Point, r: number) {
     return (p.x - q.x) ** 2 + (p.z - q.z) ** 2 < r * r
   }
-  for (const { x, z, c, s, half, adjacent, i, j, roll } of shoreline(site, blocks, sample)) {
+  for (const segment of shoreline(site, blocks, sample)) {
+    if (!segment) {
+      yield
+      continue
+    }
+    const { x, z, c, s, half, adjacent, i, j, roll } = segment
     if (blocked(x, z)) continue
     const land = (v: number) => ({ x: x - s * v, z: z + c * v })
     const { water } = sample(x, z)
@@ -198,6 +205,7 @@ export function waterfront(
   // Fit a second frontage facing the promenade where the mesh stops
   // short of the water. Reserve it before cutting the terrain into pages.
   for (const f of served) {
+    yield
     if (f.access || busy < 0.2) continue
     for (const d of [51, 74, 97]) {
       const p = { x: f.x - f.s * d, z: f.z + f.c * d }

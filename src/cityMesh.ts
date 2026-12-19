@@ -3,7 +3,7 @@ import type { Point } from './roads.ts'
 
 // Pair triangles before subdivision. Each face contributes one block per
 // corner, so unpaired triangles introduce three-way junctions naturally.
-export function cityMesh(radius: number, phase: number) {
+export function* cityMesh(radius: number, phase: number) {
   const step = 226
   const rows = Math.ceil(radius / (step * Math.sqrt(0.75))) + 2
   const vertices: Point[] = []
@@ -76,6 +76,7 @@ export function cityMesh(radius: number, phase: number) {
   const original = vertices.map((p) => ({ ...p }))
   for (const face of blocks) for (const i of face) weight[i]++
   for (let pass = 0; pass < 12; pass++) {
+    yield
     x.fill(0)
     z.fill(0)
     for (const face of blocks) {

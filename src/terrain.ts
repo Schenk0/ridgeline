@@ -11,6 +11,7 @@ import {
   waterSupply,
   type Air,
 } from './climate.ts'
+import { complete } from './generation.ts'
 import { districts, develop } from './districts.ts'
 import { graded } from './foundations.ts'
 import { iceCover } from './ice.ts'
@@ -49,11 +50,17 @@ export function createWorld(seed: number, drops = 220000, atlas?: Atlas) {
 }
 
 export function createPlanetWorld(atlas: Atlas, drops: number) {
+  return complete(preparePlanetWorld(atlas, drops))
+}
+
+export function* preparePlanetWorld(atlas: Atlas, drops: number) {
   const airports = planetAirports(atlas)
+  const region = yield* districts(atlas, airports.nearby(0, 0, Infinity))
+  yield
   return {
     ...buffers(atlas.planet.seed, drops), atlas, geology: undefined,
     shape: (x: number, z: number) => planetSample(atlas, x, z),
-    airports, districts: districts(atlas, airports.nearby(0, 0, Infinity)),
+    airports, districts: region,
   }
 }
 

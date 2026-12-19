@@ -18,6 +18,7 @@ import {
   surface,
   clamp,
   createPlanetWorld,
+  preparePlanetWorld,
   distantPages,
   generateDistant,
   distantRows,
@@ -32,9 +33,13 @@ import {
 import { drawForces } from './vectors.ts'
 import { Flight, departure, input, minimumRunway, type Start, type Kind } from './flight.ts'
 import { renderer } from './renderer.ts'
-import { contours, instruments, readout } from './instruments.ts'
+import { complete } from './generation.ts'
+import { contours, paintContours, showContours, instruments, readout } from './instruments.ts'
 import { speedKmh } from './units.ts'
+import { cityApproach } from '../scripts/guide.ts'
 
+declare const __BENCHMARK__: boolean
+const benchmark = typeof __BENCHMARK__ !== 'undefined' && __BENCHMARK__
 const el = (id: string) => document.getElementById(id)!
 const randomSeed = () => 1 + Math.floor(Math.random() * 999999)
 const scene = document.querySelector('canvas')!
@@ -50,7 +55,7 @@ let flight: Flight
 let atlas: Atlas
 let home: number[]
 let selection: number[] | undefined
-let preparing: Generator<void> | undefined
+let preparing: Generator<void, void> | undefined
 let waypoint: Waypoint | undefined
 let cameraMode: CameraMode = 'chase'
 let paused = false,
@@ -77,12 +82,6 @@ function fill(page: Page) {
   generatePage(terrain, page)
   plant(terrain, page)
 }
-function upload(pixels = bake(terrain)) {
-  world.region(terrain, terrain.shade)
-  world.upload(pixels)
-  contours(terrain)
-  applyOverlay()
-}
 function useChart(next: Atlas, ready?: World) {
   streaming = preparing = undefined
   atlas = next
@@ -93,6 +92,7 @@ function chooseStart(start: Start, planet = atlas.planet) {
   return start === 'globe' && selection ? selection : startingFrame(planet, start)
 }
 async function generate() {
+  preparing?.return()
   busy = true
   el('crash').hidden = true
   streaming = undefined
@@ -103,7 +103,7 @@ async function generate() {
   await frame()
   waypoint = undefined
   const planet = atlas?.planet.seed === currentSeed ? atlas.planet : generatePlanet(currentSeed)
-  home = chooseStart(startPoint, planet)
+  home = benchmark && document.body.dataset.route === 'city' ? cityApproach(planet) : chooseStart(startPoint, planet)
   useChart({ planet, frame: home })
   await launch(flight ? clock.valueAsNumber : 15 * 60 + 30)
 }
@@ -128,7 +128,10 @@ async function loadAround(site: { x: number; z: number }) {
       generateDistant(terrain, page)
       if (i % 18 === 17) await frame()
     }
-    upload()
+    bake(terrain)
+    complete(world.region(terrain))
+    contours(terrain)
+    applyOverlay()
     busy = false
     el('loading').hidden = true
   }
@@ -139,9 +142,14 @@ async function loadAround(site: { x: number; z: number }) {
   streaming = undefined
 }
 async function launch(localTime?: number) {
+  preparing?.return()
   preparing = undefined
   if (atlas.frame !== home) useChart({ planet: atlas.planet, frame: home })
   const site = departure(terrain, startPoint, kind)
+  if (benchmark && document.body.dataset.route === 'city') {
+    site.z = -30000
+    site.y = 0
+  }
   await loadAround(site)
   flight = new Flight(terrain, startPoint, kind, site)
   if (localTime !== undefined) days = setSolarTime(days, aircraftDirection(), localTime)
@@ -210,7 +218,8 @@ function runStream() {
 function* nextChart(x: number, z: number) {
   const { planet, frame } = atlas
   const next = { planet, frame: transport(frame, direction(frame, x, z)) }
-  const fresh = createPlanetWorld(next, currentDrops)
+  const fresh = yield* preparePlanetWorld(next, currentDrops)
+  const image = new ImageData(N, N)
   let focus
   for (;;) {
     const p = position()
@@ -220,13 +229,19 @@ function* nextChart(x: number, z: number) {
       // Spread lighting across frames too. Check clearance and cache
       // coverage again in case a low approach interrupted the rebuild.
       for (let row = 0; row < N; row += 32) {
-        bake(fresh, { x: 0, z: row, width: N, height: 32 })
+        const area = { x: 0, z: row, width: N, height: 32 }
+        bake(fresh, area)
+        paintContours(fresh, image, area)
         yield
       }
-      const here = position()
-      const current = project(next.frame, direction(frame, here.x, here.z))
-      if (Math.hypot(current.x - focus.x, current.z - focus.z) < pageSpan &&
-          flight.y - surface(fresh, current.x, current.z) > flight.profile.gear + 5) break
+      const center = focus
+      const ready = yield* world.region(fresh, () => {
+        const here = position()
+        const current = project(next.frame, direction(frame, here.x, here.z))
+        return Math.hypot(current.x - center.x, current.z - center.z) < pageSpan &&
+          flight.y - surface(fresh, current.x, current.z) > flight.profile.gear + 5
+      })
+      if (ready) break
     }
     for (const { page, far } of jobs) {
       if (far) yield* distantRows(fresh, page)
@@ -246,7 +261,8 @@ function* nextChart(x: number, z: number) {
   horizonZ = Math.round(focus.z / (4 * pageSpan))
   world.trails.reset()
   world.camera.resetShot()
-  upload(fresh.pixels)
+  showContours(image)
+  applyOverlay()
 }
 
 function advanceChart() {
@@ -866,8 +882,12 @@ function tick(now: number) {
   countFrame(now, !busy && !panel.open && playing)
   if (panel.open && mixing) updateAudio()
   if (!busy && !paused && !panel.open && flight.status !== 'crashed' && delta > 0) {
+    const start = benchmark ? performance.now() : 0
     stream()
+    const previousChart = atlas
+    const streamed = benchmark ? performance.now() : 0
     advanceChart()
+    const prepared = benchmark ? performance.now() : 0
     days += delta * Number(sunSpeed.value) / 86400
     const steps = Math.ceil(delta * 120)
     const stick = readStick(delta)
@@ -877,7 +897,19 @@ function tick(now: number) {
       time += dt
       world.trails.record(flight, time)
     }
+    const simulated = benchmark ? performance.now() : 0
     render()
+    if (benchmark) {
+      const { x, z } = position()
+      window.flightTiming = {
+        km: Math.hypot(x, z) / 1000,
+        swapped: previousChart !== atlas,
+        tilesMs: streamed - start,
+        chartMs: prepared - streamed,
+        simulationMs: simulated - prepared,
+        renderMs: performance.now() - simulated,
+      }
+    }
   }
   if (!busy && !panel.open && flight.status === 'crashed' && impactTime < impactDuration) {
     impactTime += delta

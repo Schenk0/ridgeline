@@ -191,12 +191,18 @@ cp dist/Benchmark.html dist/base.html
 pnpm fps --html dist/base.html > dist/before.json
 pnpm fps > dist/after.json
 pnpm fps --aircraft raptor --seed 109 --viewport 1920x1080 --warmup 5 --duration 30
+
+# Fly over Himeles and through a regional chart change.
+pnpm fps --route city --aircraft blackbird --seed 458 --warmup 2 --duration 62
 ```
+
+The city route starts 5.2 km south of the largest city, already 30 km from the chart origin. The aircraft flies straight ahead with terrain following. At 32 km the game starts preparing the next chart. Keep the warmup short to capture that crossing. Check `chartSwapsMs` for the times when a new chart actually took over. Use a benchmark built with city support for this route.
 
 Compare repeated runs on the same machine with matching Chromium version, renderer, window mode and flight settings. Read these JSON fields together.
 
 - `fps` counts completed frame intervals per elapsed second. The runner times browser animation frames with a WebGL scenery draw. It cannot verify physical display presentation.
 - `frameMs.p95` is the interval that 95% of frames met or beat. Check `p99` and `max` for hitches the average hides.
+- `longest` lists the five longest intervals with their start times in the sample. New benchmark builds include distance from the chart origin (`km`) and wall time spent on tile streaming, chart work, simulation and rendering at the start of each interval. Render time includes command submission. GPU execution can continue after the callback returns.
 - `sceneryFrames` counts frames at each terrain resolution. The game can keep FPS up by reducing scenery detail while leaving the aircraft and instruments sharp.
 
 ## Contributing

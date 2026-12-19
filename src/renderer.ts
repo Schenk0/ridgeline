@@ -545,13 +545,7 @@ export function renderer(gl: WebGL2RenderingContext) {
   gl.uniform1i(gl.getUniformLocation(land.p, 'numbers'), 15)
   texture(6)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, null)
-  texture(7)
-  texture(8)
-  texture(16, gl.NEAREST)
-  texture(11)
-  texture(12)
-  texture(14)
-  texture(3)
+  let activeRegion = new Map<number, WebGLTexture>()
   // The regional chart rolls with the aircraft. The six outer faces only
   // change on regeneration, so retain them across chart changes.
   const globe = gl.createTexture()
@@ -601,8 +595,6 @@ export function renderer(gl: WebGL2RenderingContext) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
   }
   material(4, makeStone())
-  texture(5)
-  texture(0)
   texture(1)
   const rng = random(129)
   gl.texImage2D(
@@ -845,30 +837,60 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.useProgram(land.p)
       gl.uniform1f(overlay.opacity, amount)
     },
-    region(world: World, shade: Uint8Array) {
-      if (world.atlas) uploadGlobe(world.atlas)
-      gl.activeTexture(gl.TEXTURE7)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.far)
-      gl.activeTexture(gl.TEXTURE12)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 512, 512, 0, gl.RG, gl.UNSIGNED_BYTE, world.farWater)
-      gl.activeTexture(gl.TEXTURE14)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, N, N, 0, gl.RG, gl.UNSIGNED_BYTE, world.hydrology)
-      gl.activeTexture(gl.TEXTURE11)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.geography)
-      gl.activeTexture(gl.TEXTURE8)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.landUse)
-      gl.activeTexture(gl.TEXTURE16)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, N, 4*N, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, world.districts?.pixels ?? null)
-      changed = true
-      forest = world.forest
-      peakBlock = lastBlock = lastNear = -1
-      gl.activeTexture(gl.TEXTURE3)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, world.climate)
-      gl.activeTexture(gl.TEXTURE5)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, shadowLevels)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, shadeSize, shadeSize, 0, gl.RED, gl.UNSIGNED_BYTE, shade)
-      gl.generateMipmap(gl.TEXTURE_2D)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    // Upload into a separate set, restoring the live bindings before
+    // every yield so draws and rolling tile patches keep using one chart.
+    *region(world: World, ready = () => true) {
+      const next = new Map<number, WebGLTexture>()
+      function* stage(unit: number, data: Uint8Array | Uint32Array, width: number, format: number, storage: number) {
+        const integer = data instanceof Uint32Array
+        const levels = unit === 5 ? shadowLevels + 1 : 1
+        const stride = width * (format === gl.RED ? 1 : format === gl.RG ? 2 : 4)
+        const height = data.length / stride
+        const tex = texture(unit, integer ? gl.NEAREST : gl.LINEAR)
+        next.set(unit, tex)
+        gl.texStorage2D(gl.TEXTURE_2D, levels, storage, width, height)
+        // Keep transfers at or below 1 MiB, including the 64 MiB lot atlas.
+        const rows = Math.floor(1048576 / (stride * data.BYTES_PER_ELEMENT))
+        for (let y = 0; y < height; y += rows) {
+          gl.activeTexture(gl.TEXTURE0 + unit)
+          gl.bindTexture(gl.TEXTURE_2D, tex)
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, width, Math.min(rows, height - y), format,
+            integer ? gl.UNSIGNED_INT : gl.UNSIGNED_BYTE, data, y * stride)
+          if (levels > 1 && y + rows >= height) {
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, shadowLevels)
+            gl.generateMipmap(gl.TEXTURE_2D)
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+          }
+          gl.bindTexture(gl.TEXTURE_2D, activeRegion.get(unit) ?? null)
+          yield
+        }
+      }
+      try {
+        yield* stage(7, world.far, 512, gl.RGBA, gl.RGBA8)
+        yield* stage(12, world.farWater, 512, gl.RG, gl.RG8)
+        yield* stage(14, world.hydrology, N, gl.RG, gl.RG8)
+        yield* stage(11, world.geography, N, gl.RGBA, gl.RGBA8)
+        yield* stage(8, world.landUse, N, gl.RGBA, gl.RGBA8)
+        if (world.districts) yield* stage(16, world.districts.pixels, N, gl.RGBA_INTEGER, gl.RGBA32UI)
+        yield* stage(3, world.climate, N, gl.RGBA, gl.RGBA8)
+        yield* stage(5, world.shade, shadeSize, gl.RED, gl.R8)
+        yield* stage(0, world.pixels, N, gl.RGBA, gl.RGBA8)
+        if (!ready()) return false
+        if (world.atlas) uploadGlobe(world.atlas)
+        for (const [unit, tex] of next) {
+          gl.activeTexture(gl.TEXTURE0 + unit)
+          gl.bindTexture(gl.TEXTURE_2D, tex)
+        }
+        for (const tex of activeRegion.values()) gl.deleteTexture(tex)
+        activeRegion = next
+        changed = true
+        forest = world.forest
+        peakBlock = lastBlock = lastNear = -1
+        return true
+      } finally {
+        // A restart or a long low approach can invalidate the incoming chart.
+        if (next !== activeRegion) for (const tex of next.values()) gl.deleteTexture(tex)
+      }
     },
     horizon(world: World, page: Page) {
       const area = { x: (page.x * tile) & 511, z: (page.z * tile) & 511, width: tile, height: tile }
@@ -936,10 +958,6 @@ export function renderer(gl: WebGL2RenderingContext) {
         gl.bindRenderbuffer(gl.RENDERBUFFER, depth)
         gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, rw, rh)
       }
-    },
-    upload(pixels: Uint8Array) {
-      gl.activeTexture(gl.TEXTURE0)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
     },
     draw(
       f: Flight,

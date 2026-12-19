@@ -7,6 +7,7 @@ import { summarize, type Frame } from './frames.ts'
 
 const { values } = parseArgs({
   options: {
+    route: { type: 'string', default: 'valley' },
     aircraft: { type: 'string', default: 'cub' },
     seed: { type: 'string', default: '458' },
     viewport: { type: 'string', default: '1280x720' },
@@ -19,14 +20,15 @@ const { values } = parseArgs({
   },
 })
 if (values.help) {
-  console.log(`Run a guided Alpine valley flight in Chromium. Setup: pnpm exec playwright install chromium --no-shell
-pnpm fps [--aircraft cub|raptor|blackbird|spirit] [--seed 458] [--viewport 1280x720]
+  console.log(`Run a guided flight in Chromium. Setup: pnpm exec playwright install chromium --no-shell
+pnpm fps [--route valley|city] [--aircraft cub|raptor|blackbird|spirit] [--seed 458] [--viewport 1280x720]
          [--warmup 5] [--duration 20] [--headed] [--software] [--html path]
 Times are in seconds. Pass --html to measure a saved benchmark build instead of rebuilding.`)
   process.exit()
 }
 
-const { aircraft, headed, software } = values
+const { aircraft, headed, software, route } = values
+if (route !== 'valley' && route !== 'city') throw Error('Expected --route valley or city')
 const seed = Number(values.seed)
 const warmup = Number(values.warmup)
 const duration = Number(values.duration)
@@ -70,13 +72,14 @@ try {
     if (pageError) throw pageError
   }
   await waitForTerrain()
-  await page.evaluate(({ aircraft, seed }) => {
+  await page.evaluate(({ aircraft, seed, route }) => {
+    document.body.dataset.route = route
     document.querySelector<HTMLButtonElement>('#settings')!.click()
     document.querySelector<HTMLSelectElement>('#aircraft')!.value = aircraft
     document.querySelector<HTMLSelectElement>('#start')!.value = 'valley'
     document.querySelector<HTMLInputElement>('#seed')!.valueAsNumber = seed
     document.querySelector<HTMLButtonElement>('#apply')!.click()
-  }, { aircraft, seed })
+  }, { aircraft, seed, route })
   await waitForTerrain()
 
   // Bound the wait even if Chromium stops scheduling animation frames.
@@ -85,12 +88,14 @@ try {
   })
   const frames = await samples.jsonValue()
   if (pageError) throw pageError
+  if (route === 'city' && !frames[0].timing) throw Error('Rebuild Benchmark.html with city route support')
   const report = {
     chromium: browser.version(),
     renderer,
     headed,
     software,
     aircraft,
+    route,
     seed,
     viewport: values.viewport,
     warmupSeconds: warmup,
@@ -131,7 +136,7 @@ function measureFlight({ warmup, duration }: { warmup: number; duration: number 
         return reject(Error('Guided flight interrupted'))
       if (!width || gl.isContextLost()) return reject(Error('Missing WebGL scenery draw'))
       if (now - start >= warmup * 1000) {
-        frames.push({ time: now, width, height })
+        frames.push({ time: now, width, height, timing: window.flightTiming })
         if (now - frames[0].time >= duration * 1000) return resolve(frames)
       }
       width = 0

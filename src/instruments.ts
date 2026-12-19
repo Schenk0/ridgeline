@@ -15,8 +15,9 @@ chart.width = chart.height = N
 const ctx = chart.getContext('2d')!
 let pattern: CanvasPattern
 const img = ctx.createImageData(N, N)
-export function contours(
+export function paintContours(
   world: World,
+  img: ImageData,
   { x: x0, z: z0, width, height }: Region = full,
 ) {
   const { h, climate, water: level } = world
@@ -37,7 +38,15 @@ export function contours(
       img.data[4 * i + 2] = ice ? 235 : water ? 180 : 29 + tone + wet * 17
       img.data[4 * i + 3] = 255
     }
-  ctx.putImageData(img, 0, 0, x0, z0, width, height)
+}
+
+export function contours(world: World, area: Region = full) {
+  paintContours(world, img, area)
+  showContours(img, area)
+}
+
+export function showContours(image: ImageData, area: Region = full) {
+  ctx.putImageData(image, 0, 0, area.x, area.z, area.width, area.height)
   pattern = map.createPattern(chart, 'repeat')!
 }
 
