@@ -6,6 +6,8 @@ Ridgeline is a browser flight simulator with a procedurally generated world. Fol
 
 ![A yellow bush plane following a winding river between forested slopes and rocky peaks in Ridgeline](docs/alpine-valley.jpg)
 
+Choose an aircraft with **1–4** or click its name, then press **Enter** or tap **Fly**. The lights on the globe replay settlement growth while the runway loads. You can choose **Fly** before loading finishes. Open **Settings & controls** to adjust audio or check the flight controls.
+
 ## Run locally
 
 Use Node.js 24, pnpm 11 and a current browser with WebGL 2 and hardware acceleration enabled.

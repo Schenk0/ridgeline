@@ -37,6 +37,15 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
   const history = timeline(() => draw())
   const pointers = new Map<number, PointerEvent>()
   let renderer: ReturnType<typeof globe>
+  let uploaded: Planet | undefined
+  function prepare(planet: Planet) {
+    renderer ??= globe(canvas)
+    if (uploaded !== planet) {
+      renderer.upload(planet, mainTributaries(planet))
+      uploaded = planet
+    }
+    return renderer
+  }
   let view: View
   let lon = 0, lat = 0, span = orbitalSpan, scale = 1, ratio = 1
   let heading = 0, pitch = 0, bearing = 0, tilt = 0, terrain = true
@@ -470,13 +479,13 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
   }
   return {
     get active() { return panel.open },
+    prepare,
     open(next: View) {
-      renderer ??= globe(canvas)
+      prepare(next.planet)
       if (view?.planet !== next.planet) {
         history.reset()
         cell = -1
         const main = mainTributaries(next.planet)
-        renderer.upload(next.planet, main)
         places.replaceChildren(places.options[0], destinations(next.planet))
         landmarks(next.planet, main).forEach((site, i) => {
           if (site >= 0) places.add(new Option(names[i], String(site)))

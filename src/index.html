@@ -13,7 +13,7 @@
       tabindex="-1"
       aria-label="Flight through procedurally eroded mountains. Use arrow keys to fly and the mouse to look around. Drag to fly on touchscreens."
     ></canvas>
-    <main id="hud">
+    <main id="hud" hidden>
       <canvas id="vectors" hidden aria-label="Forces on the aircraft in kilonewtons"></canvas>
       <header>
         <h1>
@@ -120,9 +120,20 @@
       <button id="again">Try again · R</button>
     </section>
     <button id="resume" hidden>Resume flight</button>
-    <dialog id="panel">
+    <section id="menu" hidden aria-label="Main menu">
+      <div id="planet" inert aria-hidden="true"></div>
+      <form id="departure">
+        <h1>Ridgeline</h1>
+        <fieldset id="planes">
+          <legend>Aircraft</legend>
+        </fieldset>
+        <button id="depart">Fly <svg viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
+        <button type="button" id="options" aria-haspopup="dialog">Settings &amp; controls</button>
+      </form>
+    </section>
+    <dialog id="panel" aria-labelledby="settings-title">
       <div class="row">
-        <h2>Flight settings</h2>
+        <h2 id="settings-title">Flight settings</h2>
         <button id="close" aria-label="Close">
           <svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></svg>
         </button>
@@ -261,6 +272,7 @@
         Press V to cycle through chase, horizon, tail, pilot and cinematic views. Horizon follows your flight path
         without banking. Orbit with the mouse or right stick in any exterior view. Release to recenter or resume flybys.
       </p>
+      <p>Touch · Drag the view to steer and the throttle slider to adjust power.</p>
       <p>Gamepad · Left stick to fly, bumpers for rudder, triggers for throttle.</p>
       <button id="restart">Restart flight</button>
     </dialog>
