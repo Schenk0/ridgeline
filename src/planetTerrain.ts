@@ -100,7 +100,7 @@ function duneRidge(phase: number) {
 // escape into the shared page generators.
 const hill = new Float64Array(4), spur = hill.slice(), ledge = hill.slice(), ridge = hill.slice()
 
-export function planetSample(atlas: Atlas, x: number, z: number) {
+export function planetSample(atlas: Atlas, x: number, z: number, streams = true) {
   const { planet: world, frame } = atlas
   const f = planetFields(world)
   const { locate, get, noise } = f
@@ -220,7 +220,7 @@ export function planetSample(atlas: Atlas, x: number, z: number) {
   if (weight < 0.2) h = Math.max(h, mix(base, h, smooth(0, 0.2, weight)))
   let water = lakeLevel, bank = 0, channel = 0, soil = moisture
   const shore = h - water
-  if (shore > -1.6 || base > water) {
+  if (streams && (shore > -1.6 || base > water)) {
     let rivers = charts.get(atlas)
     if (!rivers) {
       rivers = channels(atlas, f.raster)

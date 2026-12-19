@@ -1,4 +1,5 @@
 import { compileProgram, geometry } from './mesh.ts'
+import { trafficMesh, trafficVert } from './trafficMesh.ts'
 import { freight, vehicleVert, vehicleFrag } from './freight.ts'
 import { runwayNumber } from './airports.ts'
 import { airportBuildings } from './airportBuildings.ts'
@@ -231,6 +232,8 @@ export function renderer(gl: WebGL2RenderingContext) {
   let bladeAngle = 0,
     lastTime = 0
   const drawAirports = airportBuildings(gl, program)
+  const traffic = program(trafficVert, vehicleFrag)
+  const drawTraffic = trafficMesh(gl, traffic.model, traffic.wheels)
   // Projected airfields no longer fall neatly into square sectors.
   const fields = new Float32Array(16 * 8)
   function prepareFields(world: World, x: number, z: number, ox: number, oz: number) {
@@ -1093,6 +1096,8 @@ export function renderer(gl: WebGL2RenderingContext) {
       gl.viewport(0, 0, w, h)
       landscape(false)
       drawAirports(sites, originX, originZ, vp, eye, sun)
+      use(traffic)
+      drawTraffic(world.atlas, time, x, z, originX, originZ)
       use(houses)
       drawDistricts(world, x, z)
       use(vehicles)

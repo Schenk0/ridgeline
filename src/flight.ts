@@ -14,7 +14,7 @@ import { advanceOnSphere, convergence, radiusM } from './chart.ts'
 import { mix, smooth } from './noise.ts'
 import { quat, vec3 } from 'gl-matrix'
 import { sag, tailDown, contact, groundReaction } from './landing.ts'
-import { approachStart, finalDistance, localPoint } from './airports.ts'
+import { approachStart, finalDistance, localPoint, pavedLength } from './airports.ts'
 import { cell, survey, clamp, surface, river, tau, wrap, type World } from './terrain.ts'
 
 export { profiles, type Kind }
@@ -39,8 +39,8 @@ const command = (v: number) => v * (0.65 + 0.35 * v * v)
 
 export type Start = 'runway' | 'valley' | 'approach' | 'forest' | 'desert' | 'grassland' | 'globe'
 
-// Allow room for the heavier jets' takeoff rolls and a delayed pull at high fields.
-export const minimumRunway = (kind: Kind) => (kind === 'blackbird' || kind === 'spirit' ? 1600 : 0)
+// The Cub can use dirt. Reserve extra roll for the heavier jets at high fields.
+export const minimumRunway = (kind: Kind) => kind === 'cub' ? 0 : kind === 'raptor' ? pavedLength : 1600
 
 // Scout a start before choosing the local pages to load.
 export function departure(world: World, start: Start, kind: Kind) {
@@ -50,7 +50,7 @@ export function departure(world: World, start: Start, kind: Kind) {
     const offset = a.parallel && Math.abs(localPoint(a, 0, 0).across - a.parallel) < 1 ? a.parallel : 0
     return { x: a.x + offset * a.cos - d * a.sin, z: a.z + offset * a.sin + d * a.cos, y: a.y, heading: a.heading }
   }
-  if (start === 'approach') return approachStart(world.airports.nearest(0, 0))
+  if (start === 'approach') return approachStart(world.airports.nearest(0, 0, minimumRunway(kind)))
   if (world.atlas || start === 'globe') {
     const { h, water } = survey(world, 0, 0)
     return { x: 0, z: 0, y: Math.max(h, water) + (start === 'globe' ? 350 : 210), heading: 0 }

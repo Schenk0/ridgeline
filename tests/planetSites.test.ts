@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { approachStart, fieldMargin, gradeSite, localPoint, runwayPair } from '../src/airports.ts'
+import { aircraftAt, services } from '../src/airTraffic.ts'
 import { hitsBuilding } from '../src/airportBuildings.ts'
 import { civilisation, generations, industry } from '../src/civilisation.ts'
 import { countries, migration, readSociety } from '../src/societyMap.ts'
 import { deckHeight, hitsHouse, stride } from '../src/districts.ts'
 import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
-import { departure, Flight, input } from '../src/flight.ts'
+import { departure, Flight, input, minimumRunway } from '../src/flight.ts'
 import { plant } from '../src/forest.ts'
 import { contact, generatePlanet, rock } from '../src/geology.ts'
 import { iceCover } from '../src/ice.ts'
@@ -18,7 +19,7 @@ import { alignment } from '../src/roads.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { mapChart } from '../src/surfaceMap.ts'
-import { cellAt, sphere } from '../src/sphere.ts'
+import { cellAt, reachLength, sphere } from '../src/sphere.ts'
 import { cell, N, createWorld, frozenWater, generatePage, ground, pageIndex, pages, sample, tile } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
@@ -136,6 +137,51 @@ test('moving and rotating a chart preserves the runway and its practice approach
   assert.ok(airports.nearby(final.x, final.z, 3000).includes(a))
 })
 
+test('a local dirt strip serves the Cub while jets route to a suitable paved runway', () => {
+  const fields = airfields(world)
+  const strip = fields.find(f => f.dirt)!
+  const frame = frameAt(strip.unit)
+  const airports = planetAirports({ planet: world, frame })
+  const local = airports.nearest(0, 0, minimumRunway('cub'))
+  assert.equal(local.name, strip.name)
+  assert.ok(hitsBuilding(local, 70, 0, 3))
+  assert.ok(!hitsBuilding(local, 0, 0, 3))
+  for (const kind of ['raptor', 'blackbird', 'spirit'] as const) {
+    const field = airports.nearest(0, 0, minimumRunway(kind))
+    assert.ok(field.halfLength * 2 >= (kind === 'raptor' ? 1200 : 1600))
+  }
+})
+
+test('shuttles roll on the assigned runway, cross charts and land at the other airport', () => {
+  const lines = services(world)
+  const jet = lines.find(l => l.jet && l.from.offset)!
+  const bush = lines.find(l => l.from.field.dirt || l.to.field.dirt)!
+  assert.ok(!bush.jet)
+  for (const line of [jet, bush]) {
+    const { from, to, phase, leg, wait } = line
+    const base = 2 * (leg + wait) - phase
+    for (const [end, t] of [[from, 1], [to, leg - 1]] as const) {
+      const frame = frameAt(end.field.unit)
+      const runway = planetAirports({ planet: world, frame }).nearest(0, 0)
+      const plane = aircraftAt(line, base + t, frame)!
+      const point = localPoint(runway, plane.x, plane.z)
+      assert.ok(Math.abs(point.across - end.offset) < runway.halfWidth)
+      assert.ok(Math.abs(point.aft) < runway.halfLength)
+      assert.equal(plane.y, runway.y)
+      assert.equal(plane.gear, 1)
+    }
+    const t = base + leg / 2
+    const moved = frameAt(direction(line.frame, 14000, 17000), 2.4)
+    const a = aircraftAt(line, t, line.frame)!, b = aircraftAt(line, t, moved)!
+    const expected = project(moved, direction(line.frame, a.x, a.z))
+    assert.ok(Math.hypot(b.x - expected.x, b.z - expected.z) < 0.01)
+    assert.equal(a.y, b.y)
+    assert.ok(a.y > Math.max(from.field.y, to.field.y))
+    const opposite = aircraftAt(line, t + leg + wait, line.frame)!
+    assert.ok(Math.cos(opposite.heading - a.heading) < -0.999)
+  }
+})
+
 test('airports serve domestic settlements and the hub grades both runways around its terminal', () => {
   const { towns, owner } = civilisation(world)
   const fields = airfields(world)
@@ -144,6 +190,9 @@ test('airports serve domestic settlements and the hub grades both runways around
     assert.ok(town && town.population > 0)
     assert.equal(owner[cellAt(world.grid.size, ...field.unit)], town.country)
   }
+  const himeles = fields.find(f => f.town === 559813)!
+  assert.ok(himeles.halfLength >= 1100)
+  assert.ok(reachLength(world.grid, 559813, cellAt(world.grid.size, ...himeles.unit)) < 12)
   const hub = fields.find(f => f.parallel)
   assert.ok(hub)
   const airport = planetAirports({ planet: world, frame: frameAt(hub.unit) }).nearest(0, 0)

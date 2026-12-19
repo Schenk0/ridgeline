@@ -1,8 +1,9 @@
+import { reserved } from './airports.ts'
 import { siteNames } from './infrastructure.ts'
 import { convergence, direction, project, radiusM, type Atlas } from './chart.ts'
 import { civilisation } from './civilisation.ts'
 import { lots, type Block } from './cityPlan.ts'
-import { districtPlan, onPromenade, onStreet, reserved, stride } from './districts.ts'
+import { districtPlan, onPromenade, onStreet, stride } from './districts.ts'
 import type { Planet, Vector } from './geology.ts'
 import { smooth } from './noise.ts'
 import { perspective } from './planetCamera.ts'
@@ -226,8 +227,9 @@ export function surfaceMap() {
       for (const u of a.parallel ? [0, a.parallel] : [0]) {
         ctx.fillStyle = '#ece5d1'
         ctx.fillRect(u - w - 5, -h - 5, 2 * w + 10, 2 * h + 10)
-        ctx.fillStyle = '#29353c'
+        ctx.fillStyle = a.dirt ? '#b68956' : '#29353c'
         ctx.fillRect(u - w, -h, 2 * w, 2 * h)
+        if (a.dirt) continue
         ctx.fillStyle = 'white'
         for (let i = 40 - h; i < h - 30; i += 60) ctx.fillRect(u - 1.6, i, 3.2, 30)
       }

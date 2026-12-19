@@ -1,4 +1,4 @@
-import type { Airport } from './airports.ts'
+import { reserved, type Airport } from './airports.ts'
 import { direction, type Atlas } from './chart.ts'
 import { civilisation, type Town } from './civilisation.ts'
 import { planetSample } from './planetTerrain.ts'
@@ -39,7 +39,7 @@ export function infrastructure(
   function clear(x: number, z: number, r: number) {
     return (
       !places.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.radius * 1.35 + r + 100) ** 2) &&
-      !fields.some((a) => (a.x - x) ** 2 + (a.z - z) ** 2 < (a.halfLength + 1900 + r) ** 2) &&
+      !fields.some((a) => reserved(a, x, z, r)) &&
       !works.some((b) => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.radius + r + 50) ** 2) &&
       !sites.some((b) => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.radius + r + 600) ** 2)
     )

@@ -14,7 +14,7 @@ import {
 } from './neighbourhood.ts'
 import { foundations } from './foundations.ts'
 import type { Front } from './waterfront.ts'
-import { fieldMargin, localPoint, type Airport } from './airports.ts'
+import { localPoint, reserved, type Airport } from './airports.ts'
 import { convergence, project, type Atlas } from './chart.ts'
 import { cityPlan, contains, lots, type Block, type Plot } from './cityPlan.ts'
 import { planetSample } from './planetTerrain.ts'
@@ -109,23 +109,21 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
   const drives: { from: Point; city: (typeof places)[number] }[] = []
   const terminals: [Point, Point][] = []
   for (const a of fields) {
+    // Avoid surveying access roads for airports on the far side of the globe.
+    if (Math.hypot(a.x, a.z) > range + 6000) continue
     const city = places.find((p) => p.town.cell === a.town)
-    if (
-      !city ||
-      Math.hypot(city.x - a.x, city.z - a.z) > 50000 ||
-      (mapRange && Math.hypot(a.x, a.z) > range + 6000)
-    )
-      continue
+    if (!city || Math.hypot(city.x - a.x, city.z - a.z) > 50000) continue
     // Meet the terminal from its landside, skirting either runway end if needed.
     const { across, aft } = localPoint(a, city.x, city.z)
     const drive = (u: number, v: number) => ({
       x: a.x + a.cos * u - a.sin * v,
       z: a.z + a.sin * u + a.cos * v,
     })
-    const gate = drive(245, 0)
+    const entrance = a.dirt ? 105 : 245
+    const gate = drive(entrance, 0)
     if (across < 110 || (a.parallel && across > a.parallel - 110)) {
       const v = (a.halfLength + 320) * (aft > 0 ? 1 : -1)
-      const exit = drive(245, v)
+      const exit = drive(entrance, v)
       const corner = drive(across < 110 ? -220 : (a.parallel ?? 0) + 220, v)
       terminals.push([gate, exit], [exit, corner])
       drives.push({ from: corner, city })
@@ -465,15 +463,6 @@ export function districts(atlas: Atlas, fields: Airport[]) {
     gardens: new Array<Float32Array | undefined>((N / tile) ** 2),
     blocks: new Array<Float32Array | undefined>((N / tile) ** 2),
   }
-}
-
-export function reserved(airport: Airport | undefined, x: number, z: number) {
-  if (!airport) return false
-  const { across, aft } = localPoint(airport, x, z)
-  return (
-    fieldMargin(airport, across, aft) < 46 ||
-    (across > -205 && across < (airport.parallel ?? 0) + 205 && Math.abs(aft) < airport.halfLength + 1900)
-  )
 }
 
 // Keep the cartographic footprints and the flight lots out of the same rights of way.

@@ -10,6 +10,7 @@ export type Airport = {
   cos: number
   halfWidth: number
   halfLength: number
+  dirt?: boolean
   code: number
   name: string
   town?: number // cell of the settlement served
@@ -45,6 +46,7 @@ export function localPoint(a: Airport, x: number, z: number) {
   return { across: dx * a.cos + dz * a.sin, aft: dz * a.cos - dx * a.sin }
 }
 
+export const pavedLength = 1200
 export const finalDistance = 360
 export function approachStart(a: Airport) {
   const d = a.halfLength + finalDistance
@@ -63,9 +65,19 @@ export function fieldMargin(a: Airport, across: number, aft: number) {
   // Keep the entire infield free of buildings and trees, including the
   // access road between the two taxiways.
   if (a.parallel) return Math.max(-across - 90, Math.abs(aft) - a.halfLength - 75)
-  return Math.min(
-    Math.max(Math.abs(across) - 90, Math.abs(aft) - a.halfLength - 75),
-    Math.max(Math.abs(across - 117) - 105, Math.abs(aft) - 190),
+  const strip = Math.max(Math.abs(across) - 90, Math.abs(aft) - a.halfLength - 75)
+  return a.dirt ? strip : Math.min(strip, Math.max(Math.abs(across - 117) - 105, Math.abs(aft) - 190))
+}
+
+// Keep buildings and larger works clear of both approaches, including parallel runways.
+export function reserved(airport: Airport | undefined, x: number, z: number, radius = 0) {
+  if (!airport) return false
+  const { across, aft } = localPoint(airport, x, z)
+  return (
+    fieldMargin(airport, across, aft) < 46 + radius ||
+    (across > -205 - radius &&
+      across < (airport.parallel ?? 0) + 205 + radius &&
+      Math.abs(aft) < airport.halfLength + 1900 + radius)
   )
 }
 
@@ -82,7 +94,7 @@ export function gradeSite(a: Airport, x: number, z: number, h: number, water: nu
     dz = Math.abs(aft) - a.halfLength
   const shoulder = Math.min(
     outside(dx - 64, dz - 35),
-    outside(Math.abs(across - 117) - 102, Math.abs(aft) - (a.parallel ? 348 : 188)),
+    a.dirt ? Infinity : outside(Math.abs(across - 117) - 102, Math.abs(aft) - (a.parallel ? 348 : 188)),
   )
   const runway = 1 - smooth(40, 213, shoulder)
   const approach = 1 - smooth(36, 184, outside(dx - 18, dz - finalDistance))

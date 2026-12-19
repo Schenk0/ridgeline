@@ -141,6 +141,14 @@ async function loadAround(site: { x: number; z: number }) {
 async function launch(localTime?: number) {
   preparing = undefined
   if (atlas.frame !== home) useChart({ planet: atlas.planet, frame: home })
+  // Switching aircraft on a short strip can move the start outside this chart.
+  if (startPoint === 'runway') {
+    const field = terrain.airports.nearest(0, 0, minimumRunway(kind))
+    if (Math.hypot(field.x, field.z) > 1000) {
+      home = frameAt(direction(home, field.x, field.z))
+      useChart({ planet: atlas.planet, frame: home })
+    }
+  }
   const site = departure(terrain, startPoint, kind)
   await loadAround(site)
   flight = new Flight(terrain, startPoint, kind, site)

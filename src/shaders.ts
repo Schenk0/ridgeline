@@ -1,3 +1,4 @@
+import { pavedLength } from './airports.ts'
 import { atmosphere, celestial, lighting } from './sky.ts'
 import { latitudeGLSL } from './climate.ts'
 import { lifetime, samples } from './trails.ts'
@@ -96,7 +97,7 @@ bool cleared(vec2 p){
   float number,twin;
   vec4 r=runwayAt(p,number,twin);
   if(twin!=0.)return r.x> -90. && abs(r.y)<r.w+55.;
-  return (abs(r.x)<90. && abs(r.y)<r.w+55.) || (abs(r.x-145.)<75. && abs(r.y)<191.);
+  return (abs(r.x)<90. && abs(r.y)<r.w+55.) || (r.w>=${pavedLength / 2}. && abs(r.x-145.)<75. && abs(r.y)<191.);
 }
 uniform vec4 aircraftPos;
 uniform float time;
@@ -724,7 +725,8 @@ float taxiDistance(vec4 r){
 vec3 runwayPaint(vec3 ground,vec4 r,float number,float twin,vec2 p,float graininess,float wet,float dry,float light){
   float x=abs(r.x), z=abs(r.y), end=r.w-z;
   float apron=twin==0.?max(abs(r.x-145.)-60.,z-175.):max(85.-r.x,z-334.);
-  float border=min(max(x-80.,-end-44.),apron-17.);
+  float border=max(x-80.,-end-44.);
+  if(r.w>=${pavedLength / 2}.)border=min(border,apron-17.);
   if(border>45.)return ground;
   vec2 pixel=max(fwidth(r.xy),vec2(.02));
   float grain=graininess+.35*(noise(p*7.9)-.5);
@@ -732,6 +734,12 @@ vec3 runwayPaint(vec3 ground,vec4 r,float number,float twin,vec2 p,float grainin
   turf=mix(turf,vec3(.727,.56,.365),dry);
   turf*=.96+.48*graininess+.028*sin(.46*r.x);
   vec3 base=mix(turf*light,ground,smoothstep(-6.,44.,border+graininess*64.));
+  if(r.w<${pavedLength / 2}.){
+    float edge=max(x-r.z,-end)+grain*3.;
+    float track=exp(-abs(x-1.3)*1.6);
+    vec3 earth=vec3(.62,.463,.312)*(.95+.22*grain+.08*track);
+    return mix(earth*light,base,smoothstep(-1.,2.+pixel.x,edge));
+  }
   float taxi=taxiDistance(r);
   float asphalt=max(x-r.z,-end);
   float apronLine=abs(r.x-112.);

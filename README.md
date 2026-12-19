@@ -41,8 +41,6 @@ On seed **458**, open **M → Explore → Largest city**. Select **Trade** and e
 
 ![A bush plane over the outskirts of Himeles on seed 458](docs/himeles.jpg)
 
-Try **Explore → Airport hub**. Center either strip and choose **Take off left** or **Take off right**. **Set waypoint** also remembers which runway you picked.
-
 Choose **M → History** to center the globe on the first human origin. Press play or drag the slider through 280 generations. Compare generation 200 with today to see the growth of the big industrial cities. Switch between **Migration**, **Cultures**, **Countries**, **Trade**, **Fertility** and **Minerals** to compare the same generation. **Today** returns to the final generation. **Aviation** and flight always use the present day.
 
 The same slider is available under **Civilisation** in `dist/Planet.html`.
@@ -58,6 +56,18 @@ The truss bridge at **3.950° N, 170.962° E** carries an avenue across the inle
 Fly east from Laziman to the **Open pit** at **5.487° N, 173.749° E**. The coal seam continues outside town. The [site planner](src/infrastructure.ts) looks for the same mineral in the same country, with a dry approach from a regional road. These pits represent existing production in the trade ledger.
 
 Southwest of Himeles, look for the **Military base** at **2.835° N, 169.353° E**. Capitals and historic border forts can support a road-served base on gentle terrain. The marked helicopter pad is a visual landmark. The base has no runway or takeoff option.
+
+## Watch the airport traffic
+
+On seed **458**, stay parked on the starting runway at PA94. An airliner passes overhead on final and another rolls down the parallel runway. Traffic follows the flight clock and pauses with the game. Other aircraft are scenery and can pass through yours.
+
+![Airliner arriving at PA94 on seed 458](docs/arrival.jpg)
+
+Open **M → Explore → Airport hub**. Center either strip and choose **Take off left** or **Take off right**. **Set waypoint** also remembers which runway you picked. On the **Aviation** layer, expand **Local history and economy** at an airport to see its scheduled connections.
+
+Press **1** for the bush plane, then choose **M → Explore → Dirt strip → Take off**. At XP78, move **Flight settings → Local solar time** to **14:00** to see the white markers at the ends of the unlit 700 m strip. The Raptor needs 1,200 m for runway starts and landing practice. The Blackbird and Spirit need 1,600 m. Switching to a jet on a shorter strip moves you to the nearest suitable airport.
+
+![Bush plane at XP78 on seed 458 at 14:00 local time](docs/dirt-strip.jpg)
 
 ## Inspect the boats
 
