@@ -1,5 +1,8 @@
 import { noise, random, tau } from './noise.ts'
 
+export const standRange = 2850
+export const silhouetteRange = 6200
+
 // Each conifer/broadleaf pair stores light and coverage for a bough,
 // a full crown, a raised crown and the shared overhead silhouette.
 export const leafSize = 256
@@ -88,7 +91,10 @@ export function treeMesh() {
         for (const broad of [0, 1]) {
           const station = broad ? 0.275 + 0.44 * t : 0.16 + 0.82 * t
           const radius = broad ? 0.36 * Math.sqrt(1 - t ** 3) : 0.26 * (1 - 0.925 * t)
-          const axis = radius * length
+          // Broadleaf limbs grow in lobes, with gaps between the main
+          // scaffold branches. Carry their outline into both projections.
+          const lobe = Math.cos(5 * angle + 1.8 * t) + 0.6 * Math.sin(3 * angle)
+          const axis = radius * length * (broad ? 0.96 + 0.135 * lobe : 1)
           const tip = broad
             ? 0.49 + 0.51 * t + 0.32 * rise * (1 - t)
             : station + axis * (rise * 0.64 + t * 0.82 - 0.05)
@@ -131,7 +137,9 @@ export function treeMesh() {
         const i = 2 * (x + leafSize * (y + view * leafSize))
         if (!pixels[i + 1]) continue
         const lobe = noise(x, y, 33, view + 21) + 0.53 * noise(x, y, 13, view + 31)
-        const exposure = 0.93 + 0.61 * lobe + 0.27 * noise(x, y, 6, view + 49)
+        // The rim sees less sky than the top of the crown.
+        const rim = view >= 6 ? ((x / leafSize - 0.5) ** 2 + (y / leafSize - 0.5) ** 2) : 0
+        const exposure = 0.93 + 0.61 * lobe + 0.27 * noise(x, y, 6, view + 49) - 1.65 * rim
         pixels[i] = Math.max(0, Math.min(255, pixels[i] * exposure))
         if (lobe < -0.4) pixels[i + 1] = Math.round(255 * Math.max(0, 1.8 + 2 * lobe))
       }

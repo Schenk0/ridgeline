@@ -7,6 +7,23 @@ const blocks = size / blockSize
 export const blockIndex = (x: number, z: number) => (x & (blocks - 1)) + (z & (blocks - 1)) * blocks
 export const shadeSize = 4 * N
 
+// A stable eighth of each block carries the skyline after the other
+// crowns merge into the ground texture. The same test runs in firVert.
+const silhouettes = new WeakMap<Float32Array, Float32Array>()
+export function distantTrees(batch: Float32Array) {
+  let subset = silhouettes.get(batch)
+  if (!subset) {
+    let count = 0
+    for (let i = 0; i < batch.length; i += 4) {
+      if ((batch[i + 3] * 16) % 1 >= 0.125) continue
+      for (let j = 0; j < 4; j++) scratch[count++] = batch[i + j]
+    }
+    subset = scratch.slice(0, count)
+    silhouettes.set(batch, subset)
+  }
+  return subset
+}
+
 export const treesPerCell = 2
 const scratch = new Float32Array(32 * 32 * 4 * treesPerCell)
 export function plant(world: World, page: Page) {

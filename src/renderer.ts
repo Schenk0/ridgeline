@@ -14,8 +14,8 @@ import { aircraft, cockpit, spinPropeller } from './aircraft.ts'
 import type { Flight } from './flight.ts'
 import { WingtipTrails } from './trails.ts'
 import * as shader from './shaders.ts'
-import { blockSize, blockIndex, shadeSize, treesPerCell } from './forest.ts'
-import { leafLayers, leafSize, treeMesh } from './canopy.ts'
+import { blockSize, blockIndex, shadeSize, treesPerCell, distantTrees } from './forest.ts'
+import { leafLayers, leafSize, treeMesh, standRange, silhouetteRange } from './canopy.ts'
 import {
   cell,
   N,
@@ -407,10 +407,10 @@ export function renderer(gl: WebGL2RenderingContext) {
     return nearest
   }
   let data = new Float32Array(0)
-  const groves: { x: number; z: number; low: number; high: number; end: number }[] = []
+  const groves: { x: number; z: number; low: number; high: number; distant: boolean; end: number }[] = []
   // Reject whole forest blocks before their individual trees sample the
   // terrain. Draw adjacent visible batches together from the same buffer.
-  function drawGroves() {
+  function drawGroves(mirror: boolean) {
     const half = blockSize * .5 + 60
     let start = 0, end = 0
     function flush() {
@@ -420,8 +420,8 @@ export function renderer(gl: WebGL2RenderingContext) {
       }
     }
     for (const grove of groves) {
-      let visible = true
-      for (let k = 0; k < 4; k++) {
+      let visible = !(mirror && grove.distant)
+      for (let k = 0; visible && k < 4; k++) {
         const row = k % 2, sign = k < 2 ? 1 : -1
         const a = vp[3] + sign * vp[row]
         const b = vp[7] + sign * vp[row + 4]
@@ -457,11 +457,15 @@ export function renderer(gl: WebGL2RenderingContext) {
       const batches: Float32Array[] = []
       groves.length = 0
       let total = 0
-      for (let j = -9; j <= 9; j++)
-        for (let i = -9; i <= 9; i++) {
-          const d = Math.hypot(i, j)
-          if (d > 10.1) continue
-          const batch = forest[blockIndex(x + i, z + j)]
+      const radius = Math.ceil(silhouetteRange / blockSize)
+      for (let j = -radius; j <= radius; j++)
+        for (let i = -radius; i <= radius; i++) {
+          // Minimum distance between the two blocks, including the full
+          // range of camera positions until the next buffer update.
+          const d = blockSize * Math.hypot(Math.max(0, Math.abs(i) - 1), Math.max(0, Math.abs(j) - 1))
+          if (d > silhouetteRange) continue
+          const patch = forest[blockIndex(x + i, z + j)]
+          const batch = d > standRange ? distantTrees(patch) : patch
           if (batch.length) {
             batches.push(batch)
             total += batch.length
@@ -474,7 +478,7 @@ export function renderer(gl: WebGL2RenderingContext) {
                 high = Math.max(high, world.initial[k], world.h[k])
               }
             groves.push({ x: (bx + .5) * blockSize, z: (bz + .5) * blockSize,
-              low: low - 100, high: high + 120, end: total / 4 })
+              low: low - 100, high: high + 120, distant: d > standRange, end: total / 4 })
           }
         }
       if (data.length < total) data = new Float32Array(Math.ceil(total * 1.25))
@@ -515,7 +519,7 @@ export function renderer(gl: WebGL2RenderingContext) {
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, instances)
     gl.uniform1i(fir.nearTree, 0)
-    drawGroves()
+    drawGroves(mirror)
   }
   function texture(unit: number, filter: number = gl.LINEAR) {
     const tex = gl.createTexture()
@@ -1093,7 +1097,7 @@ export function renderer(gl: WebGL2RenderingContext) {
       drawDistricts(world, x, z)
       use(vehicles)
       drawFreight(world, time, x, z)
-      if (eye[1] < 4900) {
+      if (eye[1] < silhouetteRange + 3200) {
         use(fir)
         drawTrees(world, distance, false, treeRange)
       }
