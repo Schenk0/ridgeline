@@ -25,7 +25,9 @@ A worker unpacks the game module once at startup. The HTML stores the module as 
 
 Press **M** to pause flight and open the map above your aircraft. Choose **Globe** to see the whole planet. Drag to rotate, click a location to center it and scroll or pinch to zoom. Double-click to descend. The camera tilts as you get closer. Right-drag to orbit, press **T** to switch between overhead and 3D, or press **G** to look around at eye level. **Home** returns to the aircraft. Press **M** again or **Esc** to resume flight.
 
-The **Surface** map shows present-day towns, roads and airports as soon as it opens. Select a dot or its name to centre the map. Zoom in to see streets, buildings, hospitals and harbours. Try **Explore → Largest city** for an overhead street map, then press **T** to see the skyline.
+The **Surface** map shows present-day towns, roads and airports as soon as it opens. Select a dot or its name to centre the map. Zoom in to see streets, buildings, hospitals and harbours. Try **Explore → Largest city** for an overhead street map, then press **T** to frame the skyline. Zoom in to see roof shapes and individual windows. After sunset, lit streets and windows follow the local time at the map centre.
+
+![Himeles and its harbour on the 3D Surface map, seed 458](docs/map-himeles.jpg)
 
 The game opens on seed **458**. Use **Flight settings → Random seed → Generate terrain** for a new globe. Each planet has a radius of 320 km and a circumference of about 2,011 km. Mountains retain their full heights.
 

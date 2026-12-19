@@ -6,8 +6,8 @@ export const groundPlacement = `
 // Near eye level, extend the treeline beyond the central, evenly spaced
 // part of the mesh. Invert only enough of the far grid to find a cell.
 vec2 nodeAt(vec2 xy){
-  float stepSize=span*(tilt==0.?1.01:2.7)/float(side-1);
-  if(tilt==0. || max(abs(xy.x),abs(xy.y))<1.35*inner*span)
+  float stepSize=2.*halfWidth()/float(side-1);
+  if(tilt==0. || max(abs(xy.x),abs(xy.y))<inner*halfWidth())
     return xy/stepSize+float(side/2);
   vec2 lo=vec2(0.),hi=vec2(side-1);
   for(int j=0;j<10;j++){
