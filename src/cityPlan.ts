@@ -32,7 +32,7 @@ export type Junction = Point & {
   blocked: boolean
   links: Street[]
 }
-type Street = { a: Junction; b: Junction; avenue: boolean; length: number }
+type Street = { a: Junction; b: Junction; avenue: boolean; bridge: boolean; length: number }
 export type Block = Point & {
   corners: Junction[]
   key: number
@@ -380,7 +380,7 @@ export function* planCity(
     const { h, water } = sample(x, z)
     const wet = h <= water
     if (blocked(x, z) || bridge !== wet || Math.abs(Math.max(h, water) - (a.h + b.h) / 2) > 12) return
-    const edge = { a, b, length, avenue: bridge }
+    const edge = { a, b, length, avenue: bridge, bridge }
     a.links.push(edge)
     b.links.push(edge)
     return edge
@@ -444,7 +444,12 @@ export function* planCity(
     )
       continue
     const span = connect(a, b, true)
-    if (span) bridges.push(span)
+    if (span) {
+      // The quay stands 2.65 m above water. Grade every street sharing
+      // the landing to the same elevation as the bridge approach.
+      for (const p of [a, b]) p.h = Math.max(p.h, sample(p.x, p.z).water + 3.2)
+      bridges.push(span)
+    }
   }
   yield* avenues(nodes, site, c, s)
   yield* collapseStreets(nodes, phase)

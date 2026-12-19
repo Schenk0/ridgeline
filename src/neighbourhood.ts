@@ -60,7 +60,9 @@ export function landscape(
     if (style >= stall && style < 18) detail({ ...q, a: a * 0.76, d: d * 0.72 }, 1.24, counter)
     if (style >= parasol && style < 20) detail({ ...q, a: 0.16, d: 0.16 }, h, counter)
   }
-  paint(block.corners, industry ? loading : dense ? paving : lawn)
+  // A waterfront block can straddle the river. Its walk supplies the
+  // paving, leaving open banks and the opposite shore untouched.
+  if (zone !== 'Waterfront') paint(block.corners, industry ? loading : dense ? paving : lawn)
   // Fit each garden to its own rear wall. Shorten it at a neighbour, a
   // street, or the inside of a corner before giving up the plot.
   for (const p of homes) {

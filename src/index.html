@@ -224,7 +224,7 @@
       </div>
       <h3>Controls</h3>
       <dl>
-        <dt>3D map</dt>
+        <dt>Flight map</dt>
         <dd>M</dd>
         <dt>Restart in another aircraft</dt>
         <dd>1 / 2 / 3 / 4</dd>
@@ -276,8 +276,8 @@
       <p>Gamepad · Left stick to fly, bumpers for rudder, triggers for throttle.</p>
       <button id="restart">Restart flight</button>
     </dialog>
-    <dialog id="orbit" aria-label="3D map">
-      <canvas id="earth" tabindex="0" aria-label="Drag to pan, scroll or pinch to zoom, shift-drag to orbit. Tap a location to inspect it."></canvas>
+    <dialog id="orbit" aria-label="Flight map">
+      <canvas id="earth" tabindex="0" aria-label="Drag to pan, scroll or pinch to zoom. Tap a location to inspect it."></canvas>
       <canvas id="earth-pins" aria-hidden="true"></canvas>
       <div id="orbit-top">
         <select id="geography" aria-label="Planet layer">
@@ -290,13 +290,11 @@
           <option value="" selected disabled>Explore…</option>
         </select>
         <button id="orbit-fit">Globe</button>
-        <button id="orbit-tilt" aria-pressed="false" title="Toggle 3D terrain (T)">3D</button>
         <button id="orbit-history" title="Trace migration from the first human origin">History</button>
         <span id="planet-seed"></span>
         <button id="orbit-back" autofocus>Back <kbd>Esc</kbd></button>
       </div>
       <div id="orbit-tools">
-        <button id="orbit-ground" title="Eye level (G)" aria-label="Eye level"><svg viewBox="0 0 24 24"><path d="M2 19 9 5l4 7 3-4 6 11ZM5 13l4-1 3 2"/></svg></button>
         <button id="orbit-in" aria-label="Zoom in">+</button>
         <button id="orbit-out" aria-label="Zoom out">−</button>
         <button id="orbit-airport" title="Nearest airport" aria-label="Nearest airport">
@@ -306,7 +304,7 @@
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="1"/></svg>
         </button>
       </div>
-      <div id="orbit-hint"></div>
+      <div id="orbit-hint">Drag to rotate · Scroll to zoom · Double-click to zoom in</div>
       <section id="history" hidden aria-label="Civilisation history">
         <label for="generation"><span id="era"></span><output id="epoch" for="generation"></output></label>
         <div class="row">

@@ -8,7 +8,26 @@ import { reachLength } from './sphere.ts'
 import { ground, sample, surface, type World } from './terrain.ts'
 import { common } from './shaders.ts'
 
-const cars = 9, coupling = 16
+const cars = 9, coupling = 16, clearance = 12
+const trainLength = (cars - 1) * coupling
+
+// A locomotive at each end lets the whole train reverse at the buffers.
+// Integrate a linear speed ramp in metres of cruise travel, including
+// the extra time spent braking, loading and accelerating back out.
+export function trainAt(length: number, phase: number, speed: number, time: number) {
+  const run = length - trainLength - 2 * clearance
+  const ramp = Math.min(run, 480)
+  const trip = run + ramp + 8 * Math.abs(speed)
+  const clock = phase + time * Math.abs(speed)
+  const sign = (Math.floor(clock / trip) % 2 ? -1 : 1) * Math.sign(speed)
+  const t = clock % trip
+  const remaining = Math.max(0, run + ramp - t)
+  const d = t < ramp ? t * t / (2 * ramp)
+    : remaining < ramp ? run - remaining * remaining / (2 * ramp)
+    : t - ramp / 2
+  const head = clearance + trainLength + d
+  return { sign, head: sign > 0 ? head : length - head }
+}
 
 // Keep the cargo and initial phase keyed to the route in every chart.
 // Only project legs within reach of this chart. A convoy can straddle a
@@ -56,10 +75,10 @@ export function schedule(
       }
       if (rail) total = at
     }
-    if (!leg.length || (rail && total < cars * coupling)) continue
+    if (!leg.length || (rail && total <= trainLength + 2 * clearance)) continue
     const key = hash(path[0], path[path.length-1], seed)
-    const gap = sea ? 12000 : rail ? 5800 : 1400
-    const count = Math.max(1, Math.ceil(total / gap * Math.min(1, traffic / 110)))
+    const gap = sea ? 12000 : 1400
+    const count = rail ? 1 : Math.max(1, Math.ceil(total / gap * Math.min(1, traffic / 110)))
     const spacing = total / count
     const phase = spacing * (key / 4294967296)
     const good = cargo.indexOf(Math.max(...cargo))
@@ -137,11 +156,13 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
       const reach = sea ? 6500 : rail ? 4000 : 1800
       const range = lights && !sea ? rail ? 20000 : 11000 : reach
       if (Math.max(Math.abs(l.x-x), Math.abs(l.z-z)) > range+length) continue
-      const sign = Math.sign(speed)
-      const phaseAtStart = (phase + time*speed - start) % spacing
+      const train = rail ? trainAt(spacing, phase, speed, time) : undefined
+      const sign = train?.sign ?? Math.sign(speed)
+      const phaseAtStart = train ? train.head - start : (phase + time*speed - start) % spacing
       const wagons = rail ? cars : 1
       for (let k = 0; k < wagons; k++) {
-        const offset = (phaseAtStart - sign * k * coupling + 2 * spacing) % spacing
+        const offset = train ? phaseAtStart - sign * k * coupling : (phaseAtStart + spacing) % spacing
+        if (offset < 0) continue
         for (let d = offset; d < end-start; d += spacing) {
           const along = d*length/(end-start)
           const lane = sea || rail ? 0 : 1.8*sign
@@ -175,7 +196,7 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
           }
           if (!close) continue
           function box(shift: number, floor: number, len: number, width: number, h: number, color: number) {
-            const u = shift*sign
+            const u = shift*sign*(rail && k === cars-1 ? -1 : 1)
             boxes.push(a+dx*u, y+floor+h*.5+slope*u, b+dz*u,h*.5, len*.5,width*.5,dx,dz,
               (color >> 16)/255, ((color >> 8)&255)/255, (color&255)/255, slope*len*.5)
           }
@@ -186,7 +207,7 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
           } else {
             for (const axle of [-5,5]) box(axle,0,3.2,2.2,.9,0x232327)
             box(0,.9,15.8,2.8,.45,0x39393a)
-            if (!k) {
+            if (!k || k === cars-1) {
               box(0,1.35,15,3,2,0xe59a26)
               box(4.5,3.35,4,3,.95,0x213642)
               box(4.5,4.3,4.5,3.2,.25,0xf5c354)

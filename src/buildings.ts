@@ -11,6 +11,27 @@ const buildingMesh = new Uint8Array([
   16,19,17, 17,19,18,
 ])
 
+// Local to the lookout terrace. The road approaches the gate from -X.
+// Keep the small stones on the parapet out of foundations and distant lots.
+type FortPart = [x: number, z: number, a: number, b: number, height: number, style: number]
+export const fort: FortPart[] = [
+  [-42, 0, 4, 6, 14, 4.05],
+  [9, 0, 12, 13, 39, 4.15],
+  [21, 10, 5, 5, 45, 4.2],
+]
+export const battlements: FortPart[] = []
+for (const side of [-1, 1]) {
+  for (const z of [-42, 42]) fort.push([42 * side, z, 8, 8, 29, 4.1])
+  fort.push([-44, 11 * side, 6, 5, 23, 4.1])
+  for (const x of [-24, 0, 24]) fort.push([x, 42 * side, 12, 3, 10, 4])
+  fort.push([-42, 25 * side, 3, 10, 10, 4], [42, 24 * side, 3, 12, 10, 4])
+  for (let u = -32; u <= 32; u += 4) {
+    battlements.push([u, 43.5 * side, 1.15, 1, 11.7, 4.02])
+    if (side > 0 || Math.abs(u) > 16) battlements.push([43.5 * side, u, 1, 1.15, 11.7, 4.02])
+  }
+}
+fort.push([42, 0, 3, 12, 10, 4])
+
 // Upper half-width, half-depth, lateral offset and terrace height, in metres.
 // Use the same profile for the instance buffer and aircraft collision.
 export function roofProfile(
@@ -19,6 +40,10 @@ export function roofProfile(
   h: number,
   style: number,
 ): [number, number, number, number] {
+  if (style >= 4) {
+    if (style < 4.08) return [0, 0, 0, h]
+    return [0, Math.max(0, b - a), 0, h - 1.25 * Math.min(a, b)]
+  }
   const t = style % 1
   const variant = Math.floor(t * 17) % 3
   if (style < 1.68) {
@@ -35,6 +60,7 @@ export function roofProfile(
 
 export function roofHeight(a: number, b: number, h: number, style: number, x: number, z: number) {
   const [u, v, dx, ledge] = roofProfile(a, b, h, style)
+  if (style >= 4) return ledge + (h - ledge) * Math.min(1 - Math.abs(x) / a, (b - Math.abs(z)) / (b - v))
   if (style >= 1.68) return Math.abs(x - dx) <= u && Math.abs(z) <= v ? h : ledge
   const rise = (style < 1 ? 0.46 : 0.33) * (u ? b : a)
   return (
@@ -72,7 +98,7 @@ export function buildingBatch(gl: WebGL2RenderingContext) {
       for (let k = 0; k < count; k++) {
         const n = k * stride
         const style = instances[n + 7]
-        if (style < 4)
+        if (style < 4.24)
           roofs.set(roofProfile(instances[n + 2], instances[n + 3], instances[n + 6], style), k * 4)
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, lots)

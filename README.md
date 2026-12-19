@@ -25,11 +25,11 @@ A worker unpacks the game module once at startup. The HTML stores the module as 
 
 ## Explore a tectonic planet
 
-Press **M** to pause flight and open the map above your aircraft. Choose **Globe** to see the whole planet. Drag to rotate, click a location to center it and scroll or pinch to zoom. Double-click to descend. The camera tilts as you get closer. Right-drag to orbit, press **T** to switch between overhead and 3D, or press **G** to look around at eye level. **Home** returns to the aircraft. Press **M** again or **Esc** to resume flight.
+Press **M** to pause flight and open the map above your aircraft. Choose **Globe** to see the whole planet. Drag to rotate, click a location to center it and scroll or pinch to zoom. Double-click to zoom in. The map stays north-up on the same globe down to individual streets. **Home** returns to the aircraft. Press **M** again or **Esc** to resume flight.
 
-The **Surface** map shows present-day towns, roads and airports as soon as it opens. Select a dot or its name to centre the map. Zoom in to see streets, buildings, hospitals and harbours. Try **Explore → Largest city** for an overhead street map, then press **T** to frame the skyline. Zoom in to see roof shapes and individual windows. After sunset, lit streets and windows follow the local time at the map centre.
+The **Surface** map shows present-day towns, roads and airports as soon as it opens. Select a dot or its name to centre the map. Zoom in to see streets, buildings, hospitals and harbours. Try **Explore → Largest city** and follow the avenues inland from the port. After sunset, [streetlights and lit buildings](docs/map-detail.jpg) follow local time.
 
-![Himeles and its harbour on the 3D Surface map, seed 458](docs/map-himeles.jpg)
+![Himeles and its harbour on the Surface map, seed 458](docs/map-himeles.jpg)
 
 The game opens on seed **458**. Use **Flight settings → Random seed → Generate terrain** for a new globe. Each planet has a radius of 320 km and a circumference of about 2,011 km. Mountains retain their full heights.
 
@@ -47,7 +47,7 @@ On seed **458**, open **M → Explore → Largest city**. Select **Trade** and e
 
 ![A bush plane over the outskirts of Himeles on seed 458](docs/himeles.jpg)
 
-To compare the [daytime approach](docs/himeles-approach.jpg) with the city at night, set **Flight settings → Local solar time** to midnight after choosing **Fly here**. Look for the brighter avenues leading into Himeles. A white headlight, a string of wagon lights and a red tail light mark a moving freight train.
+To compare the [daytime approach](docs/himeles-approach.jpg) with the city at night, set **Flight settings → Local solar time** to midnight after choosing **Fly here**. Look for the [lit windows along the skyline](docs/himeles-skyline.jpg). As you pass over the city, look down to see the [pools of light on the pavement and warmer roofs near downtown](docs/himeles-overhead.jpg). A white headlight, a string of wagon lights and a red tail light mark a moving freight train.
 
 ![Himeles and surrounding towns at midnight from 17 km south on seed 458](docs/himeles-night.jpg)
 
@@ -57,15 +57,27 @@ The same slider is available under **Civilisation** in `dist/Planet.html`.
 
 ## Follow the railway
 
-On seed **458**, zoom in on the **Surface** map southwest of Laziman. The rail depot at **5.158° N, 172.148° E** has a siding, a loading platform and a road into the yard. Set a waypoint or choose **Fly here**. Follow the main line southwest toward Milamir to catch a freight train.
+On seed **458**, zoom in on the **Surface** map southwest of Laziman. The rail depot at **5.158° N, 172.148° E** has a siding, a loading platform and a road into the yard. Set a waypoint or choose **Fly here**. Follow the main line northeast to the goods station at **5.319° N, 172.250° E**. Watch the train brake alongside the platform, wait eight seconds and head back toward Milamir. At night the headlight and tail light swap ends.
 
-![Seed 458 freight depot near Laziman, truss bridge in Himeles, open pit and military base](docs/infrastructure.png)
+![Himeles crossing and Laziman freight platforms before and after the street connections](docs/rail-connections.jpg)
 
-The truss bridge at **3.950° N, 170.962° E** carries an avenue across the inlet at Himeles. Watch your clearance over the crossbeams.
+The truss bridge at **3.950° N, 170.962° E** carries an avenue across the inlet at Himeles. For a shorter crossing between two promenades, follow the [riverbanks](docs/himeles-river.jpg) west of the centre to **3.836° N, 170.243° E**. Watch your clearance over the crossbeams.
 
 Fly east from Laziman to the **Open pit** at **5.487° N, 173.749° E**. The coal seam continues outside town. The [site planner](src/infrastructure.ts) looks for the same mineral in the same country, with a dry approach from a regional road. These pits represent existing production in the trade ledger.
 
-Southwest of Himeles, look for the **Military base** at **2.835° N, 169.353° E**. Capitals and historic border forts can support a road-served base on gentle terrain. The marked helicopter pad is a visual landmark. The base has no runway or takeoff option.
+## Fly the Digu gorge
+
+On seed **458**, set a waypoint at **42.778° S, 53.672° E** between Digu and Gukul. The suspension bridge crosses the gorge in a single 370 m span. Follow the river to fly under the middle of the deck, about 80 m above the water. The towers, cables and deck have collision geometry.
+
+![The Digu–Gukul road suspended between the two rims](docs/digu-gorge.jpg)
+
+## Fly from a military base
+
+Look for **AFB** on the map. On seed **458**, center **AFB UW58** at **15.120° N, 161.834° E** and choose **Take off** or **Set waypoint**. Its 2,800 m runway can handle all three jets.
+
+![Hangars, tower and taxiway at AFB UW58](docs/air-base.jpg)
+
+Capitals and frontier forts can support a [small outpost](docs/outpost.jpg), a garrison or a [large headquarters](docs/headquarters.jpg). More populous and industrial countries can build larger bases. An air base also needs room for a level runway and clear approaches after civilian airports have claimed their sites. The marked helicopter pads at ground bases are landmarks only.
 
 ## Watch the airport traffic
 
@@ -85,7 +97,7 @@ Open `dist/Boats.html` after `pnpm build`, or visit `/boats.html` during develop
 
 ## Inspect the buildings
 
-Open `dist/Buildings.html` after `pnpm build`, or visit `/buildings.html` during development. Orbit a sample downtown district or select a building type and step through its variants. Switch between day, dusk and night. Choose a viewing distance or zoom continuously to check how the windows and trim resolve. The room uses the flight models on level ground.
+Open `dist/Buildings.html` after `pnpm build`, or visit `/buildings.html` during development. Orbit a sample downtown district, step through the high-rise variants or select **Fort** to see the [gatehouse, keep and battlements](docs/sini-fort.jpg). Switch between day, dusk and night. Choose a viewing distance or zoom continuously to check how the windows and trim resolve. The room uses the flight models on level ground.
 
 ## Inspect a city
 
@@ -105,7 +117,7 @@ On seed **458**, open `/cities.html?city=401319` to see Fefape’s harbour. Sea 
 
 ![Fefape on seed 458 with loading yards beside the promenade and a cargo terminal](docs/loading-yard.jpg)
 
-The [city planner](src/cityPlan.ts) joins local streets to the regional freight network, follows gentle slopes and reserves space for ports, airfields and existing works. The [street mesh](src/cityMesh.ts) pairs neighbouring triangles, divides each face into four-sided blocks and nudges shared corners toward right angles. The planner routes avenues across the resulting neighbourhoods. Wave function collapse selects the smaller streets, keeping exits consistent at both ends. Regional roads meet the first nearby junction on the approach. Trucks can follow existing streets to an avenue, and trains stop at the edge of town. A second pass assigns districts, starting with the blocks that have the fewest options. Population, freight, industrial activity, road access and water affect the choices. Neighbors rule out incompatible uses. Flight and the overhead map share the resulting streets, building footprints, terraces and bridge decks. Counts describe planned blocks. Individual lots can stay vacant where the ground is too steep or wet.
+The [city planner](src/cityPlan.ts) joins local streets to the regional freight network, follows gentle slopes and reserves space for ports, airfields and existing works. The [street mesh](src/cityMesh.ts) pairs neighbouring triangles, divides each face into four-sided blocks and nudges shared corners toward right angles. The planner routes avenues across the resulting neighbourhoods. Wave function collapse selects the smaller streets, keeping exits consistent at both ends. Regional roads meet the first nearby junction on the approach. Trucks can follow existing streets to an avenue. Rail approaches leave the junction clear for a footpath, with platforms, sheds and a loading road where dry land permits. A second pass assigns districts, starting with the blocks that have the fewest options. Population, freight, industrial activity, road access and water affect the choices. Neighbors rule out incompatible uses. Flight and the overhead map share the resulting streets, building footprints, terraces and bridge decks. Counts describe planned blocks. Individual lots can stay vacant where the ground is too steep or wet.
 
 ## First flight
 
@@ -123,7 +135,7 @@ To start in the air, open **Flight settings**, choose **Bush plane** and **Alpin
 | Air and wheel brakes | Hold B or Num 0 |
 | Toggle jet landing gear | G |
 | Restart in a bush plane, SR-71 Blackbird, F-22 Raptor or B-2 Spirit | 1, 2, 3 or 4 |
-| 3D map | M |
+| Flight map | M |
 | Cycle through chase, horizon, tail, pilot and cinematic views | V |
 | Orbit in any exterior view | Mouse or right stick |
 | Look around in pilot view | Mouse |

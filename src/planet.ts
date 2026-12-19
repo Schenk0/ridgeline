@@ -1,3 +1,4 @@
+import { landscape } from './landscape.ts'
 import { timeline } from './timeline.ts'
 import { surfacePins } from './surfaceMap.ts'
 import { aviation, countries, destinations, drawSociety, migration, readSociety, societyLayers } from './societyMap.ts'
@@ -745,7 +746,7 @@ function generate(value: number) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (ticket !== pending) return
     try {
-      renderer ??= globe(canvas)
+      renderer ??= globe(canvas, landscape)
       world = generatePlanet(value, world?.grid)
       summarize()
       renderer.upload(world, streams.main)
