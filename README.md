@@ -27,7 +27,7 @@ A worker unpacks the game module once at startup. The HTML stores the module as 
 
 Press **M** to pause flight and open the map above your aircraft. Choose **Globe** to see the whole planet. Drag to rotate, click a location to center it and scroll or pinch to zoom. Double-click to zoom in. The map stays north-up on the same globe down to individual streets. **Home** returns to the aircraft. Press **M** again or **Esc** to resume flight.
 
-The **Surface** map shows present-day towns, roads and airports as soon as it opens. Select a dot or its name to centre the map. Zoom in to see streets, buildings, hospitals and harbours. Try **Explore → Largest city** and follow the avenues inland from the port. After sunset, [streetlights and lit buildings](docs/map-detail.jpg) follow local time.
+The **Surface** map shows present-day towns, roads and airports as soon as it opens. Select a dot or its name to centre the map. Zoom in to see streets, buildings, hospitals and harbours. At street level you can follow [footpaths past garden plots, fountains and market stalls in Kuvor](docs/map-kuvor.jpg). Try **Explore → Largest city** and follow the avenues inland from the port. After sunset, [streetlights and lit buildings](docs/map-detail.jpg) follow local time.
 
 ![Himeles and its harbour on the Surface map, seed 458](docs/map-himeles.jpg)
 

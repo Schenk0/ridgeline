@@ -1,9 +1,11 @@
 import { lots, type Block } from './cityPlan.ts'
 import { onStreet, streetLamps, stride } from './districts.ts'
+import { cityGlow } from './skyglow.ts'
 import type { World } from './terrain.ts'
 
 type Districts = NonNullable<World['districts']>
-type Region<T> = { x: number; z: number; blocks: T; lamps: T }
+type Batch = 'blocks' | 'lamps' | 'glow'
+type Region<T> = { x: number; z: number } & Record<Batch, T>
 const charts = new WeakMap<Districts, Region<Float32Array>[]>()
 
 export function appendBlock(blocks: number[], b: Block, population: number, nearby: Districts['nearby']) {
@@ -51,15 +53,17 @@ export function* prepareSettlements(city: Districts) {
     const key = i * 65536 + j
     let r = regions.get(key)
     if (!r) {
-      r = { x: i * 4000, z: j * 4000, blocks: [], lamps: [] }
+      r = { x: i * 4000, z: j * 4000, blocks: [], lamps: [], glow: [] }
       regions.set(key, r)
     }
     return r
   }
   let work = 0
-  for (const { town } of city.places) {
+  for (const site of city.places) {
+    const { town } = site
     const plan = city.plans.get(town.cell)
     if (!plan) continue
+    const glow = cityGlow(site)
     for (const b of plan.blocks) {
       if (++work >= 64) {
         yield
@@ -67,8 +71,11 @@ export function* prepareSettlements(city: Districts) {
       }
       if (b.zone === 'Park') continue
       const { blocks } = region(b.x, b.z)
+      const start = blocks.length
       appendBlock(blocks, b, town.population, city.nearby)
+      if (blocks.length > start) glow.add(b)
     }
+    glow.emit((x, z, level, strength) => region(x, z).glow.push(x, z, level, strength))
   }
   for (const site of city.works) {
     if (++work >= 64) {
@@ -103,12 +110,17 @@ export function* prepareSettlements(city: Districts) {
     streetLamps(l, length, (x, z, h, kind) => lamps.push(x, z, h, kind))
   }
   const data: Region<Float32Array>[] = []
-  for (const { x, z, blocks, lamps } of regions.values()) {
+  for (const { x, z, blocks, lamps, glow } of regions.values()) {
     if (++work >= 32) {
       yield
       work = 0
     }
-    data.push({ x, z, blocks: Float32Array.from(blocks), lamps: Float32Array.from(lamps) })
+    data.push({
+      x, z,
+      blocks: Float32Array.from(blocks),
+      lamps: Float32Array.from(lamps),
+      glow: Float32Array.from(glow),
+    })
   }
   charts.set(city, data)
   return data
@@ -126,7 +138,7 @@ function settlementView(city: Districts, east: number, south: number) {
   }
   // Includes the region diagonal, site extent and 2.5 km of travel.
   const visible = data.filter((r) => (r.x - east) ** 2 + (r.z - south) ** 2 < 34000 ** 2)
-  function join(key: 'blocks' | 'lamps') {
+  function join(key: Batch) {
     const out = new Float32Array(visible.reduce((n, r) => n + r[key].length, 0))
     let start = 0
     for (const r of visible) {
@@ -135,25 +147,25 @@ function settlementView(city: Districts, east: number, south: number) {
     }
     return out
   }
-  return { blocks: join('blocks'), lamps: join('lamps') }
+  return { blocks: join('blocks'), lamps: join('lamps'), glow: join('glow') }
 }
 
 export function settlements(gl: WebGL2RenderingContext) {
   const faces = new Uint8Array([
     0, 1, 4, 1, 5, 4, 1, 3, 5, 3, 7, 5, 3, 2, 7, 2, 6, 7, 2, 0, 6, 0, 4, 6, 4, 5, 6, 5, 7, 6,
   ])
-  function batch(instanced: boolean) {
+  function batch(kind: Batch) {
     const vao = gl.createVertexArray()
     const buffer = gl.createBuffer()
     gl.bindVertexArray(vao)
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-    const width = instanced ? stride : 4
+    const width = kind === 'blocks' ? stride : 4
     for (let i = 0; i < width / 4; i++) {
       gl.enableVertexAttribArray(i)
       gl.vertexAttribPointer(i, 4, gl.FLOAT, false, width * 4, i * 16)
-      if (instanced) gl.vertexAttribDivisor(i, 1)
+      if (kind !== 'lamps') gl.vertexAttribDivisor(i, 1)
     }
-    if (instanced) {
+    if (kind === 'blocks') {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STATIC_DRAW)
     }
@@ -167,14 +179,16 @@ export function settlements(gl: WebGL2RenderingContext) {
       },
       draw() {
         gl.bindVertexArray(vao)
-        if (instanced) gl.drawElementsInstanced(gl.TRIANGLES, faces.length, gl.UNSIGNED_BYTE, 0, count)
+        if (kind === 'blocks') gl.drawElementsInstanced(gl.TRIANGLES, faces.length, gl.UNSIGNED_BYTE, 0, count)
+        else if (kind === 'glow') gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count)
         else gl.drawArrays(gl.POINTS, 0, count)
       },
     }
   }
-  const fixed = batch(false),
-    traffic = batch(false),
-    buildings = batch(true)
+  const fixed = batch('lamps'),
+    traffic = batch('lamps'),
+    glow = batch('glow'),
+    buildings = batch('blocks')
   let previous: Districts | undefined,
     east = 0,
     south = 0
@@ -186,19 +200,22 @@ export function settlements(gl: WebGL2RenderingContext) {
         const data = settlementView(city, x, z)
         buildings.upload(data.blocks)
         fixed.upload(data.lamps)
+        glow.upload(data.glow)
         previous = city
         east = x
         south = z
       }
       buildings.draw()
     },
-    lights() {
+    lights(useGlow: () => void) {
       gl.enable(gl.BLEND)
       gl.blendFunc(gl.ONE, gl.ONE)
       gl.depthMask(false)
       fixed.draw()
       traffic.upload(Float32Array.from(moving))
       traffic.draw()
+      useGlow()
+      glow.draw()
       gl.depthMask(true)
       gl.disable(gl.BLEND)
     },

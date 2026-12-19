@@ -73,7 +73,8 @@ export function channelProjection({ grid: { x, y, z, area }, drift, lakeDepth }:
 
 // Rasterize a square centered on frame[6..8], increasing east and north.
 // R is water coverage, G is bank influence and BA is the water surface in
-// quarter metres, high byte first. Span is the full width in metres.
+// quarter metres, high byte first. The flat map instead uses one byte
+// per texel for signed distance to the nearest bank. Span is the full width in metres.
 export function riverMap(world: Rivers, main: Int32Array) {
   const { grid: { x, y, z, neighbors, size: cells }, receiver, height, lakeDepth, flow, drift, seed } = world
   const reaches: number[] = []
@@ -106,10 +107,17 @@ export function riverMap(world: Rivers, main: Int32Array) {
   const halfWidth = (i: number) => Math.min(115, 1.9 * flow[i] ** 0.43)
   const shift = (i: number) => Math.hypot(drift[3 * i], drift[3 * i + 1], drift[3 * i + 2])
   let nearest = new Float32Array(0)
-  return (frame: number[], span: number, size: number, target: Uint8Array, minRadius = 0) => {
+  // Road surveys ask for many neighbouring patches. Keep an ordered subset
+  // large enough for the next patch, even across a cube face or the poles.
+  let centre = [0, 0, 0], reachRadius = 0
+  const nearby: number[] = []
+  return (frame: number[], span: number, size: number, target: Uint8Array, minRadius = 0, output: 'terrain' | 'banks' = 'terrain') => {
+    const map = output === 'banks'
     target.fill(0)
-    if (nearest.length !== size * size) nearest = new Float32Array(size * size)
-    nearest.fill(Infinity)
+    if (!map) {
+      if (nearest.length !== size * size) nearest = new Float32Array(size * size)
+      nearest.fill(Infinity)
+    }
     const pixel = span / size, scale = metres / pixel, center = (size - 1) / 2
     const project = channelProjection(world, main, receiver, frame)
     const former = channelProjection(world, main, receiver, frame, -0.24)
@@ -117,6 +125,20 @@ export function riverMap(world: Rivers, main: Int32Array) {
     // the opposite hemisphere before projecting individual junctions.
     const bound = (span / 2 + 950 + 3 * pixel) / metres + 6 / cells
     const visible = Math.sqrt(Math.max(0, 1 - 2 * bound * bound))
+
+    const chord = Math.sqrt(2 - 2 * visible)
+    const offset = Math.hypot(frame[6] - centre[0], frame[7] - centre[1], frame[8] - centre[2])
+    if (chord + offset > reachRadius) {
+      centre = frame.slice(6)
+      reachRadius = chord + .12
+      const limit = 1 - reachRadius ** 2 / 2
+      nearby.length = 0
+      for (let k = 0; k < reaches.length; k += 2) {
+        const i = reaches[k]
+        if (x[i] * centre[0] + y[i] * centre[1] + z[i] * centre[2] > limit)
+          nearby.push(i, reaches[k + 1])
+      }
+    }
 
     // Clip each scanline to the segment's normal planes. At a bend the
     // two strips leave a gap on the outside, covered by the new start cap.
@@ -136,7 +158,9 @@ export function riverMap(world: Rivers, main: Int32Array) {
         ;[x1, y1] = [y1, x1]
       }
       const dx = x1 - x0, dy = y1 - y0, inverse = 1 / (length * length)
-      const pad = Math.max(r0, r1) + Math.max(Math.abs(bend0), Math.abs(bend1)) + apron + 2.5
+      // The flat map needs just the banks, not the valley grading apron.
+      const margin = map ? 2 : apron + 2.5
+      const pad = Math.max(r0, r1) + Math.max(Math.abs(bend0), Math.abs(bend1)) + margin
       const left = Math.max(0, Math.ceil(Math.min(x0, x1) - pad))
       const right = Math.min(size - 1, Math.floor(Math.max(x0, x1) + pad))
       const bottom = Math.max(0, Math.ceil(Math.min(y0, y1) - pad))
@@ -157,7 +181,12 @@ export function riverMap(world: Rivers, main: Int32Array) {
           const d = Math.sqrt(a * a + b * b) - r
           // Extend the level beyond the banks so filtered samples cannot
           // interpolate between the channel height and an empty texel.
-          if (d > apron + 2.5) continue
+          if (d > margin) continue
+          if (map) {
+            // Signed distance preserves a sharp edge under magnification.
+            target[k] = Math.max(target[k], Math.round(255 * clamp(.5 - d * .25)))
+            continue
+          }
           // A cut-off bend must never overwrite a flowing channel's grade.
           const score = pool ? (d + r) / (apron + r) : d / apron
           if (score >= nearest[k]) continue
@@ -171,8 +200,8 @@ export function riverMap(world: Rivers, main: Int32Array) {
       }
     }
 
-    for (let reach = 0; reach < reaches.length; reach += 2) {
-      const i = reaches[reach], j = reaches[reach + 1]
+    for (let reach = 0; reach < nearby.length; reach += 2) {
+      const i = nearby[reach], j = nearby[reach + 1]
       if (x[i] * frame[6] + y[i] * frame[7] + z[i] * frame[8] <= visible) continue
       const u = project(i, 0), v = project(i, 3)
       if (Math.abs(u) > bound || Math.abs(v) > bound) continue

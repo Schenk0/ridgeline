@@ -21,7 +21,9 @@ test('a stream crosses the cube seam downhill with both ends outside the detail 
   w.height[j] = 110
   w.flow[i] = w.flow[j] = 400
   const size = 128, map = new Uint8Array(size * size * 4)
-  riverMap(w, w.main)(orientation(Math.PI / 4, 0), 1024, size, map)
+  const draw = riverMap(w, w.main)
+  const frame = orientation(Math.PI / 4, 0)
+  draw(frame, 1024, size, map)
   const level = (k: number) => 64 * map[k + 2] + 0.25 * map[k + 3]
   let upstream = Infinity, south = size, north = 0, widest = 0
   for (let x = 0; x < size; x++) {
@@ -47,6 +49,17 @@ test('a stream crosses the cube seam downhill with both ends outside the detail 
   // The regional reach points due east, but this stream should bend
   // far enough for the centerline to leave the straight channel.
   assert.ok(north - south > widest / 2)
+
+  // After jumping away and back, the flat map's half-distance contour
+  // should still follow the same bank as the flight mesh.
+  const banks = new Uint8Array(size * size)
+  draw(orientation(-1, 0), 1024, size, banks, 0, 'banks')
+  assert.ok(banks.every(value => !value))
+  draw(frame, 1024, size, banks, 0, 'banks')
+  for (const [k, distance] of banks.entries()) {
+    assert.equal(distance >= 128, map[4 * k] >= 128)
+  }
+  assert.ok(banks.some(value => value > 0 && value < 90))
 })
 
 test('only a large slow migrating bend leaves water across the floodplain', () => {
