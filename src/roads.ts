@@ -384,12 +384,12 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
         const track: Point[] = []
         if (!legs.has(k - 1)) previous = undefined
         for (let n = 0; n < leg.length; n++) {
-          const a = leg[Math.max(0, n - 1)],
-            b = leg[Math.min(leg.length - 1, n + 1)]
+          const a = leg[n - 1] ?? leg[n],
+            b = leg[n + 1] ?? legs.get(k + 1)?.[1] ?? leg[n]
           const m = 11 / (Math.hypot(b.x - a.x, b.z - a.z) || 1)
           const next: Point =
             !n && previous ? previous : { x: leg[n].x - (b.z - a.z) * m, z: leg[n].z + (b.x - a.x) * m }
-          if (n) line(track[n - 1], next, true)
+          if (n) line(track[n - 1], next, true, false, leg[n - 1].y, leg[n].y)
           track.push(next)
           previous = next
         }

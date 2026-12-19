@@ -21,6 +21,7 @@ import { planetSample } from './planetTerrain.ts'
 import { civilisation, townRadius } from './civilisation.ts'
 import { clamp, hash, mix, noise, smooth, tau } from './noise.ts'
 import { cell, ground, N, pageIndex, tile, type Page, type World } from './terrain.ts'
+import { infrastructure, type Development } from './infrastructure.ts'
 import { roads, separation, type Point, type Line } from './roads.ts'
 
 const farmRadius = 60
@@ -132,15 +133,7 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
   }
   // Follow each port's adjacent sea cells down to the actual high-resolution
   // shoreline. Offset the wharf to leave the centre of the shipping lane open.
-  const works: (Point & {
-    c: number
-    s: number
-    radius: number
-    mine: boolean
-    quay: number
-    yard: number
-    lots: number[]
-  })[] = []
+  const works: Development[] = []
   const sample = (x: number, z: number) => planetSample(atlas, x, z)
   function site(
     x: number,
@@ -386,6 +379,8 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
       }
     }
   }
+  const sites = infrastructure(atlas, local, fields, works, { nearby, line, paths, verges })
+  works.push(...sites)
   for (const { start, end, key } of verges) {
     if (mapRange || Math.hypot(start.x, start.z) > 52000) continue
     const length = Math.hypot(end.x - start.x, end.z - start.z)
@@ -436,6 +431,7 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
   }
   return {
     works,
+    sites,
     places,
     plans,
     occupies,
@@ -535,6 +531,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   const gardens: number[] = []
   const details: number[] = []
   const houses: number[] = []
+  const spans: number[] = []
   const works = city.works.filter(
     (p) => Math.max(Math.abs(p.x - midX), Math.abs(p.z - midZ)) < span / 2 + p.radius + 280,
   )
@@ -569,7 +566,8 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         const x = l.x + (i + 0.5) * dx, z = l.z + (i + 0.5) * dz
         if (!inside(x, z)) continue
         // Keep a short abutment on each bank and taper it into the dry road.
-        if (!profile(x, z).wet && !profile(x - dx, z - dz).wet && !profile(x + dx, z + dz).wet)
+        const wet = profile(x, z).wet
+        if (!wet && !profile(x - dx, z - dz).wet && !profile(x + dx, z + dz).wet)
           continue
         const start = profile(l.x + i * dx, l.z + i * dz).top
         const end = profile(l.x + (i + 1) * dx, l.z + (i + 1) * dz).top
@@ -585,6 +583,28 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
           (start + end) / 2,
           (l.rail ? 10.5 : 9.5) + angle / Math.PI,
         )
+        // Truss panels follow the deck grade. Leave the low approaches
+        // open and support the main spans on concrete piers.
+        if (l.street === 'local' || !wet) continue
+        const c = l.dx / length, s = l.dz / length, top = (start + end) / 2
+        if (i === Math.floor(count / 2))
+          spans.push(x, z, 1.8, half - 1, c, s, top - 1.25, 12.5)
+        if (!profile(x - 2 * dx, z - 2 * dz).wet && !profile(x + 2 * dx, z + 2 * dz).wet) continue
+        const rise = l.rail ? 7 : 9
+        spans.push(x, z, 0.38, half, c, s, top + rise, 11.5)
+        for (const side of [-1, 1]) {
+          const u = x - s * (half - 0.4) * side, v = z + c * (half - 0.4) * side
+          function beam(shift: number, along: number, h: number, slope: number) {
+            const style = 11.5 + Math.atan(slope) / Math.PI
+            spans.push(u + c * shift, v + s * shift, along + 0.25, 0.38, c, s, h, style)
+          }
+          const slope = (end - start) / run
+          beam(0, run / 2, top + rise, slope)
+          for (const sign of [-1, 1]) {
+            const shift = (sign * run) / 4
+            beam(shift, run / 4, top + rise / 2 + slope * shift, slope - (sign * 2 * rise) / run)
+          }
+        }
       }
     }
     const x0 = Math.max(0, Math.ceil((Math.min(l.x, l.x + l.dx) - west - 54) / cell))
@@ -648,6 +668,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
     return reserved(airport, x, z) || works.some((site) => occupies(site, x, z)) || onPromenade(fronts, x, z)
   }
   // Decks stay first so freight can stop searching at the first building.
+  houses.push(...spans)
   for (const p of works) {
     if (p.quay) {
       for (let v = 12 - p.quay; v < p.quay; v += 12) {
@@ -665,7 +686,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         : undefined
     for (let k = 0; k < p.lots.length; k += stride) {
       const l = p.lots
-      if (l[k + 7] < 5) pad(l[k], l[k + 1], l[k + 2], l[k + 3], l[k + 4], l[k + 5], l[k + 7], fixed)
+      if (l[k + 7] < 5) pad(l[k], l[k + 1], l[k + 2], l[k + 3], l[k + 4], l[k + 5], l[k + 7], p.level ?? fixed)
       if (inside(l[k], l[k + 1])) houses.push(...l.slice(k, k + stride))
     }
   }
@@ -895,9 +916,13 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       const untouched = w.h[k]
       const clearance = untouched - w.water[k]
       const protectedSite = reserved(airport, x, z)
-      let waterfront = false
+      let developed = false, crop = 1
       for (const b of works) {
         const d2 = (b.x - x) ** 2 + (b.z - z) ** 2
+        // Taper crops before the nearest-sampled site coordinates replace
+        // the farm grid. The filtered land-use mask spans a 24 m cell.
+        if (b.kind && d2 < (b.radius + 75) ** 2)
+          crop = Math.min(crop, smooth(b.radius + 24, b.radius + 75, Math.sqrt(d2)))
         if (d2 < (b.radius + 16) ** 2) {
           if (b.quay) {
             if (protectedSite || w.water[k] > 0) continue
@@ -914,7 +939,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
               layout[t] = u
               layout[t + 1] = v
               layout[t + 2] = Math.atan2(b.s, b.c) - 16
-              waterfront = true
+              developed = true
             }
             continue
           }
@@ -922,18 +947,37 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
           // The high two bytes locate a farmyard relative to this sample.
           if (b.radius === farmRadius && layout[t + 3] >= 0)
             layout[t + 3] += ((Math.round(b.x) - x + 128) << 8) | ((Math.round(b.z) - z + 128) << 16)
+          if (!b.kind && !b.mine) continue
+          const u = (x - b.x) * b.c + (z - b.z) * b.s
+          const v = (z - b.z) * b.c - (x - b.x) * b.s
+          if (b.kind) {
+            if (protectedSite) continue
+            // Negative angle bands distinguish site materials from port pavement
+            // and farm plots while retaining the rotation for ground markings.
+            const base = b.kind === 'base'
+            const edge = b.mine
+              ? Math.sqrt(d2) - 253
+              : Math.max(Math.abs(u) - (base ? 120 : 83), Math.abs(v) - (base ? 105 : 49))
+            const weight = 1 - smooth(0, b.mine ? 58 : 34, edge)
+            w.h[k] = mix(untouched, b.level, weight)
+            w.climate[t + 3] *= 1 - weight
+            if (weight > 0) {
+              layout[t] = u
+              layout[t + 1] = v
+              layout[t + 2] = Math.atan2(b.s, b.c) - (base ? 32 : b.mine ? 48 : 64)
+              developed = true
+            }
+          }
           if (b.mine) {
-            const u = (x - b.x) * b.c + (z - b.z) * b.s
-            const v = (z - b.z) * b.c - (x - b.x) * b.s
-            const dist = Math.hypot(u * 1.21, v) * (1 + 0.21 * noise(u, v, 82, seed))
+            const dist = Math.hypot((u - (b.kind ? 35 : 0)) * 1.21, v) * (1 + 0.21 * noise(u, v, 82, seed))
             const pit = clamp(1 - dist / b.radius)
             landUse[t + 3] = 255 * pit
-            w.h[k] -=
-              smooth(0.41, 0.95, pit) * clamp(w.h[k] - datum[(j + halo) * width + i + halo] - 3, 0, 45)
+            const depth = b.kind ? Math.floor(smooth(0.26, 0.9, pit) * 6) / 6 : smooth(0.41, 0.95, pit)
+            w.h[k] -= depth * clamp(w.h[k] - datum[(j + halo) * width + i + halo] - 3, 0, b.kind ? 78 : 45)
           }
         }
       }
-      if (waterfront) continue
+      if (developed) continue
       if (bank[n] && !protectedSite) {
         maps.suitability[k] = 0
         if (clearance > 0) {
@@ -978,7 +1022,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         cultivation(p, u, v, w.climate[t + 1] / 255, w.climate[t] / 255) *
         (1 - smooth(0.045, 0.15, slope)) *
         smooth(20, 92, margin)
-      landUse[t + 1] = 255 * (block ? 0 : farm)
+      landUse[t + 1] = 255 * (block ? 0 : farm * crop)
       landUse[t + 2] = 255 * urban
       if (urban > 0.2 || farm > 0.38) maps.suitability[k] = 0
     }
@@ -1032,8 +1076,10 @@ export function hitsHouse(w: World, x: number, z: number, y: number) {
         if (u > blocks[n + 2] || v > blocks[n + 3]) continue
         const style = blocks[n + 7]
         if (style >= 9) {
-          const top = style < 11 ? deckTop(blocks[n + 6], style, along) : blocks[n + 6]
-          if (y >= top - (style === 11 ? 7 : 1.4) && y <= top) return true
+          const beam = style > 11 && style < 12
+          const top = style < 11 || beam ? deckTop(blocks[n + 6], style, along) : blocks[n + 6]
+          const depth = style === 11 ? 7 : style === 12.5 ? 100 : beam ? 0.85 : 1.4
+          if (y >= top - depth && y <= top) return true
           continue
         }
         const top = style < 4

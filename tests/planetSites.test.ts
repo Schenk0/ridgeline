@@ -12,6 +12,8 @@ import { contact, generatePlanet, rock } from '../src/geology.ts'
 import { iceCover } from '../src/ice.ts'
 import { ice, lake, landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
 import { planetSample } from '../src/planetTerrain.ts'
+import { schedule } from '../src/freight.ts'
+import { hash } from '../src/noise.ts'
 import { alignment } from '../src/roads.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
@@ -237,6 +239,40 @@ test('road surveys go around a steep hill while keeping both junctions fixed', (
   assert.ok(Math.max(...route.map(p => p.y)) < 60)
 })
 
+test('Laziman freight keeps physical wagon spacing through the short approach to Milamir', () => {
+  const { towns, routes } = civilisation(world)
+  const { grid } = world
+  const route = routes.find(r => towns[r.from].name === 'Laziman' && towns[r.to].name === 'Milamir')!
+  const i = route.path[0], j = route.path.at(-1)!
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const atlas = { planet: world, frame }
+  const { plan } = mapChart(atlas)
+  const track = schedule(atlas, plan).filter(l => l.key === hash(i, j, world.seed))
+  assert.ok(track.length && track.at(-1)!.length < 150)
+  let distance = 0
+  for (const l of track) {
+    assert.equal(l.start, distance)
+    distance += l.length
+    assert.ok(Math.abs(l.end - distance) < 1e-6)
+  }
+})
+
+test('Laziman has a connected depot and an outlying pit on its own mineral seam', () => {
+  const { towns, mineral } = civilisation(world)
+  const { grid } = world
+  const town = towns.find(t => t.name === 'Laziman')!
+  const i = town.cell
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const { plan } = mapChart({ planet: world, frame })
+  const mine = plan.sites.find(p => p.kind === 'mine' && p.town === i)!
+  assert.ok(Math.hypot(mine.x, mine.z) > 2500)
+  assert.equal(mineral[cellAt(grid.size, ...direction(frame, mine.x, mine.z))], town.mine)
+  assert.ok(plan.nearby(mine.x, mine.z, mine.radius).some(l => !l.rail && !l.track))
+  const depot = plan.sites.find(p => p.kind === 'depot' && p.town === i)!
+  const yard = plan.nearby(depot.x, depot.z, 65)
+  assert.ok(yard.some(l => l.rail) && yard.some(l => !l.rail))
+})
+
 test('Meha receives its land routes at separate street junctions and keeps the quay drive local', () => {
   const { grid, seed } = world
   const i = civilisation(world).towns.find(t => t.name === 'Meha')!.cell
@@ -326,6 +362,11 @@ test('a steep bridge keeps a continuous deck across terrain pages', () => {
     { x: edge - 48, z, dx: 96, dz: 0, y: 888, dy: 24, rail: false, track: false },
   ]
   for (const x of [1, 0]) generatePage(w, { x, z: 0 })
+  // A crossbeam sits on the seam. The side chord climbs with the deck.
+  assert.ok(hitsHouse(w, edge, z, 902.5 + 8.6))
+  assert.ok(!hitsHouse(w, edge, z, 902.5 + 7))
+  assert.ok(hitsHouse(w, edge + 4, z + 5.1, 903.5 + 8.6))
+  assert.ok(!hitsHouse(w, edge + 4, z, 903.5 + 8.6))
   for (let x = edge - 47; x <= edge + 47; x++) {
     const top = 902.5 + (x - edge) / 4
     const actual = deckHeight(w, x, z)
