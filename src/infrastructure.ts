@@ -1,6 +1,6 @@
 import type { Airport } from './airports.ts'
 import { direction, type Atlas } from './chart.ts'
-import { civilisation, type Town } from './civilisation.ts'
+import { basePower, civilisation, type Town } from './civilisation.ts'
 import { planetSample } from './planetTerrain.ts'
 import type { Point, roads } from './roads.ts'
 import { cellAt } from './sphere.ts'
@@ -21,8 +21,19 @@ type Site = Works & {
   kind: 'mine' | 'base' | 'depot'
   town: number
   level: number
+  base?: Base
 }
 export type Development = Site | (Works & { kind?: undefined; level?: undefined })
+
+// The same half-extents bound the survey, building rows and graded yard.
+// Each ground plan has its own angle band in developLand.
+export const bases = [
+  { u: 80, v: 60, band: 80 },
+  { u: 135, v: 100, band: 96 },
+  { u: 190, v: 140, band: 112 },
+] as const
+type Base = (typeof bases)[number]
+const [outpost, garrison, headquarters] = bases
 
 export const siteNames = { mine: 'Open pit', base: 'Military base', depot: 'Rail depot' }
 
@@ -34,7 +45,7 @@ export function infrastructure(
   { nearby, line, verges, paths }: Corridors,
 ) {
   const { planet, frame } = atlas
-  const { mineral, grade, owner, towns } = civilisation(planet)
+  const { mineral, grade, owner, towns, countries } = civilisation(planet)
   const sites: Site[] = []
   function clear(x: number, z: number, r: number) {
     return (
@@ -65,9 +76,10 @@ export function infrastructure(
     s: number,
     radius: number,
     level: number,
+    base?: Base,
   ) {
     const lots: number[] = []
-    sites.push({ kind, town, x, z, c, s, radius, level, lots, mine: kind === 'mine', quay: 0, yard: 0 })
+    sites.push({ kind, town, x, z, c, s, radius, level, base, lots, mine: kind === 'mine', quay: 0, yard: 0 })
     return (u: number, v: number, a: number, b: number, h: number, style: number) =>
       lots.push(x + c * u - s * v, z + s * u + c * v, a, b, c, s, h, style)
   }
@@ -79,7 +91,11 @@ export function infrastructure(
     if (!town.traffic) continue
     for (const mine of [true, false]) {
       if (!(mine ? town.mine : town.fort || town.capital)) continue
-      const radius = mine ? 315 : 200
+      if (!mine && fields.some((a) => a.military && a.town === town.cell)) continue
+      const power = basePower(countries[town.country], town.cell, planet.seed)
+      const base = power < 2 ? outpost : power < 3.5 ? garrison : headquarters
+      // Allow the 34 m grade transition and the filtered edge of the yard.
+      const radius = mine ? 315 : Math.ceil(Math.hypot(base.u, base.v)) + 42
       let best = -Infinity,
         choice
       for (const { start, end, key } of verges) {
@@ -96,7 +112,7 @@ export function infrastructure(
         const i = cellAt(planet.grid.size, ...direction(frame, x, z))
         if (owner[i] !== town.country || (mine && mineral[i] !== town.mine)) continue
         if (!clear(x, z, radius) || nearby(x, z, radius + 45).length) continue
-        const land = survey(x, z, c, s, radius * 0.78, radius * 0.78)
+        const land = survey(x, z, c, s, mine ? radius * 0.78 : base.u, mine ? radius * 0.78 : base.v)
         if (!land || land.rise > (mine ? 65 : 12)) continue
         const score = (mine ? 90 * grade[i] : land.level * 0.04) - land.rise + Math.sqrt(d2) / 500
         if (score <= best) continue
@@ -107,8 +123,8 @@ export function infrastructure(
       }
       if (!choice) continue
       const { start, x, z, c, s, level } = choice
-      const lot = build(mine ? 'mine' : 'base', town.cell, x, z, c, s, radius, level)
-      const gate = mine ? -225 : -100
+      const lot = build(mine ? 'mine' : 'base', town.cell, x, z, c, s, radius, level, mine ? undefined : base)
+      const gate = mine ? -225 : 10 - base.u
       line(start, { x: x + c * gate, z: z + s * gate }, false, false, start.y, level)
       if (mine) {
         // Crushing plant, ore bins and two winding towers on the near rim.
@@ -119,13 +135,25 @@ export function infrastructure(
         }
         for (let j = -4; j <= 4; j++) if (j) lot(-260, j * 29, 10, 10, 6, 4.26)
       } else {
+        const { u, v } = base
         for (const side of [-1, 1]) {
-          for (const v of [-103, 103]) lot(119 * side, v, 5, 5, 22, 4.84)
-          for (let j = -2; j <= 2; j++) lot(39 * j, side * 76, 15, 9, 9, 4.82)
-          lot(64, side * 27, 17, 13, 14, 4.81)
-          lot(-89, side * 27, 8, 7, 6, 4.82)
+          // Sentries overlook the perimeter road, leaving the gate clear.
+          for (const end of [-1, 1]) lot((u - 5) * end, (v - 5) * side, 5, 5, 19, 4.84)
+          if (base === outpost) {
+            lot(-25, side * 29, 21, 8, 7, 4.82)
+          } else {
+            for (let j = -2; j <= 2; j++) lot(39 * j, side * (v - 28), 15, 9, 9, 4.82)
+            lot(-u + 30, side * 26, 8, 7, 6, 4.82)
+            lot(u - 56, side * 26, 19, 13, 14, 4.81)
+          }
+          if (base === headquarters) {
+            // Workshops face a second service lane alongside the barracks.
+            for (let j = -2; j <= 2; j++) lot(52 * j, side * 72, 22, 14, 12, 4.81)
+            for (const end of [-1, 1]) lot(153 * end, side * 105, 14, 15, 18, 4.83)
+          }
         }
-        lot(101, 0, 4, 4, 54, 4.75)
+        lot(u - 38, 0, 4, 4, base === outpost ? 32 : 54, 4.75)
+        if (base === outpost) lot(26, 23, 12, 10, 11, 4.83)
       }
     }
   }

@@ -39,6 +39,12 @@ export type Country = {
   imports: number
   industry: number
 }
+// Industrial centres can support a larger garrison. Vary the allocation
+// between frontier towns even when they share the same national budget.
+export function basePower(country: Country, cell: number, seed: number) {
+  return Math.log2(1 + country.population / 90000 + country.industry / 80) + 1.6 * hash(cell, 17, seed) / 2 ** 32
+}
+
 export type Route = {
   from: number // town indices
   to: number

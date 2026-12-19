@@ -1,10 +1,11 @@
 import { airportName, sectorSize, type Airport } from './airports.ts'
 import { convergence, direction, frameAt, project, type Atlas } from './chart.ts'
-import { civilisation } from './civilisation.ts'
+import { basePower, civilisation, type Town } from './civilisation.ts'
 import type { Start } from './flight.ts'
 import { rock, type Planet, type Vector } from './geology.ts'
 import { skyline } from './landmarks.ts'
 import { hash, random, tau } from './noise.ts'
+import { planetSample } from './planetTerrain.ts'
 import { channelProjection, mainTributaries } from './riverSurface.ts'
 import { cellAt, reachLength } from './sphere.ts'
 
@@ -25,7 +26,7 @@ export function airfields(planet: Planet) {
   const cached = fields.get(planet)
   if (cached) return cached
   const { grid, height, lakeDepth, flow, seed, relief, bedrock } = planet
-  const { towns, owner, routes } = civilisation(planet)
+  const { towns, owner, routes, countries } = civilisation(planet)
   // Avoid running an existing freight corridor or a town through the apron.
   const occupied = new Uint8Array(height.length)
   for (const t of towns) occupied[t.cell] = 1
@@ -45,7 +46,7 @@ export function airfields(planet: Planet) {
     height[i] < 15 || lakeDepth[i] || flow[i] >= Math.max(28, 6 * grid.area[i]) ||
     bedrock[i] === rock.limestone || bedrock[i] === rock.volcanic
 
-  function survey(i: number, halfLength: number, hub: boolean, town?: number) {
+  function survey(i: number, halfLength: number, hub: boolean, town?: number, military = false) {
     if (served(i, 11)) return false
     const unit = center(planet, i)
     const y = Math.round(height[i])
@@ -54,7 +55,7 @@ export function airfields(planet: Planet) {
     // Start near the prevailing east-west winds. Turn along the local
     // terrain if the preferred axis would cut a hillside or cross water.
     const preferred = Math.PI / 2 + Math.PI * Math.round(rng()) + (rng() - 0.5) * 1.2
-    for (const turn of [0, 0.64, -0.64, Math.PI / 2]) {
+    headings: for (const turn of [0, 0.64, -0.64, Math.PI / 2]) {
       const trueHeading = (preferred + turn) % tau
       const frame = frameAt(unit, trueHeading)
       function clear(across: number) {
@@ -72,12 +73,32 @@ export function airfields(planet: Planet) {
         return true
       }
       if (!clear(0)) continue
+      if (military) {
+        // Check both shoulders, the hangar line and the glide paths on
+        // the local terrain before committing to a long, level platform.
+        const atlas = { planet, frame }
+        function dry(across: number, length: number) {
+          for (let d = -length; d <= length; d += 48) {
+            const { h, water } = planetSample(atlas, across, d)
+            if (h < water + 6 || Math.abs(h - y) > 26) return false
+          }
+          return true
+        }
+        if (!dry(-55, halfLength + 96) || !dry(0, halfLength + 96) || !dry(55, halfLength + 96) || !dry(215, 192)) continue
+        for (const sign of [-1, 1]) {
+          for (let d = 360; d <= 2200; d += 120) {
+            const { h, water } = planetSample(atlas, 0, sign * (halfLength + d))
+            if (Math.max(h, water) > y + 0.045 * d - 10) continue headings
+          }
+        }
+      }
       const parallel = hub && clear(420) ? 420 : undefined
-      while (names.has(airportName(code))) code++
-      const name = airportName(code)
+      const prefix = military ? 'AFB ' : ''
+      while (names.has(prefix + airportName(code))) code++
+      const name = prefix + airportName(code)
       names.add(name)
       const halfWidth = halfLength >= 1100 ? 25 : halfLength >= 800 ? 22 : 17
-      result.push({ unit, y, trueHeading, halfLength, halfWidth, code, name, town, parallel })
+      result.push({ unit, y, trueHeading, halfLength, halfWidth, code, name, town, parallel, military })
       pads.push(i)
       return true
     }
@@ -96,12 +117,8 @@ export function airfields(planet: Planet) {
   // Large cities invest first. Follow connected dry land, staying inside
   // the country, and look for a flat site outside the urban core.
   const visited = new Uint8Array(height.length)
-  for (const { town, weight } of demand) {
+  function candidatesFor(town: Town, halfLength: number, military = false) {
     const source = town.cell
-    if (served(source, weight < 6000 ? 20 : 11)) continue
-    const hub = weight >= 60000
-    // Reserve at least one long runway for the fastest aircraft.
-    const halfLength = hub ? 1400 : weight >= 24000 || !result.length ? 1200 : weight >= 6000 ? 900 : 600
     const outskirts = 1.7 + Math.min(4, Math.sqrt(town.population) / 100)
     const queue = [source]
     visited[source] = 1
@@ -111,7 +128,7 @@ export function airfields(planet: Planet) {
         const i = grid.neighbors[8 * cell + k]
         if (visited[i] || height[i] <= 0 || lakeDepth[i] || owner[i] !== town.country) continue
         const km = reachLength(grid, source, i)
-        if (km > outskirts + (halfLength >= 1100 ? 14 : 6)) continue
+        if (km > outskirts + (military ? 26 : halfLength >= 1100 ? 14 : 6)) continue
         visited[i] = 1
         queue.push(i)
         if (km >= outskirts && buildable(i)) candidates.push({ i, cost: km + relief[i] * 0.04 })
@@ -119,7 +136,26 @@ export function airfields(planet: Planet) {
     }
     for (const i of queue) visited[i] = 0
     candidates.sort((a, b) => a.cost - b.cost)
+    return candidates
+  }
+  for (const { town, weight } of demand) {
+    const source = town.cell
+    if (served(source, weight < 6000 ? 20 : 11)) continue
+    const hub = weight >= 60000
+    // Reserve at least one long runway for the fastest aircraft.
+    const halfLength = hub ? 1400 : weight >= 24000 || !result.length ? 1200 : weight >= 6000 ? 900 : 600
+    const candidates = candidatesFor(town, halfLength)
     for (const { i } of candidates) if (survey(i, halfLength, hub, source)) break
+  }
+  // Civilian demand gets first choice. A constrained military site
+  // falls back to a roadside garrison, never a short or shared strip.
+  for (const town of towns) {
+    if (!town.traffic || !(town.capital || town.fort)) continue
+    const power = basePower(countries[town.country], town.cell, seed)
+    if (power < 3.9) continue
+    const halfLength = power >= 5 ? 1400 : 1200
+    for (const { i } of candidatesFor(town, halfLength, true))
+      if (survey(i, halfLength, false, town.cell, true)) break
   }
   // Even an unsettled or very coarse test planet needs a safe flight start.
   if (!result.length) {
@@ -227,7 +263,7 @@ export function startingFrame(planet: Planet, start: Start) {
     // gentle climb. The approach clearance checks still apply to every site.
     let site = airfields(planet)[0], best = -Infinity
     for (const field of airfields(planet)) {
-      if (field.halfLength < 1000) continue
+      if (field.military || field.halfLength < 1000) continue
       const frame = frameAt(field.unit, field.trueHeading)
       let score = skyline(planet, frame, field.y)
       for (let d = 3000; d <= 9000; d += 1500) {

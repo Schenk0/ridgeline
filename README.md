@@ -63,7 +63,13 @@ The truss bridge at **3.950° N, 170.962° E** carries an avenue across the inle
 
 Fly east from Laziman to the **Open pit** at **5.487° N, 173.749° E**. The coal seam continues outside town. The [site planner](src/infrastructure.ts) looks for the same mineral in the same country, with a dry approach from a regional road. These pits represent existing production in the trade ledger.
 
-Southwest of Himeles, look for the **Military base** at **2.835° N, 169.353° E**. Capitals and historic border forts can support a road-served base on gentle terrain. The marked helicopter pad is a visual landmark. The base has no runway or takeoff option.
+## Fly from a military base
+
+Look for **AFB** on the map. On seed **458**, center **AFB NE27** at **32.297° N, 153.007° W** and choose **Take off** or **Set waypoint**. Its 2,800 m runway can handle all three jets.
+
+![Hangars, tower and taxiway at AFB NE27](docs/air-base.jpg)
+
+Capitals and frontier forts can support a [small outpost](docs/outpost.jpg), a garrison or a [large headquarters](docs/headquarters.jpg). More populous and industrial countries can build larger bases. An air base also needs room for a level runway and clear approaches after civilian airports have claimed their sites. The marked helicopter pads at ground bases are landmarks only.
 
 ## Inspect the boats
 

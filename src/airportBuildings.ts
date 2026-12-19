@@ -10,6 +10,16 @@ const gates = [-100, -50, 0, 50, 100]
 // buildings behind the apron. The collision probes use the same floor plan.
 function layout(site: Airport) {
   const rand = random(site.code ^ 0x1435)
+  if (site.military) {
+    const trim = 0x515e3c
+    const hangars = site.halfLength > 1200 ? [-126, -50, 50, 126] : [-103, 103]
+    return [
+      ...hangars.map(z => ({ x: 158, z, depth: 48, width: 68, height: 15, cab: 0, admin: false, trim })),
+      { x: 169, z: 0, depth: 28, width: 24, height: 8, cab: 25, admin: true, trim },
+      ...[-1, 1].flatMap(side => [43, 91, 139].map(d =>
+        ({ x: 214, z: side * d, depth: 14, width: 39, height: 7, cab: 0, admin: true, trim }))),
+    ]
+  }
   const bays = 3 + Number(site.halfLength > 740) + Number(rand() > 0.53) + Number(site.halfLength > 1080)
   const office = Math.floor(bays / 2)
   const tower = site.halfLength > 920 || rand() < 0.21
@@ -101,7 +111,7 @@ function build(site: Airport) {
       quad([x, 0, edge], [back, 0, edge], [back, h, edge], [x, h, edge], 0x162137, edge === l ? -3 : -4)
     }
 
-    box(x, -0.3, z, depth, h + 0.3, width, 0xc3c2b9)
+    box(x, -0.3, z, depth, h + 0.3, width, site.military ? 0x969581 : 0xc3c2b9)
     if (admin) {
       box(x - 0.2, 1, z, depth + 0.4, 3.3, width + 0.4, 0x314955, 2)
       box(x - 1, h - 0.7, z, depth + 2, 0.95, width + 2, trim)

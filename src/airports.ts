@@ -13,6 +13,7 @@ export type Airport = {
   code: number
   name: string
   town?: number // cell of the settlement served
+  military?: boolean
   parallel?: number // second runway, metres to the right of the primary
 }
 

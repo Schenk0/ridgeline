@@ -979,17 +979,17 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
             if (protectedSite) continue
             // Negative angle bands distinguish site materials from port pavement
             // and farm plots while retaining the rotation for ground markings.
-            const base = b.kind === 'base'
+            const base = b.base
             const edge = b.mine
               ? Math.sqrt(d2) - 253
-              : Math.max(Math.abs(u) - (base ? 120 : 83), Math.abs(v) - (base ? 105 : 49))
+              : Math.max(Math.abs(u) - (base?.u ?? 83), Math.abs(v) - (base?.v ?? 49))
             const weight = 1 - smooth(0, b.mine ? 58 : 34, edge)
             w.h[k] = mix(untouched, b.level, weight)
             w.climate[t + 3] *= 1 - weight
             if (weight > 0) {
               layout[t] = u
               layout[t + 1] = v
-              layout[t + 2] = Math.atan2(b.s, b.c) - (base ? 32 : b.mine ? 48 : 64)
+              layout[t + 2] = Math.atan2(b.s, b.c) - (base?.band ?? (b.mine ? 48 : 64))
               developed = true
             }
           }

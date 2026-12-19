@@ -2,13 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { approachStart, fieldMargin, gradeSite, localPoint, runwayPair } from '../src/airports.ts'
 import { hitsBuilding } from '../src/airportBuildings.ts'
-import { civilisation, generations, industry } from '../src/civilisation.ts'
+import { basePower, civilisation, generations, industry } from '../src/civilisation.ts'
 import { countries, migration, readSociety } from '../src/societyMap.ts'
 import { deckHeight, hitsHouse, stride } from '../src/districts.ts'
 import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
 import { departure, Flight, input } from '../src/flight.ts'
 import { plant } from '../src/forest.ts'
-import { contact, generatePlanet, rock } from '../src/geology.ts'
+import { contact, generatePlanet, rock, type Planet } from '../src/geology.ts'
 import { iceCover } from '../src/ice.ts'
 import { ice, lake, landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
 import { planetSample } from '../src/planetTerrain.ts'
@@ -19,7 +19,7 @@ import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { mapChart } from '../src/surfaceMap.ts'
 import { cellAt, sphere } from '../src/sphere.ts'
-import { cell, N, createWorld, frozenWater, generatePage, ground, pageIndex, pages, sample, tile } from '../src/terrain.ts'
+import { cell, N, createWorld, frozenWater, generatePage, ground, pageIndex, pages, sample, tile, wrap } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
 
@@ -181,8 +181,7 @@ test('the valley departure points along a connected downstream course', () => {
   }
 })
 
-test('all aircraft can take off and land on the graded planetary runway', () => {
-  const frame = startingFrame(planet, 'runway')
+function checkRunway(planet: Planet, frame: number[]) {
   const world = createWorld(planet.seed, 220000, { planet, frame })
   // Load just the runway and approaches, with the usual trees and erosion.
   for (let z = -2; z < 2; z++) {
@@ -207,6 +206,44 @@ test('all aircraft can take off and land on the graded planetary runway', () => 
     const { across, aft } = localPoint(site, approach.x, approach.z)
     assert.ok(Math.abs(across) < site.halfWidth && Math.abs(aft) < site.halfLength)
   }
+  return { world, site }
+}
+
+test('all aircraft can take off and land on the graded planetary runway', () => {
+  checkRunway(planet, startingFrame(planet, 'runway'))
+})
+
+test('air bases have a clear jet runway, working approaches and a separate hangar apron', () => {
+  const fields = airfields(world).filter(f => f.military)
+  assert.ok(fields.length)
+  const field = fields.reduce((a, b) => a.halfLength <= b.halfLength ? a : b)
+  const { world: w, site } = checkRunway(world, frameAt(field.unit, field.trueHeading))
+  assert.equal(site.name, field.name)
+  assert.ok(site.halfLength >= 1200 && site.halfWidth >= 25)
+  assert.ok(hitsBuilding(site, 180, 110, 4))
+  assert.ok(!w.districts!.sites.some(b => b.base && b.town === field.town))
+  for (const patch of w.forest) {
+    if (!patch) continue
+    for (let k = 0; k < patch.length; k += 4) {
+      const { across, aft } = localPoint(site, wrap(patch[k]), wrap(patch[k + 1]))
+      assert.ok(fieldMargin(site, across, aft) >= 0)
+    }
+  }
+  for (const lots of w.districts!.blocks) {
+    if (!lots) continue
+    for (let k = 0; k < lots.length; k += stride) {
+      const { across, aft } = localPoint(site, lots[k], lots[k + 1])
+      assert.ok(fieldMargin(site, across, aft) >= Math.hypot(lots[k + 2], lots[k + 3]))
+    }
+  }
+})
+
+test('national population and industry increase the budget for a post, with local variation', () => {
+  const country = civilisation(world).countries[0]
+  const score = basePower(country, 42, world.seed)
+  assert.ok(basePower({ ...country, population: country.population * 2 }, 42, world.seed) > score)
+  assert.ok(basePower({ ...country, industry: country.industry + 100 }, 42, world.seed) > score)
+  assert.notEqual(basePower(country, 43, world.seed), score)
 })
 
 test('modern surveys complete the map without backdating remote claims or founding towns', () => {

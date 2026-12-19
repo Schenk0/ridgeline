@@ -1,5 +1,6 @@
 import { atmosphere, celestial, clouds, lighting, weather } from './sky.ts'
 import { latitudeGLSL } from './climate.ts'
+import { bases } from './infrastructure.ts'
 import { lifetime, samples } from './trails.ts'
 import { radiusM } from './chart.ts'
 import { iceShading } from './ice.ts'
@@ -671,15 +672,22 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
     float angle=plot.z+16.*floor(-plot.z/16.+.5),a=cos(angle),b=sin(angle);
     vec2 p=plot.xy+mat2(a,-b,b,a)*offset;
     vec2 q=abs(p);
-    if(plot.z> -40.){
-      float rim=max(q.x-120.,q.y-105.);
+    if(plot.z< -72.){
+      int plan=int(round(-plot.z/16.))-5;
+      vec2 extent=vec2[](${bases.map(({u,v}) => `vec2(${u}.,${v}.)`).join(',')})[plan];
+      float rim=max(q.x-extent.x,q.y-extent.y);
       vec3 yard=vec3(.38,.424,.29);
-      if(min(abs(rim+9.),min(q.y,abs(q.y-51.)))<5.)yard=vec3(.247,.255,.24);
-      vec2 pad=abs(p+vec2(23.,0.));
-      float r=length(pad);
-      if(r<37.)yard=vec3(.45,.46,.441);
-      if(abs(r-30.)<1.5 || pad.y<14. && (abs(pad.x-8.)<2. || pad.x<8.&&pad.y<2.))
-        yard=vec3(1.,.88,.5);
+      float lane=min(abs(rim+10.),q.y);
+      if(plan>0)lane=min(lane,abs(q.y-48.));
+      if(plan==2)lane=min(lane,abs(q.y-94.));
+      if(lane<5.)yard=vec3(.247,.255,.24);
+      if(plan>0){
+        vec2 pad=abs(vec2(plan==2?q.x-48.:p.x+23.,p.y));
+        float r=length(pad);
+        if(r<37.)yard=vec3(.45,.46,.441);
+        if(abs(r-30.)<1.5 || pad.y<14. && (abs(pad.x-8.)<2. || pad.x<8.&&pad.y<2.))
+          yard=vec3(1.,.88,.5);
+      }
       c=mix(c,light*yard*(1.+fleck*.32),1.-smoothstep(0.,8.,rim));
     }else if(plot.z< -56.){
       float rim=max(q.x-82.,q.y-45.);
