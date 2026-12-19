@@ -563,6 +563,19 @@ test('a gorge survey spans the dry cliffs and leaves shallow crossings at grade'
   assert.ok(low.every(p => p.span === undefined))
 })
 
+test('a hillside landing stays within road grade after smoothing', () => {
+  const route = alignment({ x: 0, z: 0 }, { x: 3100, z: 0 }, x => {
+    const d = Math.abs(x - 1550)
+    return { h: Math.min(170, 64 + Math.max(0, d - 60) * 0.55) + Math.max(0, d - 310) * 0.1, water: 65 }
+  })
+  for (const step of [-1, 1]) {
+    const i = route.findIndex(p => p.span === (step === -1 ? 0 : 1))
+    assert.ok(i > 0)
+    const a = route[i], b = route[i + step]
+    assert.ok(Math.abs(a.y - b.y) <= 0.075 * Math.hypot(a.x - b.x, a.z - b.z) + 1e-6)
+  }
+})
+
 test('suspended panels meet across a page seam and leave flight clearance between the towers', () => {
   const w = createWorld(planet.seed, 0, { planet, frame: frameAt([0, 0, 1]) })
   const edge = tile * cell, z = edge / 2

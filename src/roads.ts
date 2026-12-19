@@ -5,7 +5,7 @@ import { direction, frameAt, project, radiusM, type Atlas } from './chart.ts'
 import { civilisation, type Route } from './civilisation.ts'
 import { spanGorges, type Station } from './gorges.ts'
 import { frontier } from './migration.ts'
-import { hash, mix } from './noise.ts'
+import { clamp, hash, mix } from './noise.ts'
 import { planetSample, riverChannels } from './planetTerrain.ts'
 
 export type Point = { x: number; z: number }
@@ -154,7 +154,8 @@ function* traceAlignment(
       stations.push({ x, z, y: Math.max(h, water + 1) })
     }
   }
-  yield* spanGorges(stations, sample, rail)
+  const landingGrade = rail ? 0.045 : 0.075
+  yield* spanGorges(stations, sample, landingGrade)
   // Diffuse short rises and dips into longer grades. Both ends are shared
   // with other roads and must stay at the surveyed junction elevation.
   const profile = stations.map((p) => p.y)
@@ -167,6 +168,12 @@ function* traceAlignment(
       const left = Math.hypot(b.x - a.x, b.z - a.z),
         right = Math.hypot(d.x - b.x, d.z - b.z)
       profile[i] = mix(b.y, mix(a.y, d.y, left / (left + right)), 0.55)
+      // Diffusion can pull a landing back down towards the valley.
+      if (a.span !== undefined || d.span !== undefined) {
+        const anchor = a.span !== undefined ? a : d
+        const rise = landingGrade * (anchor === a ? left : right)
+        profile[i] = clamp(profile[i], anchor.y - rise, anchor.y + rise)
+      }
     }
     for (let i = 1; i < stations.length - 1; i++) stations[i].y = profile[i]
   }

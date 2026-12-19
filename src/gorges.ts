@@ -8,13 +8,12 @@ const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.z - a.z)
 
 // Find the rims on the raw profile, before grade smoothing hides the drop.
 // A water-only survey would leave the approaches climbing the cliff faces.
-export function* spanGorges(points: Station[], sample: Survey, rail: boolean) {
-  const grade = rail ? 0.045 : 0.075
+export function* spanGorges(points: Station[], sample: Survey, grade: number) {
   let first = 4
   for (let low = 4; low < points.length - 4; low++) {
     const floor = points[low].y
     if (floor > points[low - 1].y || floor >= points[low + 1].y) continue
-    let best = 0, left = 0, right = 0
+    let best = 0, left = 0, right = 0, lift = 0
     // Keep the four stations used to ease joins between surveys on land.
     for (let i = low - 1; i >= Math.max(first, low - 14); i--) {
       const a = points[i]
@@ -29,17 +28,23 @@ export function* spanGorges(points: Station[], sample: Survey, rail: boolean) {
         if (score <= best) continue
         // Both approaches must be able to reach their abutment without
         // a hairpin or a sharp climb. Allow a short cut or fill at each end.
-        function approach(p: Station, end: Station, other: Station) {
-          const d = distance(p, end)
-          return Math.abs(p.y - end.y) <= grade * d + 6 &&
-            (end.x - p.x) * (other.x - end.x) + (end.z - p.z) * (other.z - end.z) > 0.35 * d * run
+        function approach(at: number, step: number, other: Station) {
+          const end = points[at], p = points[at + step]
+          const forward = (end.x - p.x) * (other.x - end.x) + (end.z - p.z) * (other.z - end.z)
+          if (forward < 0.35 * distance(end, p) * run) return false
+          let reach = 0
+          for (let k = at; k !== at + 3 * step; k += step) {
+            reach += distance(points[k], points[k + step])
+            if (Math.abs(points[k + step].y - end.y - 2) > grade * reach + 6) return false
+          }
+          return true
         }
-        if (!approach(points[i - 1], a, b) || !approach(points[j + 1], b, a)) continue
+        if (!approach(i, -1, b) || !approach(j, 1, a)) continue
         yield
         // Check the straight chord, including the approaches and any
         // reserved airfield that the curved survey went around.
         const n = Math.ceil(run / 18)
-        let drop = 0
+        let drop = 0, clearance = 0
         for (let k = 0; k <= n; k++) {
           const t = k / n
           const { h, water, reserved } = sample(mix(a.x, b.x, t), mix(a.z, b.z, t))
@@ -48,9 +53,13 @@ export function* spanGorges(points: Station[], sample: Survey, rail: boolean) {
             drop = 0
             break
           }
+          clearance = Math.min(clearance, gap)
           drop = Math.max(drop, gap)
         }
         if (drop < 28) continue
+        // Clear any high shoulder between the anchors with the same
+        // adjustment at both ends, preserving the planned deck grade.
+        lift = 2 - clearance
         best = score
         left = i
         right = j
@@ -60,9 +69,9 @@ export function* spanGorges(points: Station[], sample: Survey, rail: boolean) {
     const a = points[left], b = points[right]
     for (let k = left; k <= right; k++) {
       const t = (k - left) / (right - left)
-      points[k] = { x: mix(a.x, b.x, t), z: mix(a.z, b.z, t), y: mix(a.y, b.y, t) + 2, span: t }
+      points[k] = { x: mix(a.x, b.x, t), z: mix(a.z, b.z, t), y: mix(a.y, b.y, t) + lift, span: t }
     }
-    first = right + 2
+    first = right + 4
     low = right + 1
   }
 }
@@ -99,6 +108,9 @@ export function suspension(
     const x = l.x + u * l.dx, z = l.z + u * l.dz, y = l.y + u * l.dy
     if (!inside(x, z)) continue
     decks.push(x, z, run / 2 + 0.06, half, c, s, y, (l.rail ? 10.5 : 9.5) + incline)
+    // The railway runs 11 m beside the road. Carry it on
+    // transverse girders reaching back under the suspended carriageway.
+    if (l.rail) steel.push(x + 5.5 * s, z - 5.5 * c, 0.65, 10, c, s, y - 1.25, 12.5 + 2 / 1024)
     const slope = l.dy / length
     for (const side of [-1, 1]) {
       const px = x - side * s * half, pz = z + side * c * half
