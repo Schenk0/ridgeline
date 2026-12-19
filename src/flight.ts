@@ -384,8 +384,11 @@ export class Flight {
     this.warning = clamp((ratio - 0.77) / 0.23)
     const detached = smooth(0.94, 1.24, ratio)
     this.separation = approach(this.separation, detached, detached > this.separation ? 7 : 3, dt)
+    // As air thins, let the controls respond more to current incidence. Using
+    // the wing's full separation lag here can sustain a pitch oscillation.
+    const controlSeparation = mix(detached, this.separation, density)
     const slip = vec3.dot(this.track, this.right)
-    const aero = forces(this, q, slip, this.separation, gear, {
+    const aero = forces(this, q, slip, this.separation, controlSeparation, gear, {
       assist,
       cruise,
       pitch,

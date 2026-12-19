@@ -269,6 +269,7 @@ export function forces(
   q: number,
   slip: number,
   separation: number,
+  controlSeparation: number,
   gear: number,
   stick: {
     pitch: number
@@ -280,12 +281,18 @@ export function forces(
   },
 ) {
   const { kind, speed, alpha, profile: p } = f
-  const inverseSpeed = 1 / Math.max(1, speed)
-  const pitchLoad = Math.sin(alpha) + p.pitchDamping * f.pitchRate * inverseSpeed
-  const rollLoad = p.rollDamping * p.span * f.rollRate * inverseSpeed
-  const yawLoad = 1.7 * p.span * f.yawRate * inverseSpeed - slip
-
   const { assist, cruise } = stick
+  const inverseSpeed = 1 / Math.max(1, speed)
+  // Near stall, match damping at equal dynamic pressure even when true
+  // speed is high in thin air. Fade the correction at cruise and as the
+  // wing unloads so the nose can drop at the top of a steep climb.
+  const equivalentSpeed = Math.sqrt(q / loading(p, 1, 1))
+  const correction = (1 - cruise) * smooth(0, p.stall, equivalentSpeed)
+  const damping = mix(inverseSpeed, 1 / Math.max(1, equivalentSpeed), correction)
+  const pitchLoad = Math.sin(alpha) + p.pitchDamping * f.pitchRate * damping
+  const rollLoad = p.rollDamping * p.span * f.rollRate * damping
+  const yawLoad = 1.7 * p.span * f.yawRate * damping - slip
+
   // Unload the low-speed trim as the gear takes the weight.
   const supported = clamp(f.loads.support[1] / gravity)
   const neutral = assist === 1 ? 0 : trim(p, q, f.path, gear, speed).alpha * (1 - supported)
@@ -324,7 +331,7 @@ export function forces(
   const { left, right } = surfaces
   const tail = elevons(kind) ? (left + right) / 2 : elevator
   const coefficient = wing(f, q, separation, cruise)
-  const flow = 1 - 0.68 * separation
+  const flow = 1 - 0.68 * controlSeparation
   const drag =
     dragCoefficient(p, coefficient, gear, stick.brake, speed) +
     separation * (0.25 + 1.3 * Math.sin(alpha) ** 2) +
