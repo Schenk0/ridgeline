@@ -597,9 +597,10 @@ void main(){
   color=vec4(fog(base*light,pos),1.);
 }`
 
-export const groundFrag =
+export const groundFrag = (lit: boolean) =>
   common +
   distantShading +
+  (lit ? '\n#define CITY_LIGHTS\n' : '') +
   `
 // Project along each axis independently to avoid stretching on cliffs.
 // Return a world-space perturbation and a cavity / mineral value.
@@ -623,7 +624,9 @@ uniform sampler2D overlayMap;
 uniform sampler2D numbers;
 in vec3 pos;
 ivec2 districtCell(vec2 p){return ivec2(floor((p+12.)/24.)) & 1023;}
+#ifdef CITY_LIGHTS
 float streetGlow=0.;
+#endif
 // Round caps overlap at a bend. Taking the minimum first also keeps a
 // through road continuous where a second road or farm lane joins it.
 vec3 corridor(vec2 pos,vec3 c,vec4 plot,vec2 offset,float pixel,float light){
@@ -645,8 +648,9 @@ vec3 corridor(vec2 pos,vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     vec2 a=offset-p.xy, b=p.zw-p.xy;
     vec2 delta=a-b*clamp(dot(a,b)/max(1.,dot(b,b)),0.,1.);
     int k=int(types&(city?7u:3u))-1;
+#ifdef CITY_LIGHTS
     // Reconstruct the nearest streetLamps sample on this encoded segment.
-    if((k==3 || k==4) && sun.y<.07){
+    if(k==3 || k==4){
       float len=length(b), count=round(len/(k==4?39.:65.));
       if(count>0.){
         vec2 axis=b/len;
@@ -656,6 +660,7 @@ vec3 corridor(vec2 pos,vec3 c,vec4 plot,vec2 offset,float pixel,float light){
         streetGlow=max(streetGlow,pool*(k==4?1.12:.9));
       }
     }
+#endif
     if(k==1&&dot(delta,delta)<distances.y)
       sleeper=step(.62,fract(dot(a,b)/max(length(b),1.)*1.35));
     if(k>=3)streets[k-3]=min(streets[k-3],dot(delta,delta));
@@ -669,7 +674,9 @@ vec3 corridor(vec2 pos,vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     vec3 gap=sqrt(streets);
     c=mix(c,light*vec3(.76,.67,.53),1.-smoothstep(2.5-aa,2.5+aa,gap.z));
     float curb=min(gap.x-3.2,gap.y-8.);
+#ifdef CITY_LIGHTS
     streetGlow+=.38*(1.-smoothstep(-2.,7.,curb));
+#endif
     vec3 walk=mix(vec3(.74,.698,.61),vec3(.91,.855,.74),1.-smoothstep(.09,.22+aa,abs(curb-.24)));
     c=mix(c,light*walk,1.-smoothstep(2.85-aa,2.85+aa,curb));
     float stripe=1.-smoothstep(.15,.16+aa,min(gap.y,abs(gap.y-7.5)));
@@ -1472,6 +1479,7 @@ void main(){
   vec3 highlights=max(vec3(0.),c-.74);
   c=min(c,vec3(.74))+.26*(1.-exp(-highlights/.26));
   vec3 shaded=fog(c,pos);
+#ifdef CITY_LIGHTS
   // The filtered land-use channel already holds the planner's block density.
   // Include adjacent lots at street edges, then fade with the terrain cache.
   float dark=night(pos);
@@ -1482,6 +1490,7 @@ void main(){
     float density=.48*useMask.y+.13*around;
     shaded+=cityLight(c,dark*(.52*density+streetGlow),distanceToEye);
   }
+#endif
   if(transmission>0.){
     float glancing=1.-clamp((eye.y-pos.y)/distanceToEye,0.,1.);
     float bed=transmission*(1.-smoothstep(0.,.09,waterDepth)*(.26+.52*pow(glancing,4.)));

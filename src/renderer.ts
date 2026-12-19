@@ -192,17 +192,23 @@ export function renderer(gl: WebGL2RenderingContext) {
   // The reflection has one third the linear resolution. Keep each patch's
   // world extent and morph range but shade only one ninth of its triangles.
   const mirrorFactor = 3
-  const land = program(shader.groundVert, shader.groundFrag)
+  // Even an inactive branch inside the road loop slows the daytime pass.
+  // Compile both variants up front so sunset doesn't stall a flight.
+  const ground = [false, true].map((lit) => {
+    const pass = program(shader.groundVert, shader.groundFrag(lit))
+    gl.uniform1i(gl.getUniformLocation(pass.p, 'numbers'), 15)
+    return {
+      ...pass,
+      index: gl.getUniformLocation(pass.p, 'overlayIndex'),
+      opacity: gl.getUniformLocation(pass.p, 'opacity'),
+      map: gl.getUniformLocation(pass.p, 'overlayMap'),
+      colors: gl.getUniformLocation(pass.p, 'ramp[0]'),
+      stops: gl.getUniformLocation(pass.p, 'stops'),
+      discrete: gl.getUniformLocation(pass.p, 'discrete'),
+      cells: gl.getUniformLocation(pass.p, 'cellCentered'),
+    }
+  })
   const mirrorLand = program(shader.groundVert, shader.reflectedFrag)
-  const overlay = {
-    index: gl.getUniformLocation(land.p, 'overlayIndex'),
-    opacity: gl.getUniformLocation(land.p, 'opacity'),
-    map: gl.getUniformLocation(land.p, 'overlayMap'),
-    colors: gl.getUniformLocation(land.p, 'ramp[0]'),
-    stops: gl.getUniformLocation(land.p, 'stops'),
-    discrete: gl.getUniformLocation(land.p, 'discrete'),
-    cells: gl.getUniformLocation(land.p, 'cellCentered'),
-  }
   const fir = program(shader.firVert, shader.firFrag)
   const houses = program(shader.houseVert, shader.houseFrag)
   const vehicles = program(vehicleVert, vehicleFrag)
@@ -561,8 +567,6 @@ export function renderer(gl: WebGL2RenderingContext) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas)
   gl.generateMipmap(gl.TEXTURE_2D)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-  gl.useProgram(land.p)
-  gl.uniform1i(gl.getUniformLocation(land.p, 'numbers'), 15)
   texture(6)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, null)
   let activeRegion = new Map<number, WebGLTexture>()
@@ -832,17 +836,19 @@ export function renderer(gl: WebGL2RenderingContext) {
       return late
     },
     overlay(index: number, world: World) {
-      gl.useProgram(land.p)
-      gl.uniform1i(overlay.index, index)
-      gl.uniform1i(overlay.map, 6)
       const layer = layers[index - 1]
       layerPixels = undefined
-      if (!layer) return
-      gl.uniform3fv(overlay.colors, palette(layer))
-      gl.uniform1i(overlay.stops, layer.colors.length)
-      gl.uniform1i(overlay.discrete, Number(!!layer.categories))
-      gl.uniform1i(overlay.cells, Number(!!layer.cells))
-      if (!layer.data) return
+      for (const overlay of ground) {
+        gl.useProgram(overlay.p)
+        gl.uniform1i(overlay.index, index)
+        gl.uniform1i(overlay.map, 6)
+        if (!layer) continue
+        gl.uniform3fv(overlay.colors, palette(layer))
+        gl.uniform1i(overlay.stops, layer.colors.length)
+        gl.uniform1i(overlay.discrete, Number(!!layer.categories))
+        gl.uniform1i(overlay.cells, Number(!!layer.cells))
+      }
+      if (!layer?.data) return
       const pixels = layer.data(world)
       layerPixels = pixels
       const n = Math.sqrt(pixels.length)
@@ -861,8 +867,10 @@ export function renderer(gl: WebGL2RenderingContext) {
       if (!layer.categories) gl.generateMipmap(gl.TEXTURE_2D)
     },
     opacity(amount: number) {
-      gl.useProgram(land.p)
-      gl.uniform1f(overlay.opacity, amount)
+      for (const overlay of ground) {
+        gl.useProgram(overlay.p)
+        gl.uniform1f(overlay.opacity, amount)
+      }
     },
     // Upload into a separate set, restoring the live bindings before
     // every yield so draws and rolling tile patches keep using one chart.
@@ -1073,6 +1081,9 @@ export function renderer(gl: WebGL2RenderingContext) {
       // Skip sub-metre rings that would pass under the jet in one frame.
       // Ease back into them near the ground or when slowing for landing.
       const motion = Math.min(360, 1.5 * f.agl, (f.speed - 110) * 0.85)
+      // Allow for a lower sun at the far edge of the visible towns.
+      const night = up < 0.12 && !!world.districts
+      const land = ground[Number(night)]
       const mirrorLevel = sample(world.water, eye[0], eye[2])
       function landscape(mirror: boolean) {
         gl.clear(gl.DEPTH_BUFFER_BIT | (mirror ? gl.COLOR_BUFFER_BIT : 0))
@@ -1157,8 +1168,6 @@ export function renderer(gl: WebGL2RenderingContext) {
       use(houses)
       drawDistricts(world, x, z)
       use(vehicles)
-      // Allow for a lower sun at the far edge of the visible towns.
-      const night = up < 0.12 && !!world.districts
       towns.moving.length = 0
       drawFreight(world, time, x, z, night ? towns.moving : undefined)
       if (eye[1] < silhouetteRange + 3200) {
