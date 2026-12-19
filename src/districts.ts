@@ -18,7 +18,6 @@ import { foundations } from './foundations.ts'
 import { promenade, type Front } from './waterfront.ts'
 import { localPoint, reserved, type Airport } from './airports.ts'
 import { convergence, project, type Atlas } from './chart.ts'
-import { complete } from './generation.ts'
 import { planCity, type cityPlan, contains, lots, type Block, type Plot } from './cityPlan.ts'
 import { planetSample } from './planetTerrain.ts'
 import { civilisation, townRadius } from './civilisation.ts'
@@ -77,11 +76,7 @@ function nearest<T extends Holding>(plots: T[], x: number, z: number) {
 
 // The Surface map can survey a remote region without allocating flight
 // textures or changing the terrain pages under the paused aircraft.
-export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number) {
-  return complete(planDistricts(atlas, fields, mapRange))
-}
-
-function* planDistricts(atlas: Atlas, fields: Airport[], mapRange?: number) {
+export function* planDistricts(atlas: Atlas, fields: Airport[], mapRange?: number) {
   const range = mapRange ?? 62000
   const { planet, frame } = atlas
   const { grid, seed } = planet

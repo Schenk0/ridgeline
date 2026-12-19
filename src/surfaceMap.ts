@@ -5,22 +5,28 @@ import { convergence, direction, project, radiusM, type Atlas } from './chart.ts
 import { civilisation } from './civilisation.ts'
 import { lots, type Block } from './cityPlan.ts'
 import { latitudeCooling } from './climate.ts'
-import { districtPlan, onPromenade, onStreet, streetLamps, stride } from './districts.ts'
+import { planDistricts, onPromenade, onStreet, streetLamps, stride } from './districts.ts'
 import type { Planet, Vector } from './geology.ts'
+import { complete } from './generation.ts'
+import { blockDetails, roof } from './mapDetails.ts'
 import { smooth } from './noise.ts'
 import { perspective } from './planetCamera.ts'
 import { cellAt } from './sphere.ts'
 import { airfields, planetAirports } from './planetSites.ts'
 
-export type Chart = { frame: number[]; plan: ReturnType<typeof districtPlan> }
+export type Chart = ReturnType<typeof mapChart>
 type Landmark = { unit: Vector; name: string; height: number }
 
 // At wider scales the route graph is drawn directly on the globe.
 export const regionalSpan = 85000
 
-export function mapChart(atlas: Atlas): Chart {
+export function mapChart(atlas: Atlas) {
+  return complete(surveyMap(atlas))
+}
+
+export function* surveyMap(atlas: Atlas, range = 25000) {
   const fields = planetAirports(atlas).nearby(0, 0, 35000)
-  return { frame: atlas.frame, plan: districtPlan(atlas, fields, 25000) }
+  return { frame: atlas.frame, plan: yield* planDistricts(atlas, fields, range) }
 }
 
 function roofColour(style: number) {
@@ -49,7 +55,7 @@ const blocks = {
 export function surfaceMap(flat = false) {
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')!
-  const size = 2048
+  let size = 2048
   canvas.width = canvas.height = size
   let remote: Chart | undefined, previous: Chart['plan'] | undefined
   let rootX = 0,
@@ -59,10 +65,14 @@ export function surfaceMap(flat = false) {
   // A block belongs to one immutable survey. Reuse its eligible lots as
   // the camera crosses texture scales, and release them with the chart.
   const parcels = new WeakMap<Block, number[]>()
+  const gardens = new WeakMap<Block, ReturnType<typeof blockDetails>>()
+  let extent = 0, displayScale = 1, deferred = false
+  let halfX = 0, halfZ = 0
   let shadowX = 0, shadowZ = 0, night = 0
   const buildings: number[] = []
   const places: Landmark[] = []
-  function paint(atlas: Atlas, chart?: Chart) {
+  function paint(atlas: Atlas, moving: boolean, chart?: Chart) {
+    deferred = false
     const { planet } = atlas
     const px = size / width
     ctx.setTransform(px, 0, 0, px, size / 2 - rootX * px, size / 2 - rootZ * px)
@@ -70,7 +80,8 @@ export function surfaceMap(flat = false) {
     ctx.lineCap = ctx.lineJoin = 'round'
     buildings.length = places.length = 0
     const visible = (x: number, z: number, r = 0) =>
-      Math.max(Math.abs(x - rootX), Math.abs(z - rootZ)) < width / 2 + r
+      Math.abs(x - rootX) < halfX + r && Math.abs(z - rootZ) < halfZ + r
+    const crossings: Path2D[] = []
     const lamps = new Path2D(), windows = new Path2D()
     const roads = [new Path2D(), new Path2D(), new Path2D(), new Path2D()]
     const fields = planetAirports(atlas).nearby(rootX, rootZ, width + 3000)
@@ -103,7 +114,7 @@ export function surfaceMap(flat = false) {
         const line = roads[l.rail ? 3 : l.track || l.street === 'walk' ? 0 : l.street === 'local' ? 1 : 2]
         line.moveTo(l.x, l.z)
         line.lineTo(l.x + l.dx, l.z + l.dz)
-        if (night && width < 26000) streetLamps(l, Math.hypot(l.dx, l.dz), (x, z, _, kind) => {
+        if (night && extent < 26000) streetLamps(l, Math.hypot(l.dx, l.dz), (x, z, _, kind) => {
           const r = Math.max(kind === 2 ? 2 : 1, (kind === 2 ? 1.5 : .85) / px)
           lamps.moveTo(x + r, z)
           lamps.arc(x, z, r, 0, Math.PI * 2)
@@ -119,27 +130,17 @@ export function surfaceMap(flat = false) {
         h: number,
         style: number,
       ) {
-        if (!visible(x, z, 30)) return
-        ctx.save()
-        ctx.transform(c, s, -s, c, x, z)
-        if (style < 5) {
-          ctx.globalAlpha = 1 - smooth(8000, 42000, width)
-          buildings.push(x - rootX, z - rootZ, a, d, c, s, h, style)
-        }
-        if (night && h > 4 && width < 14000 && (style * 103 + h) % 3 > 1) {
+        if (!visible(x, z, Math.max(30, a + d, h * 1.4))) return
+        if (style < 5) buildings.push(x - rootX, z - rootZ, a, d, c, s, h, style)
+        if (night && h > 4 && extent < 14000 && (style * 103 + h) % 3 > 1) {
           const r = Math.min(a * .55, Math.max(1.3, .85 / px))
           windows.rect(x + d * s - r, z - d * c - r, 2 * r, 2 * r)
         }
+        if (style < 5) return
+        ctx.save()
+        ctx.transform(c, s, -s, c, x, z)
         ctx.fillStyle = roofColour(style)
         ctx.fillRect(-a, -d, 2 * a, 2 * d)
-        if (flat && style < 5 && Math.min(a, d) * px > 1.5) {
-          ctx.strokeStyle = '#28333d99'
-          ctx.lineWidth = Math.max(.32, 1 / px)
-          ctx.strokeRect(-a, -d, 2 * a, 2 * d)
-          ctx.fillStyle = '#24324542'
-          if (style < 2) ctx.fillRect(-a, 0, 2 * a, d)
-          else ctx.fillRect(-a * .62, -d * .55, a, d * .86)
-        }
         ctx.restore()
       }
       function drawLots(a: number[]) {
@@ -163,24 +164,40 @@ export function surfaceMap(flat = false) {
           ctx.fillStyle = blocks[b.zone] + 'da'
           ctx.fill()
           ctx.globalAlpha = 1
-          if (width > 42000) continue
+          if (extent >= (flat ? 24000 : 42000)) continue
           let cached = parcels.get(b)
-          if (!cached) {
-            const accepted: number[] = []
+          let detail = gardens.get(b)
+          const landscape = flat && extent < 3400
+          // Keep the streets and roofs live through a gesture. A fast zoom
+          // can pass hundreds of gardens that will never be on screen again.
+          if (landscape && !detail && moving) deferred = true
+          if (!cached || (landscape && !detail && !moving)) {
             const local = plan.nearby(b.x, b.z, 160)
             const coast = town.fronts.filter((f) => Math.abs(f.x - b.x) < 240 && Math.abs(f.z - b.z) < 240)
-            lots(b, site.town.population, (x, z, a, d, c, s, h, style) => {
-              if (
-                works.some((p) => plan.occupies(p, x, z)) ||
-                fields.some((p) => reserved(p, x, z)) ||
-                onPromenade(coast, x, z) ||
-                onStreet(local, x, z, a, d, c, s)
-              )
-                return
-              accepted.push(x, z, a, d, c, s, h, style)
-            })
-            parcels.set(b, accepted)
-            cached = accepted
+            const clear = (x: number, z: number, a: number, d: number, c: number, s: number) =>
+              !works.some((p) => plan.occupies(p, x, z)) &&
+              !fields.some((p) => reserved(p, x, z)) &&
+              !onPromenade(coast, x, z) &&
+              !onStreet(local, x, z, a, d, c, s)
+            if (!cached) {
+              const accepted: number[] = []
+              lots(b, site.town.population, (x, z, a, d, c, s, h, style) => {
+                if (clear(x, z, a, d, c, s)) accepted.push(x, z, a, d, c, s, h, style)
+              })
+              parcels.set(b, accepted)
+              cached = accepted
+            }
+            if (landscape && !moving) {
+              detail = blockDetails(b, cached, p => clear(p.x, p.z, p.a, p.d, p.c, p.s))
+              gardens.set(b, detail)
+            }
+          }
+          if (landscape && detail) {
+            for (const [colour, path] of detail.paths) {
+              ctx.fillStyle = colour
+              ctx.fill(path)
+            }
+            crossings.push(detail.crossings)
           }
           drawLots(cached)
         }
@@ -259,9 +276,9 @@ export function surfaceMap(flat = false) {
     }
     // Project shadows onto the chart before stroking the routes so the
     // street network remains legible even at low sun.
-    if (shadowX || shadowZ) {
+    if ((shadowX || shadowZ) && extent < 24000) {
       ctx.fillStyle = '#18243155'
-      ctx.globalAlpha = 1 - smooth(6000, 24000, width)
+      ctx.globalAlpha = 1 - smooth(6000, 24000, extent)
       for (let i = 0; i < buildings.length; i += stride) {
         const c = buildings[i+4], s = buildings[i+5], h = buildings[i+6]
         if (h * px < 1) continue
@@ -281,6 +298,19 @@ export function surfaceMap(flat = false) {
       }
       ctx.globalAlpha = 1
     }
+    // Roofs cover their own shadows and any paving beneath them.
+    ctx.globalAlpha = 1 - (flat ? smooth(12500, 24000, extent) : smooth(8000, 42000, extent))
+    for (let i = 0; i < buildings.length; i += stride) {
+      const a = buildings[i+2], d = buildings[i+3], style = buildings[i+7]
+      ctx.save()
+      ctx.transform(buildings[i+4], buildings[i+5], -buildings[i+5], buildings[i+4],
+        buildings[i] + rootX, buildings[i+1] + rootZ)
+      ctx.fillStyle = roofColour(style)
+      ctx.fillRect(-a, -d, 2 * a, 2 * d)
+      if (flat && Math.min(a, d) * px > 1.3) roof(ctx, a, d, buildings[i+6], style, px)
+      ctx.restore()
+    }
+    ctx.globalAlpha = 1
     if (night) {
       ctx.globalCompositeOperation = 'source-atop'
       ctx.globalAlpha = .77 * night
@@ -291,10 +321,12 @@ export function surfaceMap(flat = false) {
     }
     for (const outline of [true, false])
       roads.forEach((road, i) => {
-        ctx.globalAlpha = i === 0 ? 1 - smooth(8000, 20000, width)
-          : i === 1 ? 1 - smooth(22000, 54000, width) : 1
+        ctx.globalAlpha = i === 0 ? 1 - smooth(8000, 20000, extent)
+          : i === 1 ? 1 - smooth(22000, 54000, extent) : 1
         ctx.strokeStyle = outline ? '#292e31ce' : ['#dacbb8', '#f4ecda', '#ffd27a', '#593f38'][i]
-        ctx.lineWidth = Math.max([4, 8, 15, 5][i], [.85, 1.2, 2.2, 1.35][i] / px) + (outline ? 1.2 / px : 0)
+        const weight = flat ? displayScale : px
+        ctx.lineWidth = Math.max([4, 8, 15, 5][i], [.85, 1.2, 2.2, 1.35][i] / weight)
+        if (outline) ctx.lineWidth += Math.max(flat ? 1.2 : 0, 1.2 / weight)
         ctx.stroke(road)
         if (!outline && night) {
           ctx.globalAlpha *= night
@@ -303,6 +335,15 @@ export function surfaceMap(flat = false) {
         }
         ctx.globalAlpha = 1
       })
+    if (flat && extent < 3400) {
+      ctx.strokeStyle = night > .5 ? '#805126' : '#db9439'
+      ctx.setLineDash([5, 6])
+      ctx.lineWidth = .55
+      ctx.stroke(roads[2])
+      ctx.setLineDash([])
+      ctx.fillStyle = night > .5 ? '#dbbb80' : '#9d8b72'
+      for (const crossing of crossings) ctx.fill(crossing)
+    }
     if (night) {
       ctx.globalAlpha = night
       ctx.fillStyle = '#ffc67e'
@@ -342,17 +383,20 @@ export function surfaceMap(flat = false) {
       ctx.restore()
     }
   }
-  return (planet: Planet, frame: number[], span: number, tilt: number, moving: boolean, local?: Chart, sun: Vector = [-.622, .466, .629]) => {
+  return (
+    planet: Planet, frame: number[], span: number, tilt: number, moving: boolean,
+    local?: Chart, sun: Vector = [-.622, .466, .629], viewport?: HTMLCanvasElement,
+  ) => {
     const focus = frame.slice(6)
     const close = (chart: Chart | undefined, r: number) => {
       if (!chart) return
       const { x, z } = project(chart.frame, focus)
       if (Math.hypot(x, z) < r) return chart
     }
-    let chart = !flat || span < 33000 ? close(local, 20000) : undefined
-    if (!chart && span < 33000) chart = close(remote, moving && flat ? 14000 : 8000)
-    if (!chart && span < 33000 && !moving) {
-      chart = remote = mapChart({ planet, frame })
+    let chart = flat ? (span < 42000 ? local : undefined) : close(local, 20000)
+    if (!flat && !chart && span < 33000) {
+      chart = close(remote, 8000)
+      if (!chart && !moving) chart = remote = mapChart({ planet, frame })
     }
     const dark = flat ? smooth(.12, -.12, sun[2]) : 0
     const same = previous === chart?.plan && axes.length > 0
@@ -360,15 +404,26 @@ export function surfaceMap(flat = false) {
     let at = project(axes, focus)
     const angle = convergence(axes, at.x, at.z)
     let c = Math.cos(angle), s = Math.sin(angle)
-    const next = flat ? Math.max(160, span * 1.35 * (Math.abs(c) + Math.abs(s)))
+    const next = flat ? span * 1.3 * (Math.abs(c) + Math.abs(s))
       : Math.max(750, span * (1.35 + 1.1 * smooth(0, 1, tilt)))
     const length = smooth(0, .24, sun[2]) / Math.max(.75, sun[2])
     const dx = (s * sun[1] - c * sun[0]) * length, dz = (s * sun[0] + c * sun[1]) * length
+    const pixels = viewport ? Math.max(viewport.width, viewport.height) : 2048
+    // Cull the unused sides of the square texture on wide or tall displays.
+    const x = viewport ? viewport.width / pixels : 1, z = viewport ? viewport.height / pixels : 1
+    const radiusX = flat && chart ? span * (x * Math.abs(c) + z * Math.abs(s)) / 2 : next / 2
+    const radiusZ = flat && chart ? span * (z * Math.abs(c) + x * Math.abs(s)) / 2 : next / 2
+    // Include the drag margin and chart rotation in the pixel budget.
+    // Quantise allocations so a small turn doesn't resize the canvas.
+    const resolution = flat ? Math.min(4096, Math.max(1536, Math.ceil(pixels * next / span / 256) * 256)) : size
     const repaint =
       !same || Math.abs(dark - night) > .035 ||
       (!!chart && Math.hypot(dx - shadowX, dz - shadowZ) > .05) ||
-      (width > 42000) !== (next > 42000) ||
-      Math.max(Math.abs(at.x - rootX), Math.abs(at.z - rootZ)) > width * (flat ? .08 : .13) ||
+      (flat && !moving && (deferred || resolution !== size || width > next * 1.04)) ||
+      (flat ? [3400, 24000].some(limit => (extent < limit) !== (span < limit))
+        : (width > 42000) !== (next > 42000)) ||
+      (flat && chart ? Math.abs(at.x - rootX) + radiusX > halfX || Math.abs(at.z - rootZ) + radiusZ > halfZ
+        : Math.max(Math.abs(at.x - rootX), Math.abs(at.z - rootZ)) > width * (flat ? .05 : .13)) ||
       next > width * 1.12 ||
       next < width * 0.72
     if (repaint) {
@@ -381,15 +436,23 @@ export function surfaceMap(flat = false) {
       previous = chart?.plan
       rootX = at.x
       rootZ = at.z
+      if (size !== resolution && (!moving || size < resolution)) {
+        size = resolution
+        canvas.width = canvas.height = size
+      }
       width = next
+      halfX = Math.min(width / 2, radiusX + span * .14)
+      halfZ = Math.min(width / 2, radiusZ + span * .14)
+      extent = flat ? span : width
+      displayScale = pixels / span
       night = dark
       shadowX = dx
       shadowZ = dz
-      paint({ planet, frame: axes }, chart)
+      paint({ planet, frame: axes }, moving, chart)
     }
     return {
       canvas,
-      detail: chart ? smooth(33000, 18500, span) : 0,
+      detail: chart ? smooth(flat ? 42000 : 33000, 18500, span) : 0,
       buildings,
       places,
       repaint,
