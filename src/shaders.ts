@@ -597,9 +597,10 @@ void main(){
   color=vec4(fog(base*light,pos),1.);
 }`
 
-export const groundFrag =
+export const groundFrag = (lit: boolean) =>
   common +
   distantShading +
+  (lit ? '\n#define CITY_LIGHTS\n' : '') +
   `
 // Project along each axis independently to avoid stretching on cliffs.
 // Return a world-space perturbation and a cavity / mineral value.
@@ -623,7 +624,9 @@ uniform sampler2D overlayMap;
 uniform sampler2D numbers;
 in vec3 pos;
 ivec2 districtCell(vec2 p){return ivec2(floor((p+12.)/24.)) & 1023;}
+#ifdef CITY_LIGHTS
 float streetGlow=0.;
+#endif
 // Round caps overlap at a bend. Taking the minimum first also keeps a
 // through road continuous where a second road or farm lane joins it.
 vec3 corridor(vec2 pos,vec3 c,vec4 plot,vec2 offset,float pixel,float light){
@@ -645,8 +648,9 @@ vec3 corridor(vec2 pos,vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     vec2 a=offset-p.xy, b=p.zw-p.xy;
     vec2 delta=a-b*clamp(dot(a,b)/max(1.,dot(b,b)),0.,1.);
     int k=int(types&(city?7u:3u))-1;
+#ifdef CITY_LIGHTS
     // Reconstruct the nearest streetLamps sample on this encoded segment.
-    if((k==3 || k==4) && sun.y<.07){
+    if(k==3 || k==4){
       float len=length(b), count=round(len/(k==4?39.:65.));
       if(count>0.){
         vec2 axis=b/len;
@@ -656,6 +660,7 @@ vec3 corridor(vec2 pos,vec3 c,vec4 plot,vec2 offset,float pixel,float light){
         streetGlow=max(streetGlow,pool*(k==4?1.12:.9));
       }
     }
+#endif
     if(k==1&&dot(delta,delta)<distances.y)
       sleeper=step(.62,fract(dot(a,b)/max(length(b),1.)*1.35));
     if(k>=3)streets[k-3]=min(streets[k-3],dot(delta,delta));
@@ -669,7 +674,9 @@ vec3 corridor(vec2 pos,vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     vec3 gap=sqrt(streets);
     c=mix(c,light*vec3(.76,.67,.53),1.-smoothstep(2.5-aa,2.5+aa,gap.z));
     float curb=min(gap.x-3.2,gap.y-8.);
+#ifdef CITY_LIGHTS
     streetGlow+=.38*(1.-smoothstep(-2.,7.,curb));
+#endif
     vec3 walk=mix(vec3(.74,.698,.61),vec3(.91,.855,.74),1.-smoothstep(.09,.22+aa,abs(curb-.24)));
     c=mix(c,light*walk,1.-smoothstep(2.85-aa,2.85+aa,curb));
     float stripe=1.-smoothstep(.15,.16+aa,min(gap.y,abs(gap.y-7.5)));
@@ -988,6 +995,38 @@ vec3 sediment(float bars,float grit,float sand,float marsh){
 float waveNoise(vec2 p,float width){
   return textureLod(grain,p/256.,log2(max(1.,width*1.6))).r-.5;
 }
+// Water can finish shading before the land pass. Project the same
+// silhouette onto either surface, including the shallow shoreline blend.
+float aircraftShadow(){
+  float gap=aircraftPos.y-pos.y;
+  if(elapsed>=0. || gap<=0. || gap>=140. || sun.y<=.01)return 0.;
+  vec2 shadow=pos.xz-aircraftPos.xz+sun.xz*gap/sun.y;
+  float a=aircraftPos.w;
+  shadow=mat2(cos(a),-sin(a),sin(a),cos(a))*shadow;
+  float blur=.09+gap*.019;
+  float x=abs(shadow.x), z=shadow.y;
+  float wing=max(abs(shadow.x)-5.65,abs(shadow.y+.18)-.83+.115*smoothstep(4.,5.65,abs(shadow.x)));
+  float body=max(abs(shadow.x)-.56+.4*smoothstep(.72,4.,shadow.y),abs(shadow.y-.65)-3.22);
+  float tail=max(abs(shadow.x)-1.61,abs(shadow.y-4.)-.5);
+  if(jet==3.){
+    float aft=x<4.?8.05-.65*x:x<6.8?2.85+.65*x:x<13.1?11.69-.65*x:
+      x<22.2?.65*x-5.34:23.52-.65*x;
+    wing=body=tail=max(.655*x-10.6-z,z-aft);
+  }else if(jet>1.){
+    float sweep=1.87*x-5.22;
+    float flare=6.14-.027*pow(max(0.,6.15-z),2.);
+    float shoulder=max(max(x-flare,4.27-x),.54-z);
+    wing=max(x-8.46,max(min(sweep-z,shoulder),z-12.92+.207*x));
+    body=max(x-1.84+1.71*smoothstep(9.,16.8,abs(z+1.)),abs(z+1.35)-15.99);
+    tail=max(abs(x-4.27)-.94,abs(z-5.95)-5.78);
+  }else if(jet>0.){
+    wing=max(max(x-6.796,.9*x-3.55-z),max(z-6.32+.315*x,z-9.852+.9*x));
+    body=max(x-2.04+1.91*smoothstep(1.9,10.,-z),abs(z+.85)-9.16);
+    tail=max(x-4.54,max(3.43+.75*x-z,z-7.65-.28*x));
+  }
+  float silhouette=1.-smoothstep(-blur,blur,min(min(body,wing),tail));
+  return .52*silhouette*(1.-smoothstep(29.,140.,gap));
+}
 vec3 waterColor(float waterDepth,float range,float surfaceLevel,float footprint){
   vec3 ray=normalize(pos-eye);
   vec2 p=pos.xz+origin;
@@ -1146,6 +1185,7 @@ void main(){
         (.13*grit+.066*(noise((pos.xz+origin)*3.2)-.5)+.011*sin(time*2.7+dot(pos.xz+origin,vec2(.76,1.1))));
     }
   }
+  float aircraftShade=aircraftShadow();
   vec3 water=vec3(0.);
   float transmission=0.;
   if(waterDepth>0.){
@@ -1166,6 +1206,7 @@ void main(){
       // At walking height keep the actual lit bed visible through thin water.
       transmission=contact*(1.-smoothstep(.0,.54,waterDepth));
     }
+    water*=1.-daylight(solarHeight(pos))*aircraftShade;
     if(overlayIndex!=0 && discrete && !cellCentered && range<9900.){
       float category=texture(overlayMap,uv(pos.xz)).r*float(stops-1);
       water=mix(water,ramp[int(round(category))],opacity*(1.-smoothstep(4200.,10500.,range)));
@@ -1428,44 +1469,17 @@ void main(){
     }
   }
   // The blast lights and scorches the ground where the aircraft shadow was.
-  float gap=aircraftPos.y-pos.y;
   if(elapsed>=0.){
     float d=distance(aircraftPos.xyz,pos);
     float scorch=1.-smoothstep(2.,7.,d+2.5*noise(pos.xz));
     if(!splash)c*=1.-.77*scorch;
     c+=vec3(1.,.38,.055)*exp(-d*.14-elapsed*3.)*2.;
-  }else if(gap>0. && gap<140. && sun.y>.01){
-    vec2 shadow=pos.xz-aircraftPos.xz+sun.xz*gap/sun.y;
-    float a=aircraftPos.w;
-    shadow=mat2(cos(a),-sin(a),sin(a),cos(a))*shadow;
-    float blur=.09+gap*.019;
-    float x=abs(shadow.x), z=shadow.y;
-    float wing=max(abs(shadow.x)-5.65,abs(shadow.y+.18)-.83+.115*smoothstep(4.,5.65,abs(shadow.x)));
-    float body=max(abs(shadow.x)-.56+.4*smoothstep(.72,4.,shadow.y),abs(shadow.y-.65)-3.22);
-    float tail=max(abs(shadow.x)-1.61,abs(shadow.y-4.)-.5);
-    if(jet==3.){
-      float aft=x<4.?8.05-.65*x:x<6.8?2.85+.65*x:x<13.1?11.69-.65*x:
-        x<22.2?.65*x-5.34:23.52-.65*x;
-      wing=body=tail=max(.655*x-10.6-z,z-aft);
-    }else if(jet>1.){
-      float sweep=1.87*x-5.22;
-      float flare=6.14-.027*pow(max(0.,6.15-z),2.);
-      float shoulder=max(max(x-flare,4.27-x),.54-z);
-      wing=max(x-8.46,max(min(sweep-z,shoulder),z-12.92+.207*x));
-      body=max(x-1.84+1.71*smoothstep(9.,16.8,abs(z+1.)),abs(z+1.35)-15.99);
-      tail=max(abs(x-4.27)-.94,abs(z-5.95)-5.78);
-    }else if(jet>0.){
-      wing=max(max(x-6.796,.9*x-3.55-z),max(z-6.32+.315*x,z-9.852+.9*x));
-      body=max(x-2.04+1.91*smoothstep(1.9,10.,-z),abs(z+.85)-9.16);
-      tail=max(x-4.54,max(3.43+.75*x-z,z-7.65-.28*x));
-    }
-    float silhouette=1.-smoothstep(-blur,blur,min(min(body,wing),tail));
-    c*=1.-.52*exposure*silhouette*(1.-smoothstep(29.,140.,gap));
-  }
+  }else c*=1.-exposure*aircraftShade;
   // Compress bright snow gently so grooves remain visible in direct light.
   vec3 highlights=max(vec3(0.),c-.74);
   c=min(c,vec3(.74))+.26*(1.-exp(-highlights/.26));
   vec3 shaded=fog(c,pos);
+#ifdef CITY_LIGHTS
   // The filtered land-use channel already holds the planner's block density.
   // Include adjacent lots at street edges, then fade with the terrain cache.
   float dark=night(pos);
@@ -1476,6 +1490,7 @@ void main(){
     float density=.48*useMask.y+.13*around;
     shaded+=cityLight(c,dark*(.52*density+streetGlow),distanceToEye);
   }
+#endif
   if(transmission>0.){
     float glancing=1.-clamp((eye.y-pos.y)/distanceToEye,0.,1.);
     float bed=transmission*(1.-smoothstep(0.,.09,waterDepth)*(.26+.52*pow(glancing,4.)));
@@ -2508,7 +2523,10 @@ void main(){
   float d=distance(root,eye.xz);
   float style=building.w;
   if(d>=(style==24.?640.:style>=13.?1350.:9900.)){gl_Position=vec4(2.,2.,2.,1.);return;}
-  float y=style>=9.?building.z:style>=5.?0.:bedrock(root);
+  // Street furniture, like houses, is placed relative to the terrain.
+  // Use that same reference for culling so a high town keeps its details.
+  bool grounded=style<5.||style>=13.;
+  float y=grounded?bedrock(root):style>=9.?building.z:0.;
   vec4 clip=vp*vec4(curved(vec3(root.x,y,root.y)),1.);
   if(abs(clip.x)>clip.w+230. || abs(clip.y)>clip.w+230.){
     gl_Position=vec4(2.,2.,2.,1.);return;
@@ -2545,7 +2563,7 @@ void main(){
   }
   mat2 axis=mat2(building.xy,-building.y,building.x);
   vec2 p=root+axis*offset;
-  float base=style>=13.?height(style<14.?p:root):style>=5.?0.:height(root);
+  float base=grounded?height(style>=13.&&style<14.?p:root):0.;
   where=vec3(p.x,base+h,p.y);
   model=vec3(offset.x,h,offset.y);
   dimensions=vec4(lot.zw,top,style);
