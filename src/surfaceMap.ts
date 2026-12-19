@@ -1,3 +1,4 @@
+import { siteNames } from './infrastructure.ts'
 import { convergence, direction, project, radiusM, type Atlas } from './chart.ts'
 import { civilisation, townRadius } from './civilisation.ts'
 import { lots } from './cityPlan.ts'
@@ -163,7 +164,8 @@ export function surfaceMap() {
       for (const p of plan.works) {
         if (!visible(p.x, p.z, p.radius)) continue
         if (p.quay) mark(p.x, p.z, p.yard > 115 ? 'Cargo harbour' : 'Harbour', 3)
-        if (p.mine || p.radius === 76)
+        if (p.kind) mark(p.x, p.z, siteNames[p.kind], p.level)
+        else if (p.mine || p.radius === 76)
           mark(
             p.x,
             p.z,

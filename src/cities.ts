@@ -1,3 +1,4 @@
+import { siteNames } from './infrastructure.ts'
 import { frameAt } from './chart.ts'
 import { contains, zones, type Zone } from './cityPlan.ts'
 import { civilisation, generations, minerals, type Town } from './civilisation.ts'
@@ -106,7 +107,7 @@ function survey(town: Town) {
   surfaces.sort((a, b) => a.material - b.material)
   const lots = city.blocks.filter((b) => b !== undefined)
   const works = city.works.filter(
-    (b) => Math.hypot(b.x, b.z) < extent && (b.quay || b.mine || b.radius === 76),
+    (b) => Math.hypot(b.x, b.z) < extent && (b.kind || b.quay || b.mine || b.radius === 76),
   )
   const blocks = city.places
     .filter((p) => Math.max(Math.abs(p.x), Math.abs(p.z)) < extent + p.radius)
@@ -115,7 +116,7 @@ function survey(town: Town) {
   const marks: (Point & { name: string })[] = works.map((b) => ({
     x: b.x,
     z: b.z,
-    name: b.quay ? (b.yard > 115 ? 'Cargo harbour' : 'Harbour') : b.mine ? 'Mine' : 'Fort',
+    name: b.kind ? siteNames[b.kind] : b.quay ? (b.yard > 115 ? 'Cargo harbour' : 'Harbour') : b.mine ? 'Mine' : 'Fort',
   }))
   for (const b of blocks) if (b.zone === 'Hospital') marks.push({ x: b.x, z: b.z, name: 'Hospital' })
   const airports = w.airports.nearby(0, 0, extent)
@@ -726,8 +727,9 @@ function inspect(u: number, v: number) {
           s = arr[j + 5]
         const along = dx * c + dz * s
         if (Math.abs(along) <= arr[j + 2] && Math.abs(dz * c - dx * s) <= arr[j + 3]) {
-          const top = style >= 9 && style < 11 ? deckTop(arr[j + 6], style, along) : arr[j + 6]
-          const kind =
+          const beam = style > 11 && style < 12
+          const top = (style >= 9 && style < 11) || beam ? deckTop(arr[j + 6], style, along) : arr[j + 6]
+          const kind = beam ? 'Bridge truss' : style === 12.5 ? 'Bridge pier' :
             structures[Math.floor(style)] ??
             (style === 4.75
               ? 'Storage tank'

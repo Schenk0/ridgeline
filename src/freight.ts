@@ -8,10 +8,15 @@ import { reachLength } from './sphere.ts'
 import { ground, sample, surface, type World } from './terrain.ts'
 import { common } from './shaders.ts'
 
-// Use the same cargo, timing and distance along a route in every chart.
+const cars = 9, coupling = 16
+
+// Keep the cargo and initial phase keyed to the route in every chart.
 // Only project legs within reach of this chart. A convoy can straddle a
 // corner, so place each wagon independently by distance from the origin.
-function schedule({ planet, frame }: Atlas, {paths,channels}: NonNullable<World['districts']>) {
+export function schedule(
+  { planet, frame }: Atlas,
+  { paths, channels }: Pick<NonNullable<World['districts']>, 'paths' | 'channels'>,
+) {
   const { grid, seed } = planet
   const lines = []
   for (const route of civilisation(planet).routes) {
@@ -24,7 +29,7 @@ function schedule({ planet, frame }: Atlas, {paths,channels}: NonNullable<World[
     for (let k = 1; k < path.length; k++) {
       const i = path[k-1], j = path[k]
       const start = total
-      total += reachLength(grid, i, j) * 1000
+      if (!rail) total += reachLength(grid, i, j) * 1000
       if (frame[6]*grid.x[i] + frame[7]*grid.y[i] + frame[8]*grid.z[i] < .97) continue
       // Enter and leave between the piers before turning onto the sea leg.
       const departure = k === 1 && channels.get(i)
@@ -34,21 +39,24 @@ function schedule({ planet, frame }: Atlas, {paths,channels}: NonNullable<World[
         ...(arrival ? [...arrival].reverse() : [project(frame, [grid.x[j],grid.y[j],grid.z[j]])]),
       ] : road?.get(k)
       if (!points) continue
-      // Survey points cluster in tight bends. Allocate time by road length
-      // so the spacing between train cars stays consistent through a curve.
+      // A city entrance can cut almost an entire regional leg. Trains run
+      // on surveyed metres, including across the remaining leg boundaries.
       let lengthSum = 0, at = start
-      for (let n = 1; n < points.length; n++)
-        lengthSum += Math.hypot(points[n].x-points[n-1].x, points[n].z-points[n-1].z)
+      if (!rail) {
+        for (let n = 1; n < points.length; n++)
+          lengthSum += Math.hypot(points[n].x-points[n-1].x, points[n].z-points[n-1].z)
+      }
       for (let n = 1; n < points.length; n++) {
         const a = points[n-1], b = points[n]
         const dx = b.x-a.x, dz = b.z-a.z, length = Math.hypot(dx,dz)
         if (!length) continue
-        const end = at + (total-start)*length/lengthSum
+        const end = at + (rail ? length : (total-start)*length/lengthSum)
         leg.push({ ...a, start: at, end, dx: dx/length, dz: dz/length, length })
         at = end
       }
+      if (rail) total = at
     }
-    if (!leg.length) continue
+    if (!leg.length || (rail && total < cars * coupling)) continue
     const key = hash(path[0], path[path.length-1], seed)
     const gap = sea ? 12000 : rail ? 5800 : 1400
     const count = Math.max(1, Math.ceil(total / gap * Math.min(1, traffic / 110)))
@@ -80,7 +88,7 @@ void main(){
     n.xz=axis*n.xz;
   }else{
     int f=gl_VertexID/6, k=gl_VertexID%6;
-    float u=(k==1||k==2||k==4)?1.:-1.,v=(k==0||k==1||k==3)?0.:1.;
+    float u=(k==1||k==2||k==4)?1.:-1.,v=(k==0||k==1||k==3)?-1.:1.;
     float side=f%2==0?1.:-1.;
     vec3 q=f==4?vec3(u,1.,v):f<2?vec3(side,v,u):vec3(u,v,side);
     n=f==4?vec3(0.,1.,0.):f<2?vec3(side,0.,0.):vec3(0.,0.,side);
@@ -130,9 +138,9 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
       if (Math.max(Math.abs(l.x-x), Math.abs(l.z-z)) > reach+length) continue
       const sign = Math.sign(speed)
       const phaseAtStart = (phase + time*speed - start) % spacing
-      const wagons = rail ? 9 : 1
+      const wagons = rail ? cars : 1
       for (let k = 0; k < wagons; k++) {
-        const offset = (phaseAtStart - sign * k * 16 + 2 * spacing) % spacing
+        const offset = (phaseAtStart - sign * k * coupling + 2 * spacing) % spacing
         for (let d = offset; d < end-start; d += spacing) {
           const along = d*length/(end-start)
           const lane = sea || rail ? 0 : 1.8*sign
@@ -155,9 +163,23 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
             boxes.push(a+dx*u, y+floor+h*.5+slope*u, b+dz*u,h*.5, len*.5,width*.5,dx,dz,
               (color >> 16)/255, ((color >> 8)&255)/255, (color&255)/255, slope*len*.5)
           }
-          box(0,0,rail ? 15 : 10,2.4,1,0x323336)
-          box(rail ? 0 : -1.5,1,rail ? 14 : 7,rail ? 3 : 2.5,3,rail && !k ? 0xe59a26 : paint)
-          if (!rail) box(3.5,1,2.8,2.4,2.2,0xdedfdc)
+          if (!rail) {
+            box(0,0,10,2.4,1,0x323336)
+            box(-1.5,1,7,2.5,3,paint)
+            box(3.5,1,2.8,2.4,2.2,0xdedfdc)
+          } else {
+            for (const axle of [-5,5]) box(axle,0,3.2,2.2,.9,0x232327)
+            box(0,.9,15.8,2.8,.45,0x39393a)
+            if (!k) {
+              box(0,1.35,15,3,2,0xe59a26)
+              box(4.5,3.35,4,3,.95,0x213642)
+              box(4.5,4.3,4.5,3.2,.25,0xf5c354)
+              box(-2.5,3.35,9,2.5,.5,0x474345)
+            } else {
+              box(0,1.35,14.4,3,2.8,paint)
+              if (paint === 0x393e44 || paint === 0x964633) box(0,4.15,13,2.5,.18,0x292527)
+            }
+          }
         }
       }
     }

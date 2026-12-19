@@ -541,6 +541,7 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     float rim=length(yard)+8.*(noise(pos.xz/17.)-.5);
     c=mix(c,light*mix(vec3(.58,.47,.32),vec3(.29,.38,.16),smoothstep(20.,34.,rim)),1.-smoothstep(35.,41.,rim));
   }
+  float sleeper=0.;
   vec3 distances=vec3(225.);
   vec3 streets=vec3(225.);
   for(int j=0;j<4;j++){
@@ -549,6 +550,8 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     vec2 a=offset-p.xy, b=p.zw-p.xy;
     vec2 delta=a-b*clamp(dot(a,b)/max(1.,dot(b,b)),0.,1.);
     int k=int(types&(city?7u:3u))-1;
+    if(k==1&&dot(delta,delta)<distances.y)
+      sleeper=step(.62,fract(dot(a,b)/max(length(b),1.)*1.35));
     if(k>=3)streets[k-3]=min(streets[k-3],dot(delta,delta));
     else distances[k]=min(distances[k],dot(delta,delta));
     types>>=city?3u:2u;
@@ -570,11 +573,33 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
   vec3 asphalt=vec3(.24,.25,.255)+.28*stripe*(1.-smoothstep(.45,2.,aa));
   c=mix(c,light*asphalt,1.-smoothstep(4.5-aa,4.5+aa,d.x));
   float rail=1.-smoothstep(.12,.12+aa,abs(d.y-.88));
-  vec3 ballast=vec3(.426,.359,.295)-.22*rail;
+  vec3 ballast=vec3(.518,.463,.404);
+  if(d.y<1.53)ballast-=.2*mix(.4,sleeper,1.-smoothstep(.1,.45,aa));
+  ballast=mix(ballast,vec3(.21,.22,.23),rail);
   return mix(c,light*ballast,1.-smoothstep(3.1-aa,3.1+aa,d.y));
 }
 vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float light,float fleck){
-  if(plot.z < -10.){
+  if(plot.z < -24.){
+    float angle=plot.z+16.*floor(-plot.z/16.+.5),a=cos(angle),b=sin(angle);
+    vec2 p=plot.xy+mat2(a,-b,b,a)*offset;
+    vec2 q=abs(p);
+    if(plot.z> -40.){
+      float rim=max(q.x-120.,q.y-105.);
+      vec3 yard=vec3(.38,.424,.29);
+      if(min(abs(rim+9.),min(q.y,abs(q.y-51.)))<5.)yard=vec3(.247,.255,.24);
+      vec2 pad=abs(p+vec2(23.,0.));
+      float r=length(pad);
+      if(r<37.)yard=vec3(.45,.46,.441);
+      if(abs(r-30.)<1.5 || pad.y<14. && (abs(pad.x-8.)<2. || pad.x<8.&&pad.y<2.))
+        yard=vec3(1.,.88,.5);
+      c=mix(c,light*yard*(1.+fleck*.32),1.-smoothstep(0.,8.,rim));
+    }else if(plot.z< -56.){
+      float rim=max(q.x-82.,q.y-45.);
+      c=mix(c,light*vec3(.56,.53,.46),1.-smoothstep(0.,6.,rim));
+    }else{
+      c=mix(c,light*vec3(.46,.395,.33),1.-smoothstep(245.,280.,length(q)));
+    }
+  }else if(plot.z < -10.){
     float angle=plot.z+16.,a=cos(angle),b=sin(angle);
     vec2 at=plot.xy+mat2(a,-b,b,a)*offset;
     float lane=1.-smoothstep(5.,7.,min(abs(at.x+29.),abs(at.y)));
@@ -2302,8 +2327,9 @@ void main(){
     if(id>=6)h*=shrink;
     else if(style>=8.)h=30.*shrink;
   }else{
-    h=id<6?top-(style==11.?7.:1.4):top;
-    if(style<11.)h+=offset.x*tan((fract(style)-.5)*3.14159265);
+    bool beam=style>11.&&style<12.;
+    h=id<6?top-(style==11.?7.:style==12.5?100.:beam?.85:1.4):top;
+    if(style<11.||beam)h+=offset.x*tan((fract(style)-.5)*3.14159265);
     if(style>=13. && id<6){
       bool canopy=style>=17.&&style<18.||style>=19.&&style<20.;
       h=canopy?top-.42:style==21.?top-3.:-2.;
@@ -2472,6 +2498,11 @@ void main(){
       lamp=glass*(local.y<3.?1.:.28)*(1.-smoothstep(800.,3300.,range));
     }
   }
+  if(style>4.8&&style<4.9){
+    c=roof?vec3(.32,.363,.245):vec3(.565,.543,.431);
+    if(!roof&&model.y>dimensions.z-2.6&&model.y<dimensions.z-.6)c=vec3(.13,.21,.23);
+    if(!roof&&side&&style<4.82&&abs(model.z)<10.)c=vec3(.25,.275,.25);
+  }
   if(style>=5.)c=vec3(.47,.481,.467);
   if(style>=6. || style>4.24 && style<4.3){
     float tone=style<5.?(t-.25)*25.:t;
@@ -2495,6 +2526,8 @@ void main(){
       if(abs(local.x)>local.y-.75)c*=.65;
     }
   }
+  if(style>11.&&style<12.)c=vec3(.748,.196,.096);
+  if(style==12.5)c=vec3(.532,.511,.465);
   if(style>=13.){
     c=style<14.?vec3(.175,.312,.082):style<15.?mix(vec3(.48,.31,.16),vec3(.22,.257,.244),local.z):vec3(.58,.349,.17);
     if(style>=16.)c=local.z>.5&&max(abs(local.x),abs(local.y))<.84?vec3(.277,.393,.129):vec3(.65,.571,.47);
