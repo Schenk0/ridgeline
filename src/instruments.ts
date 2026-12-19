@@ -1,6 +1,6 @@
 import { N, cell, tau, full, frozenWater, type Region, type World } from './terrain.ts'
 import { drawAttitude } from './attitude.ts'
-import { aboveGround, speedKmh, signedTenths, wholeMetres } from './units.ts'
+import { aboveGround, compassLabel, speedKmh, signedTenths, wholeMetres } from './units.ts'
 import type { Flight } from './flight.ts'
 
 export function readout(id: string, value: string) {
@@ -98,8 +98,9 @@ export function orientation(f: Flight, turn?: number) {
     gear.title = 'Landing gear ' + state.toLowerCase() + (locked ? '' : ' (G)')
     gear.setAttribute('aria-label', gear.title)
   }
-  drawAttitude(f)
-  compass(f.trueHeading, turn)
+  const heading = f.trueHeading
+  drawAttitude(f, heading)
+  compass(heading, turn)
 }
 
 function compass(heading: number, turn?: number) {
@@ -114,7 +115,7 @@ function compass(heading: number, turn?: number) {
     tape.fillRect(x - 1, 39, 2, major ? 16 : 9)
     if (major) {
       const angle = (i + 360) % 360
-      tape.fillText(['N', 'E', 'S', 'W'][angle / 90] ?? String(angle), x, 29)
+      tape.fillText(compassLabel(angle), x, 29)
     }
   }
   if (turn !== undefined) {

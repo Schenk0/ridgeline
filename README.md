@@ -174,7 +174,11 @@ Clouds drift with the planet clock. Changing the time moves the weather, and inc
 
 ## Read the flight instruments
 
-The yellow wings stay fixed as the navball rolls and pitches. Blue is sky and brown is ground. The pitch ladder is marked every 15°. The compass above shows heading.
+The yellow wings stay fixed as the navball rolls and pitches. Blue is sky and brown is ground. The pitch ladder is marked every 15°. Its numbers pass behind the wings.
+
+Follow the white horizon line for compass headings every 30°. The compass at the top of the screen shows your exact heading.
+
+![Compass headings along the navball horizon over the alpine valley on seed 458](docs/navball.png)
 
 Airspeed is on the left, with its rate of change in m/s². On the right, **Above sea level** shows altitude relative to mean sea level (MSL). The arrow and vertical speed in m/s show how fast you’re climbing or descending.
 

@@ -8,3 +8,5 @@ export const signedTenths = new Intl.NumberFormat('en-US', {
 })
 
 export const speedKmh = (metresPerSecond: number) => Math.round(metresPerSecond * 3.6)
+
+export const compassLabel = (degrees: number) => ['N', 'E', 'S', 'W'][degrees / 90] ?? String(degrees)
