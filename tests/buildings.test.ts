@@ -19,3 +19,11 @@ test('the same flight height clears the terrace and intersects the offset tower'
   assert.equal(top(9, 0), 100)
   assert.equal(top(9, 9), 72)
 })
+
+test('fort roofs slope from the peak to the eaves while the gatehouse stays level', () => {
+  const turret = (x: number, z: number) => roofHeight(8, 8, 29, 4.1, x, z)
+  assert.equal(turret(0, 0), 29)
+  assert.equal(turret(4, 0), 24)
+  assert.equal(turret(0, -8), 19)
+  assert.equal(roofHeight(4, 6, 14, 4.05, 4, 6), 14)
+})

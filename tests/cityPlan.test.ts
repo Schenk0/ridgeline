@@ -188,6 +188,40 @@ test('shoreline development follows a sloping bank and grows with the town', () 
   }
 })
 
+test('both banks share paving joints through bends and end at streets around reserved land', () => {
+  const river = (x: number, z: number) => {
+    const water = 40 + z / 200
+    const bank = Math.abs(x - 320 - 90 * Math.sin(z / 230)) - 34
+    return { water, h: water + bank * 0.1 }
+  }
+  const reserved = (x: number, z: number) => x < 340 && Math.abs(z) < 120
+  const { fronts } = cityPlan(site, river, reserved, () => Infinity)
+  const banks = new Set<number>()
+  let length = 0, longest = 0
+  for (const [i, f] of fronts.entries()) {
+    const previous = fronts[i - 1]
+    if (previous?.walk[1] !== f.walk[0]) {
+      assert.ok(f.access)
+      if (previous) assert.ok(previous.access)
+      length = 0
+    } else {
+      assert.equal(previous.walk[2], f.walk[3])
+    }
+    length += 2 * f.half
+    longest = Math.max(longest, length)
+    banks.add(Math.sign(f.s))
+    for (const [j, p] of f.walk.entries()) {
+      const q = f.walk[(j + 1) % 4], r = f.walk[(j + 2) % 4]
+      assert.ok((q.x - p.x) * (r.z - p.z) > (q.z - p.z) * (r.x - p.x))
+      const { h, water } = river(p.x, p.z)
+      assert.ok(h > water && !reserved(p.x, p.z))
+    }
+  }
+  assert.ok(fronts.at(-1)?.access)
+  assert.equal(banks.size, 2)
+  assert.ok(longest > 500)
+})
+
 test('shallow ground alone cannot create a waterfront without a waterline', () => {
   const inland = cityPlan(
     site,

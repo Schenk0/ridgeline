@@ -94,6 +94,11 @@ export function* prepareSettlements(city: Districts) {
     const length = Math.hypot(l.dx, l.dz)
     const c = l.dx / length,
       s = l.dz / length
+    if (l.suspension) {
+      blocks.push(l.x + l.dx / 2, l.z + l.dz / 2, length / 2, l.rail ? 4 : 5.5, c, s,
+        l.y + l.dy / 2, -3 + l.dy / length)
+      continue
+    }
     if (!l.street) blocks.push(l.x + l.dx / 2, l.z + l.dz / 2, length / 2, l.rail ? 3 : 5, c, s, 0, -1)
     streetLamps(l, length, (x, z, h, kind) => lamps.push(x, z, h, kind))
   }

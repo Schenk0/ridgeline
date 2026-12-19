@@ -1,14 +1,15 @@
 import { complete } from './generation.ts'
 import { feed, nearestJunction, type Junction } from './cityPlan.ts'
-import { fieldMargin, localPoint, type Airport } from './airports.ts'
+import { fieldMargin, localPoint, reserved, type Airport } from './airports.ts'
 import { direction, frameAt, project, radiusM, type Atlas } from './chart.ts'
 import { civilisation, type Route } from './civilisation.ts'
+import { spanGorges, type Station } from './gorges.ts'
 import { frontier } from './migration.ts'
 import { hash, mix } from './noise.ts'
 import { planetSample, riverChannels } from './planetTerrain.ts'
 
 export type Point = { x: number; z: number }
-type Station = Point & { y: number }
+type Marker = Point & { span?: number }
 export type Line = Point & {
   dx: number
   dz: number
@@ -16,6 +17,8 @@ export type Line = Point & {
   dy: number
   rail: boolean
   track: boolean
+  bridge?: { a: Point; b: Point }
+  suspension?: [number, number]
   street?: 'local' | 'avenue' | 'walk'
 }
 type Survey = (x: number, z: number) => { h: number; water: number; valley?: number; reserved?: boolean }
@@ -151,6 +154,7 @@ function* traceAlignment(
       stations.push({ x, z, y: Math.max(h, water + 1) })
     }
   }
+  yield* spanGorges(stations, sample, rail)
   // Diffuse short rises and dips into longer grades. Both ends are shared
   // with other roads and must stay at the surveyed junction elevation.
   const profile = stations.map((p) => p.y)
@@ -159,6 +163,7 @@ function* traceAlignment(
       const a = stations[i - 1],
         b = stations[i],
         d = stations[i + 1]
+      if (b.span !== undefined) continue
       const left = Math.hypot(b.x - a.x, b.z - a.z),
         right = Math.hypot(d.x - b.x, d.z - b.z)
       profile[i] = mix(b.y, mix(a.y, d.y, left / (left + right)), 0.55)
@@ -202,22 +207,24 @@ export function* roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
   }
   const verges: { start: Station; end: Station; key: number }[] = []
   function line(
-    a: Point,
-    b: Point,
+    a: Marker,
+    b: Marker,
     rail = false,
     track = false,
     y = NaN,
     end = NaN,
     street?: Line['street'],
+    bridge?: Line['bridge'],
   ) {
     const dx = b.x - a.x,
       dz = b.z - a.z
+    const suspension: Line['suspension'] = a.span !== undefined && b.span !== undefined ? [a.span, b.span] : undefined
     if (Math.max(Math.abs(dx), Math.abs(dz)) > 96) {
-      const mid = { x: a.x + dx / 2, z: a.z + dz / 2 }
-      line(a, mid, rail, track, y, (y + end) / 2, street)
-      line(mid, b, rail, track, (y + end) / 2, end, street)
+      const mid = { x: a.x + dx / 2, z: a.z + dz / 2, span: suspension && (suspension[0] + suspension[1]) / 2 }
+      line(a, mid, rail, track, y, (y + end) / 2, street, bridge)
+      line(mid, b, rail, track, (y + end) / 2, end, street, bridge)
     } else if (dx * dx + dz * dz > 1) {
-      const segment = { x: a.x, z: a.z, dx, dz, y, dy: end - y, rail, track, street }
+      const segment = { x: a.x, z: a.z, dx, dz, y, dy: end - y, rail, track, street, bridge, suspension }
       lines.push(segment)
       const key = sector(a.x) * 65536 + sector(a.z)
       const bucket = sectors.get(key)
@@ -251,7 +258,7 @@ export function* roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
         (x, z) => rivers(x, z).coverage > 0,
       ))
     if (key !== undefined) currentSurveys.set(key, stations)
-    return stations.map((p) => ({ ...world(p.x, p.z), y: p.y }))
+    return stations.map((p) => ({ ...world(p.x, p.z), y: p.y, span: p.span }))
   }
   function pave(points: Station[]) {
     for (let n = 1; n < points.length; n++)
@@ -375,6 +382,7 @@ export function* roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
     lines.length = 0
     sectors.clear()
     const paths = new Map<Route, Map<number, Point[]>>()
+    const railEnds: { gate: Point; stop: Point; next: Point; side: number }[] = []
     // Shared portions can be traversed in either direction.
     const paved = new Map<Station, Set<Station>>()
     function covered(a: Station, b: Station) {
@@ -405,10 +413,14 @@ export function* roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
           if (!leg) continue
           for (let n = start ? leg.length - 2 : 1; n >= 0 && n < leg.length; n += step) {
             const p = leg[n]
+            if (p.span !== undefined || leg[n - step].span !== undefined) continue
             const last = start ? k === 1 && n === 0 : k === path.length - 1 && n === leg.length - 1
             if (!last && Math.hypot(p.x - local.x, p.z - local.z) > radius) continue
             const gate = nearestJunction(p, nodes, last ? Infinity : 105)
             if (!gate) continue
+            // A street can skirt an approach where its parallel track and
+            // platform would intrude. Keep looking for a wider landing.
+            if (route.rail && !last && fields.some(a => reserved(a, gate.x, gate.z, 65))) continue
             const entry = { x: gate.x, z: gate.z, y: gate.h }
             const outside = leg[n - step]
             const approach =
@@ -430,7 +442,7 @@ export function* roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
       yield* enter(true)
       yield* enter(false)
       const travel = new Map<number, Point[]>()
-      let previous: Point | undefined
+      let previous: Marker | undefined
       for (const [k, leg] of legs) {
         for (let i = 1; i < leg.length; i++) {
           const a = leg[i - 1],
@@ -446,26 +458,44 @@ export function* roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
           travel.set(k, from.length || to.length ? [...from.reverse(), ...leg, ...to] : leg)
           continue
         }
-        // Keep the train alongside the approach, ending at the city edge.
+        // Offset the rails before setting out platforms on the outer side.
         const track: Point[] = []
         if (!legs.has(k - 1)) previous = undefined
         for (let n = 0; n < leg.length; n++) {
           const a = leg[n - 1] ?? leg[n],
             b = leg[n + 1] ?? legs.get(k + 1)?.[1] ?? leg[n]
           const m = 11 / (Math.hypot(b.x - a.x, b.z - a.z) || 1)
-          const next: Point =
-            !n && previous ? previous : { x: leg[n].x - (b.z - a.z) * m, z: leg[n].z + (b.x - a.x) * m }
-          if (n) line(track[n - 1], next, true, false, leg[n - 1].y, leg[n].y)
+          const next: Marker = !n && previous ? previous : {
+            x: leg[n].x - (b.z - a.z) * m,
+            z: leg[n].z + (b.x - a.x) * m,
+            span: leg[n].span,
+          }
           track.push(next)
           previous = next
         }
+        // Leave the intersection clear for a forecourt. Trim the actual
+        // travel path too, and never put a terminal on a chart boundary.
+        for (const side of [1, -1]) {
+          const n = side === 1 ? 0 : leg.length - 1
+          const gate = leg[n]
+          if (!feeders.has(gate)) continue
+          const stop = track[n], next = track[n + side]
+          const run = Math.hypot(next.x - stop.x, next.z - stop.z)
+          const t = Math.min(0.45, 22 / run)
+          stop.x = mix(stop.x, next.x, t)
+          stop.z = mix(stop.z, next.z, t)
+          railEnds.push({ gate, stop, next, side })
+        }
+        for (let n = 1; n < track.length; n++)
+          line(track[n - 1], track[n], true, false, leg[n - 1].y, leg[n].y)
         travel.set(k, track)
       }
       paths.set(route, travel)
     }
     return {
       paths,
-      verges: verges.filter(({ start, end }) => covered(start, end)),
+      railEnds,
+      verges: verges.filter(({ start, end }) => start.span === undefined && end.span === undefined && covered(start, end)),
     }
   }
   return { lines, line, access, finish, nearby }

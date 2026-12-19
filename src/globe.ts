@@ -1,7 +1,10 @@
 import { latitudeGLSL } from './climate.ts'
-import { landscape, regionalGLSL, type CloseView } from './landscape.ts'
+import { type landscape, regionalGLSL, type CloseView } from './landscape.ts'
 import { rockTypes, type Planet, type Vector } from './geology.ts'
 import { iceGLSL } from './ice.ts'
+import { radiusM } from './chart.ts'
+import { regionalSpan, surfaceMap } from './surfaceMap.ts'
+import { planetFields } from './planetTerrain.ts'
 import { lakeFields } from './riverSurface.ts'
 import { civilisation, generations, independence, statehood, townRadius } from './civilisation.ts'
 import { societyKeys } from './societyMap.ts'
@@ -159,6 +162,10 @@ precision highp float;
 precision highp int;
 precision highp samplerCube;
 uniform samplerCube relief, geology, ids, processes, origins, people, resources;
+uniform highp sampler2D streets, streams;
+uniform highp sampler3D grainField;
+uniform vec4 chart;
+uniform float chartWidth, riverWidth, detail;
 uniform float generation;
 uniform vec3 sun;
 uniform bool cycle;
@@ -203,6 +210,25 @@ vec3 surface(float h, float wet, float lat, float grain) {
 }
 ${overlays}
 ${regionalGLSL}
+// Match the survey's seeded headlands and coves as they become resolvable.
+vec3 octave(vec3 q){
+  vec3 t=fract(q);
+  return 2.*textureLod(grainField,(floor(q)+t*t*(3.-2.*t)+.5)/64.,0.).xyz-1.;
+}
+vec2 coastBed(vec3 p, float reliefMetres){
+  float blend=1.-smoothstep(18000.,85000.,riverWidth);
+  mat3 twist=mat3(0.,.8,.6,-.8,.36,-.48,-.6,-.48,.64);
+  vec3 q=twist*(p*${radiusM}.);
+  vec3 hill=octave(q/1100.);
+  vec3 spur=octave(twist*q/390.+hill*.33);
+  vec3 ledge=octave(q/132.+spur*.47);
+  float inlet=textureLod(inlets,p,0.).x;
+  float warp=(1.-.7*smoothstep(500.,2500.,reliefMetres))*(1.-smoothstep(.25,.5,inlet));
+  vec3 site=p+(152.*hill+57.*spur+15.*ledge)*warp*blend/${radiusM}.;
+  vec2 bed=terrainAt(site,true).xy;
+  bed.x+=(4.*ledge.z+1.6*spur.x)*(1.-smoothstep(10.,260.,abs(bed.x)))*blend;
+  return bed;
+}
 float territory(vec3 p){
   vec4 data=texture(people,p);
   if(data.y>generation)return 0.;
@@ -272,7 +298,7 @@ void main(){
   vec4 terrain=texture(relief,p);
   vec4 change=texture(processes,p);
   bool before=stage>0;
-  vec2 bed=terrainAt(p,false).xy;
+  vec2 bed=riverWidth>0.?coastBed(p,change.x):terrainAt(p,false).xy;
   float h=before?ground(p):bed.x;
   float lake=before?0.:smoothstep(0.,2.,bed.y);
   float level=h+(before?0.:max(0.,bed.y));
@@ -310,7 +336,7 @@ void main(){
       shade=mix(shade,1.,mask);
     }
   }else{
-    c=layer>=11?societyColor(p,h,lake):layerColor(p,h,level,lake,.78*smoothstep(0.,5.,texture(ids,p).z));
+    c=layer>=11?societyColor(p,h,lake):layerColor(p,h,level,lake,.78*smoothstep(0.,5.,texture(ids,p).z)*float(riverWidth==0.));
     if(layer==10 && (level<0. || lake>.5))shade=1.;
   }
   c*=shade*mix(.84+.29*sunlit,.94+.15*sunlit,layer==0?0.:1.);
@@ -327,7 +353,20 @@ void main(){
     c*=mix(vec3(.18,.24,.39),vec3(1.),twilight);
     c+=vec3(.18,.057,.013)*exp(-abs(sunlit)*13.);
   }
-  if(level>0. && lake<.5)c=settlements(c,p,sunlit,fine,z);
+  if(level>0. && lake<.5)c=settlements(c,p,sunlit,fine,z*(1.-detail));
+  // Use the disc coordinates directly. At street scale subtracting two
+  // planet positions in the shader would lose the low bits of the offset.
+  vec2 metres=uv*${radiusM}.;
+  if(riverWidth>0.){
+    float river=texture(streams,metres/riverWidth+.5).r*smoothstep(-1.6,.1,h);
+    float day=smoothstep(-.13,.14,sunlit);
+    c=mix(c,layer==5?vec3(.23,.85,1.):mix(vec3(.045,.15,.23),vec3(.11,.47,.59),day),river);
+  }
+  if(chartWidth>0.){
+    vec2 q=mat2(chart.z,chart.w,chart.w,-chart.z)*metres*(1.+r*r/6.)+chart.xy;
+    vec4 ink=texture(streets,q/chartWidth+.5);
+    c=c*(1.-ink.a)+ink.rgb;
+  }
   color=vec4(c,globe?1.:1.-.6*smoothstep(1.-aa,1.+aa,r));
 }`
 
@@ -352,23 +391,25 @@ export type View = {
   displacement: number, moving: boolean, generation?: number, sun?: Vector, spin?: number[]
 }
 
-export function globe(canvas: HTMLCanvasElement) {
+export function globe(canvas: HTMLCanvasElement, survey?: typeof landscape) {
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: true })
   if (!gl) throw Error('Enable WebGL 2 to explore the planet.')
   // Resolving multisampled IDs at a silhouette would decode a different location.
   // Keep the displayed frame intact and rasterize just the pointer sample here.
-  const target = gl.createFramebuffer()
-  gl.bindFramebuffer(gl.FRAMEBUFFER, target)
-  for (const [attachment, format] of [[gl.COLOR_ATTACHMENT0, gl.RGBA8], [gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24]]) {
-    const buffer = gl.createRenderbuffer()
-    gl.bindRenderbuffer(gl.RENDERBUFFER, buffer)
-    gl.renderbufferStorage(gl.RENDERBUFFER, format, 1, 1)
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, buffer)
+  const target = survey && gl.createFramebuffer()
+  if (target) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+    for (const [attachment, format] of [[gl.COLOR_ATTACHMENT0, gl.RGBA8], [gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24]]) {
+      const buffer = gl.createRenderbuffer()
+      gl.bindRenderbuffer(gl.RENDERBUFFER, buffer)
+      gl.renderbufferStorage(gl.RENDERBUFFER, format, 1, 1)
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, buffer)
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   }
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   const sample = (x: number, y: number, draw: () => void) => {
     const pixel = new Uint8Array(4)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target!)
     gl.viewport(-Math.floor(x), Math.floor(y) + 1 - canvas.height, canvas.width, canvas.height)
     gl.clearColor(1,1,1,1)
     gl.clear(gl.COLOR_BUFFER_BIT)
@@ -394,7 +435,25 @@ export function globe(canvas: HTMLCanvasElement) {
     gl.uniform1i(uniform(name), unit)
     return unit
   })
+  // Only the standalone geology viewer supplies the perspective renderer.
   let local: ReturnType<typeof landscape> | undefined
+  let map: ReturnType<typeof surfaceMap> | undefined
+  const side = 768
+  let channels: Uint8Array<ArrayBuffer> | undefined
+  for (const [unit, name] of [[5, 'streams'], [13, 'streets']] as const) {
+    gl.activeTexture(gl.TEXTURE0 + unit)
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, unit === 5 ? gl.LINEAR : gl.LINEAR_MIPMAP_LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.uniform1i(uniform(name), unit)
+  }
+  gl.uniform1i(uniform('grainField'), 6)
+  if (!survey) {
+    gl.activeTexture(gl.TEXTURE6)
+    gl.bindTexture(gl.TEXTURE_3D, gl.createTexture())
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  }
   let planet: Planet
   let streams: Int32Array
   const sphere = (n = planet.grid.size) => {
@@ -409,13 +468,18 @@ export function globe(canvas: HTMLCanvasElement) {
   }
   return {
     upload(world: Planet, main: Int32Array) {
+      map = undefined
       planet = world
       streams = main
       gl.useProgram(program)
       gl.uniform1ui(uniform('terrainSeed'), world.seed)
       local?.upload(world, main)
       const { grid: { size }, height, base, crust, moisture, distance, uplift, flow, plate, kind } = world
-      const { depth, level, weight, inlets } = lakeFields(world)
+      if (!survey) {
+        gl.activeTexture(gl.TEXTURE6)
+        gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 64, 64, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, planetFields(world).grain)
+      }
+      const { depth, level, weight, inlets } = survey ? lakeFields(world) : planetFields(world)
       const society = civilisation(world)
       const count = size * size
       const data = new Float32Array(count * 4)
@@ -525,15 +589,38 @@ export function globe(canvas: HTMLCanvasElement) {
       return [Math.sin(lon) * Math.cos(lat), Math.sin(lat), Math.cos(lon) * Math.cos(lat)]
     },
     draw(view: View, close?: CloseView) {
-      if (close) {
+      if (close && survey) {
         if (!local) {
-          local = landscape(gl, compile, overlays, sample)
+          local = survey(gl, compile, overlays, sample)
           local.upload(planet, streams)
         }
         if (close.opacity === 1) return local.draw(view, close)
       }
       gl.useProgram(program)
       gl.viewport(0, 0, canvas.width, canvas.height)
+      const span = Math.max(canvas.width, canvas.height) * radiusM / view.scale
+      const sheet = !survey && view.surface && span <= regionalSpan
+        ? (map ??= surfaceMap(true))(planet, view.frame, span, 0, view.moving, view.chart, view.sun) : undefined
+      gl.uniform1f(uniform('chartWidth'), sheet?.width ?? 0)
+      gl.uniform1f(uniform('detail'), sheet?.detail ?? 0)
+      if (sheet) {
+        gl.uniform4fv(uniform('chart'), sheet.transform)
+        if (sheet.repaint) {
+          gl.activeTexture(gl.TEXTURE13)
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet.canvas)
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+          gl.generateMipmap(gl.TEXTURE_2D)
+        }
+      }
+      const width = sheet || (!survey && view.layer === 5 && span <= regionalSpan) ? Math.max(2400, span) : 0
+      gl.uniform1f(uniform('riverWidth'), width)
+      if (width) {
+        channels ??= new Uint8Array(side * side * 4)
+        planetFields(planet).raster(view.frame, width, side, channels)
+        gl.activeTexture(gl.TEXTURE5)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, channels)
+      }
       gl.uniform2f(uniform('viewport'), canvas.width, canvas.height)
       gl.uniform1f(uniform('scale'), view.scale)
       gl.uniformMatrix3fv(uniform('frame'), false, view.frame)
@@ -555,7 +642,7 @@ export function globe(canvas: HTMLCanvasElement) {
         }
         sphere()
       } else gl.drawArrays(gl.TRIANGLES, 0, 3)
-      if (close) return local!.draw(view, close)
+      return close ? local?.draw(view, close) : sheet?.places
     },
   }
 }

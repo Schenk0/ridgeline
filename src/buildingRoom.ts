@@ -1,5 +1,5 @@
 import { mat4 } from 'gl-matrix'
-import { buildingBatch } from './buildings.ts'
+import { battlements, buildingBatch, fort } from './buildings.ts'
 import { cityPlan, lots } from './cityPlan.ts'
 import { compileProgram } from './mesh.ts'
 import { clamp } from './noise.ts'
@@ -103,6 +103,7 @@ const samples = [
   [3.063, 3.376, 3.54, 3.805],
   [4.99, 4.91],
   [4.35, 4.45, 4.55, 4.65],
+  [],
 ]
 let variant = 0,
   sun = 0,
@@ -126,8 +127,12 @@ function load() {
     [12, 10, 9 + 8 * (t % 1)],
     variant ? [9, 9, 14] : [13, 10, 22],
     [8, 7, 9],
+    [50, 50, 45],
   ][scene]
-  const group = scene ? [[0, 0, a, b, 1, 0, h, t]] : city
+  const castle = scene === 7
+  const group = castle
+    ? [...fort, ...battlements].map(([u, v, a, b, h, t]) => [u, v, a, b, 1, 0, h, t])
+    : scene ? [[0, 0, a, b, 1, 0, h, t]] : city
   // Ground plane, street strips, then a soft contact shadow per lot.
   const plate = [[0, 0, 12000, 12000, 1, 0, 0, 1]]
   if (!scene) {
@@ -136,12 +141,14 @@ function load() {
       plate.push([u + du / 2, v + dv / 2, l / 2 + w * 0.45, w / 2 + 1.6, du / l, dv / l, 0, 2])
     }
   }
-  for (const [u, v, a, b, c, s] of group) plate.push([u, v, a + 4, b + 4, c, s, 0, 3])
+  for (const [u, v, a, b, c, s, , style] of group) {
+    if (style !== 4.02) plate.push([u, v, a + 4, b + 4, c, s, 0, 3])
+  }
   gl.bindBuffer(gl.ARRAY_BUFFER, groundBuffer)
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(plate.flat()), gl.STATIC_DRAW)
   baseCount = plate.length
   batch.upload(new Float32Array(group.flat()))
-  variants.hidden = !scene
+  variants.hidden = !samples[scene].length
   variants.querySelector('span')!.textContent = variant + 1 + ' / ' + samples[scene].length
   caption.textContent =
     (scene ? a * 2 + ' × ' + b * 2 + ' m footprint' : group.length + ' lots') + ' · Level ground'
@@ -152,7 +159,7 @@ function load() {
   x = z = 0
   y = scene ? h * 0.48 : 34
   tilt = scene ? 0.36 : 0.44
-  angle = scene ? 0.62 : -0.6
+  angle = castle ? -2.05 : scene ? 0.62 : -0.6
   distance(ranges[0])
 }
 function pressed(id: string, key: number) {

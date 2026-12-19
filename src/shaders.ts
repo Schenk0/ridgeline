@@ -1,6 +1,7 @@
 import { pavedLength } from './airports.ts'
 import { atmosphere, celestial, clouds, lighting, weather } from './sky.ts'
 import { latitudeGLSL } from './climate.ts'
+import { bases } from './infrastructure.ts'
 import { lifetime, samples } from './trails.ts'
 import { radiusM } from './chart.ts'
 import { iceEdge, iceShading } from './ice.ts'
@@ -114,6 +115,10 @@ float solarHeight(vec3 p){
 }
 float night(vec3 p){
   return 1.-smoothstep(-.11,.03,solarHeight(p));
+}
+// Warm reflected light preserves the colour and contrast of the material.
+vec3 cityLight(vec3 c,float power,float range){
+  return vec3(1.,.58,.23)*(.17+.86*c)*power*exp(-.00016*range);
 }
 float visibleSun(){
   return sun.y+horizon.x;
@@ -617,17 +622,18 @@ uniform float opacity;
 uniform sampler2D overlayMap;
 uniform sampler2D numbers;
 in vec3 pos;
-ivec2 districtCell(){return ivec2(floor((pos.xz+12.)/24.)) & 1023;}
+ivec2 districtCell(vec2 p){return ivec2(floor((p+12.)/24.)) & 1023;}
+float streetGlow=0.;
 // Round caps overlap at a bend. Taking the minimum first also keeps a
 // through road continuous where a second road or farm lane joins it.
-vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
+vec3 corridor(vec2 pos,vec3 c,vec4 plot,vec2 offset,float pixel,float light){
   if(plot.w==0.)return c;
-  uvec4 lines=texelFetch(districtMap,districtCell()+ivec2(0,1024),0);
+  uvec4 lines=texelFetch(districtMap,districtCell(pos)+ivec2(0,1024),0);
   bool city=plot.w<0.;
   uint code=uint(max(0.,plot.w)), types=city?uint(-plot.w):code&255u;
   if(code>255u){
     vec2 yard=vec2((uvec2(code)>>uvec2(8,16))&255u)-128.-offset;
-    float rim=length(yard)+8.*(noise(pos.xz/17.)-.5);
+    float rim=length(yard)+8.*(noise(pos/17.)-.5);
     c=mix(c,light*mix(vec3(.58,.47,.32),vec3(.29,.38,.16),smoothstep(20.,34.,rim)),1.-smoothstep(35.,41.,rim));
   }
   float sleeper=0.;
@@ -639,6 +645,17 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     vec2 a=offset-p.xy, b=p.zw-p.xy;
     vec2 delta=a-b*clamp(dot(a,b)/max(1.,dot(b,b)),0.,1.);
     int k=int(types&(city?7u:3u))-1;
+    // Reconstruct the nearest streetLamps sample on this encoded segment.
+    if((k==3 || k==4) && sun.y<.07){
+      float len=length(b), count=round(len/(k==4?39.:65.));
+      if(count>0.){
+        vec2 axis=b/len;
+        float slot=clamp(floor(dot(a,axis)*count/len),0.,count-1.);
+        vec2 bulb=(slot+.5)*b/count+vec2(-axis.y,axis.x)*(k==4?8.5:3.8);
+        float pool=1.-smoothstep(1.,k==4?19.:14.,length(a-bulb));
+        streetGlow=max(streetGlow,pool*(k==4?1.12:.9));
+      }
+    }
     if(k==1&&dot(delta,delta)<distances.y)
       sleeper=step(.62,fract(dot(a,b)/max(length(b),1.)*1.35));
     if(k>=3)streets[k-3]=min(streets[k-3],dot(delta,delta));
@@ -652,6 +669,7 @@ vec3 corridor(vec3 c,vec4 plot,vec2 offset,float pixel,float light){
     vec3 gap=sqrt(streets);
     c=mix(c,light*vec3(.76,.67,.53),1.-smoothstep(2.5-aa,2.5+aa,gap.z));
     float curb=min(gap.x-3.2,gap.y-8.);
+    streetGlow+=.38*(1.-smoothstep(-2.,7.,curb));
     vec3 walk=mix(vec3(.74,.698,.61),vec3(.91,.855,.74),1.-smoothstep(.09,.22+aa,abs(curb-.24)));
     c=mix(c,light*walk,1.-smoothstep(2.85-aa,2.85+aa,curb));
     float stripe=1.-smoothstep(.15,.16+aa,min(gap.y,abs(gap.y-7.5)));
@@ -675,15 +693,22 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
     float angle=plot.z+16.*floor(-plot.z/16.+.5),a=cos(angle),b=sin(angle);
     vec2 p=plot.xy+mat2(a,-b,b,a)*offset;
     vec2 q=abs(p);
-    if(plot.z> -40.){
-      float rim=max(q.x-120.,q.y-105.);
+    if(plot.z< -72.){
+      int plan=int(round(-plot.z/16.))-5;
+      vec2 extent=vec2[](${bases.map(({u,v}) => `vec2(${u}.,${v}.)`).join(',')})[plan];
+      float rim=max(q.x-extent.x,q.y-extent.y);
       vec3 yard=vec3(.38,.424,.29);
-      if(min(abs(rim+9.),min(q.y,abs(q.y-51.)))<5.)yard=vec3(.247,.255,.24);
-      vec2 pad=abs(p+vec2(23.,0.));
-      float r=length(pad);
-      if(r<37.)yard=vec3(.45,.46,.441);
-      if(abs(r-30.)<1.5 || pad.y<14. && (abs(pad.x-8.)<2. || pad.x<8.&&pad.y<2.))
-        yard=vec3(1.,.88,.5);
+      float lane=min(abs(rim+10.),q.y);
+      if(plan>0)lane=min(lane,abs(q.y-48.));
+      if(plan==2)lane=min(lane,abs(q.y-94.));
+      if(lane<5.)yard=vec3(.247,.255,.24);
+      if(plan>0){
+        vec2 pad=abs(vec2(plan==2?q.x-48.:p.x+23.,p.y));
+        float r=length(pad);
+        if(r<37.)yard=vec3(.45,.46,.441);
+        if(abs(r-30.)<1.5 || pad.y<14. && (abs(pad.x-8.)<2. || pad.x<8.&&pad.y<2.))
+          yard=vec3(1.,.88,.5);
+      }
       c=mix(c,light*yard*(1.+fleck*.32),1.-smoothstep(0.,8.,rim));
     }else if(plot.z< -56.){
       float rim=max(q.x-82.,q.y-45.);
@@ -699,7 +724,7 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
     vec3 pavement=mix(vec3(.46,.456,.42),vec3(.255,.26,.26),lane);
     if(abs(at.x+29.)<.25 && fract(at.y*.08)<.6 || abs(abs(at.x+29.)-6.)<.36 || abs(at.x-9.)<.55)
       pavement=vec3(.94,.74,.28);
-    return corridor(light*pavement*(1.-.06*seam+.22*fleck),plot,offset,pixel,light);
+    return corridor(pos.xz,light*pavement*(1.-.06*seam+.22*fleck),plot,offset,pixel,light);
   }else if(max(useMask.x,useMask.y)>.03){
     float phase=floor((plot.z+4.)/16.), angle=plot.z-phase*16.;
     float a=cos(angle), b=sin(angle);
@@ -756,7 +781,7 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
     vec3 stone=light*vec3(.748,.715,.653)*(.89+.105*fleck+.11*tile);
     if(yard.w==8.){
       float bars=step(.49,fract(yard.y*9.));
-      return mix(corridor(c,plot,offset,pixel,light),vec3(.92,.9,.845)*light,bars*(1.-smoothstep(.48,2.,pixel)));
+      return mix(corridor(pos.xz,c,plot,offset,pixel,light),vec3(.92,.9,.845)*light,bars*(1.-smoothstep(.48,2.,pixel)));
     }
     if(yard.w>0.){
       float x=abs(yard.x),y=yard.y;
@@ -798,7 +823,7 @@ vec3 developLand(vec3 c,vec4 plot,vec2 offset,vec3 useMask,float pixel,float lig
     }
     c=mix(c,ground,distantLots);
   }
-  return corridor(c,plot,offset,pixel,light);
+  return corridor(pos.xz,c,plot,offset,pixel,light);
 }
 
 // Distance to the yellow taxiway centre line. Two quarter circles
@@ -1100,7 +1125,7 @@ void main(){
     return;
   }
   float distanceToEye=length(pos-eye);
-  vec4 plot=uintBitsToFloat(texelFetch(districtMap,districtCell(),0));
+  vec4 plot=uintBitsToFloat(texelFetch(districtMap,districtCell(pos.xz),0));
   vec2 lotOffset=mod(pos.xz+12.,24.)-12.;
   float contact=1.-smoothstep(8.,24.,distanceToEye);
   vec3 beachSlope=vec3(0.);
@@ -1441,6 +1466,16 @@ void main(){
   vec3 highlights=max(vec3(0.),c-.74);
   c=min(c,vec3(.74))+.26*(1.-exp(-highlights/.26));
   vec3 shaded=fog(c,pos);
+  // The filtered land-use channel already holds the planner's block density.
+  // Include adjacent lots at street edges, then fade with the terrain cache.
+  float dark=night(pos);
+  if(dark>0. && waterDepth<=0.){
+    vec2 stepUV=vec2(cell/span,0.);
+    float around=textureLod(runoff,tex+stepUV,0.).b+textureLod(runoff,tex-stepUV,0.).b+
+                 textureLod(runoff,tex+stepUV.yx,0.).b+textureLod(runoff,tex-stepUV.yx,0.).b;
+    float density=.48*useMask.y+.13*around;
+    shaded+=cityLight(c,dark*(.52*density+streetGlow),distanceToEye);
+  }
   if(transmission>0.){
     float glancing=1.-clamp((eye.y-pos.y)/distanceToEye,0.,1.);
     float bed=transmission*(1.-smoothstep(0.,.09,waterDepth)*(.26+.52*pow(glancing,4.)));
@@ -2465,7 +2500,7 @@ layout(location=2) in vec4 roof;
 out vec3 model;
 out vec3 where;
 flat out vec4 dimensions;
-flat out vec3 lighting;
+flat out vec4 lighting;
 flat out vec2 climateTint;
 flat out vec4 upper;
 void main(){
@@ -2484,12 +2519,13 @@ void main(){
   if(style>=18.&&style<20.)corner*=inversesqrt(1.+.45*min(abs(corner.x),abs(corner.y)));
   vec2 offset=corner*lot.zw;
   float top=building.z;
-  float h=id<6?-9.:style<4.?roof.w:top;
+  float h=id<6?-9.:style<4.24?roof.w:top;
+  if(style>4. && style<4.04)h=id<6?8.5:top;
   if(id>=12){
     vec2 side=vec2(id%4==0||id%4==3?-1:1,id%4<2?-1:1);
-    offset=side*roof.xy+vec2(roof.z,0.);
+    offset=style>=9.&&style<13.?side*lot.zw:side*roof.xy+vec2(roof.z,0.);
     if(style<1.68)h=top+(style<1.?.46:.33)*(roof.x>0.?lot.w:lot.z);
-    else if(id>=16)h=top;
+    else if(id>=16 || (style>=4. && style<4.24))h=top;
   }
   float shrink=1.-smoothstep(8100.,9900.,d);
   if(style<9.){
@@ -2497,7 +2533,10 @@ void main(){
     else if(style>=8.)h=30.*shrink;
   }else{
     bool beam=style>11.&&style<12.;
-    h=id<6?top-(style==11.?7.:style==12.5?100.:beam?.85:1.4):top;
+    // Close the underside of elevated decks with the first ring.
+    if(style<13. && id<6)offset=vec2(0.);
+    float depth=style==12.5?100.:style>12.5?(style-12.5)*1024.:beam?.85:1.4;
+    h=style<13.&&id<12?top-depth:top;
     if(style<11.||beam)h+=offset.x*tan((fract(style)-.5)*3.14159265);
     if(style>=13. && id<6){
       bool canopy=style>=17.&&style<18.||style>=19.&&style<20.;
@@ -2510,8 +2549,9 @@ void main(){
   where=vec3(p.x,base+h,p.y);
   model=vec3(offset.x,h,offset.y);
   dimensions=vec4(lot.zw,top,style);
-  upper=style<4.?roof:vec4(0.,0.,0.,top);
-  lighting=vec3(sun.xz*axis,.6+.4*textureLod(field,uv(root),0.).b);
+  upper=style<4.24?roof:vec4(0.,0.,0.,top);
+  float density=style<5. && sun.y<.07?textureLod(runoff,uv(root),0.).b:0.;
+  lighting=vec4(sun.xz*axis,.6+.4*textureLod(field,uv(root),0.).b,density*shrink);
   vec2 site=textureLod(climateMap,uv(root),0.).rg;
   climateTint=1.-smoothstep(vec2(.12,.22),vec2(.45,.48),site.yx);
   gl_Position=vp*vec4(curved(where),1.);
@@ -2519,6 +2559,35 @@ void main(){
 
 export const houseVert = common + houseModel
 const windows = `
+// Filter lit suites in building space, so grazing facades keep their rows
+// even when the individual panes are narrower than a pixel.
+float suites(vec2 p,float seed){
+  vec2 i=floor(p),f=smoothstep(.15,.85,fract(p));
+  vec4 a=fract((i.x+vec4(0,1,0,1))*.1031);
+  vec4 b=fract((i.y+vec4(0,0,1,1))*.103);
+  float c=fract(seed*.0973);
+  vec4 h=a*(b+33.33)+b*(c+33.33)+c*(a+33.33);
+  vec4 rooms=fract((a+b+2.*h)*(c+h));
+  return mix(mix(rooms.x,rooms.y,f.x),mix(rooms.z,rooms.w,f.x),f.y);
+}
+vec4 towerFacade(vec3 model,vec3 n,float style,float pixel,float border){
+  float t=fract(style), tone=fract(t*13.);
+  float seed=t*107.+dot(round(n.xz),vec2(.23,.46));
+  vec2 p=vec2(abs(n.x)>.7?model.z:model.x,model.y);
+  float broad=suites(p/vec2(17.,8.),seed);
+  float rooms=suites(p/vec2(5.,3.7),seed+1.);
+  float rows=abs(fract(p.y/3.7)-.5);
+  float band=1.-.7*smoothstep(.22,.5,rows)*(1.-smoothstep(1.3,3.7,pixel));
+  float occupied=mix(rooms,broad,smoothstep(2.4,8.,pixel));
+  // Corner piers and unlit service floors separate overlapping silhouettes.
+  float frame=smoothstep(0.,2.8,border);
+  float service=abs(fract(p.y/25.9+t)-.5);
+  band*=mix(.32,1.,smoothstep(.015,.13,service));
+  float lit=smoothstep(.41,.86,occupied)*band*frame;
+  vec3 glass=mix(vec3(.12,.22,.29),vec3(.54,.62,.65),tone);
+  glass*=(.79+.52*occupied)*(.7+.3*band)*(.68+.32*frame);
+  return vec4(glass,(.016+.39*lit)*smoothstep(0.,5.,p.y));
+}
 vec3 windowLight(float style,vec3 p){
   float tone=style>=2. && style<3.?fract(fract(style)*13.):.12;
   vec3 glow=mix(vec3(1.,.59,.23),vec3(.76,.87,1.),tone);
@@ -2530,7 +2599,7 @@ export const houseFrag = common + windows + `
 in vec3 model;
 in vec3 where;
 flat in vec4 dimensions;
-flat in vec3 lighting;
+flat in vec4 lighting;
 flat in vec2 climateTint;
 flat in vec4 upper;
 out vec4 color;
@@ -2642,6 +2711,9 @@ void main(){
       c=mix(paint,glass,mix(coverage,mask,detail));
       lamp=mix(coverage*.28,mask*step(.57,room)*(.46+.52*seed),detail);
       if(tower){
+        vec4 facade=towerFacade(model,n,style,length(vec2(dx.y,dy.y)),border);
+        c=mix(facade.rgb,c,detail);
+        lamp=mix(facade.a,lamp,detail);
         if(tone>.42 && border<.65){
           c=mix(c,paint,detail);
           lamp*=1.-detail;
@@ -2670,6 +2742,50 @@ void main(){
       }
       if(level<0.){c=paint;lamp=0.;}
       c*=.72+.28*smoothstep(.0,2.,level);
+    }
+  }else if(style<4.24){
+    float x=local.x, y=model.y, top=upper.w-y;
+    float w=side?dimensions.y:dimensions.x;
+    bool turret=style>4.08;
+    bool gate=style>4.04 && !turret;
+    // Stagger the stone courses and pick out the dressed corners and coping.
+    vec2 stone=local.xy*vec2(.93,1.9);
+    stone.x+=.5*mod(floor(stone.y),2.);
+    vec2 seam=fract(stone);
+    c=vec3(.73,.65,.52)*(.94+fine*(.18*suites(floor(stone),0.)-.19*step(min(seam.x,seam.y),.08)));
+    if(roof){
+      if(turret){
+        c=style<4.13?vec3(.25,.32,.39):vec3(.59,.215,.105);
+        c*=.93+fine*(.17*fract(y*2.7)-.14*step(.91,fract((local.x+local.y)*3.)));
+      }
+    }else{
+      c*=.69+.31*smoothstep(-1.,4.,y);
+      if(w-abs(x)<.9-.3*mod(floor(stone.y),2.))c*=1.+.18*detail;
+      if(top<.56)c*=1.17;
+      else if(top<1.)c*=.59;
+      if(turret || gate){
+        float row=floor((top-1.)/5.);
+        float bay=2.*w/round(w*.5);
+        float u=abs(fract((x+w)/bay)-.5)*bay;
+        float v=mod(top-1.,5.)-1.6;
+        float arch=length(vec2(u,min(v,0.)));
+        bool entrance=side && (gate || w>10.);
+        if(y>3. && top>1. && v<1.6 && arch<.85 && !(entrance && y<9. && abs(x)<5.)){
+          c*=1.23;
+          if(arch<.57 && v<1.35){
+            c=vec3(.086,.098,.096);
+            lamp=step(.24,fract(row*.38+floor((x+w)/bay)*.62+style*17.))*(1.-fine*step(u,.07));
+          }
+        }
+        float door=length(vec2(x,max(0.,y-4.)));
+        if(entrance && door<4.6){
+          c*=1.24;
+          if(door<3.65){
+            c=vec3(.28,.155,.083)*(.78+.36*fract(x*2.));
+            if(abs(x)<.11 || abs(y-2.2)<.18 || abs(y-4.9)<.18)c*=.32;
+          }
+        }
+      }else if(style==4. && abs(y-6.)<1. && abs(fract(x/5.)-.5)<.055)c*=.22;
     }
   }else c=mix(vec3(.52,.384,.264),vec3(.777,.657,.511),local.z);
   if(style>4.3 && style<4.7){
@@ -2709,11 +2825,12 @@ void main(){
   if(style>=11.){
     c=vec3(.47,.44,.38);
     if(local.z>.5){
-      c=style==11.?vec3(.81,.71,.56):vec3(.55,.38,.23);
+      c=vec3(.55,.38,.23);
       if(abs(local.x)>local.y-.75)c*=.65;
     }
   }
   if(style>11.&&style<12.)c=vec3(.748,.196,.096);
+  if(style>12.5&&style<13.)c=dimensions.x<.3?vec3(.23,.25,.26):vec3(.71,.225,.12);
   if(style==12.5)c=vec3(.532,.511,.465);
   if(style>=13.){
     vec3 border=mix(vec3(.175,.312,.082),vec3(.692,.53,.356),dry);
@@ -2732,7 +2849,12 @@ void main(){
       if(style>=23.&&local.z<.5)c=vec3(.142,.193,.209);
     }
   }
-  color=vec4(fog(c*light,where)+lamp*windowLight(style,where),1.);
+  vec3 shaded=fog(c*light,where)+lamp*windowLight(style,where);
+  if(lighting.w>0.){
+    float spill=lighting.w*night(where)*(.42-.24*smoothstep(8.,75.,model.y));
+    shaded+=cityLight(c*light,spill,range);
+  }
+  color=vec4(shaded,1.);
 }`
 
 // Share the terrain's cache transitions and spherical projection. In particular
@@ -2748,7 +2870,8 @@ export const blockVert = settlement + `
 layout(location=0) in vec4 lot;
 layout(location=1) in vec4 building;
 out vec3 pos;
-flat out vec2 material;
+out vec3 model;
+flat out vec4 material;
 void main(){
   vec2 root=lot.xy-origin;
   float d=distance(root,eye.xz);
@@ -2771,27 +2894,38 @@ void main(){
     fade*=1.-smoothstep(11500.,16500.,d);
     h=gl_VertexID<4?-3.:2.;
   }
+  if(style< -2.) {
+    ground.x=building.z+(style+3.)*corner.x*lot.z;
+    h=gl_VertexID<4?-1.4:0.;
+  }
   if(style>=8. && gl_VertexID<4)h=30.*fade;
   pos=vec3(p.x,ground.x+h,p.y);
-  material=vec2(style,fade);
+  model=vec3(corner.x*lot.z,h,corner.y*lot.w);
+  material=vec4(style,fade,lot.zw);
   gl_Position=vp*vec4(curved(pos),1.);
 }`
 
 export const blockFrag = common + windows + `
 in vec3 pos;
-flat in vec2 material;
+in vec3 model;
+flat in vec4 material;
 out vec4 color;
 void main(){
   vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
   float style=material.x;
   vec3 c=style<0.?vec3(.31,.30,.28):style<1.?vec3(.61,.39,.29):
     style<2.?vec3(.78,.68,.54):style<3.?vec3(.47,.59,.65):vec3(.63,.60,.55);
+  vec3 dx=dFdx(model),dy=dFdy(model);
+  float lit=style>=0. && style<4.?.08:0.;
+  if(style>=2. && style<3. && abs(n.y)<.5){
+    vec3 face=normalize(cross(dx,dy));
+    vec2 gap=material.zw-abs(model.xz);
+    vec4 facade=towerFacade(model,face,style,length(vec2(dx.y,dy.y)),max(gap.x,gap.y));
+    c=facade.rgb;
+    lit=facade.a;
+  }else c*=.85+.27*fract(style*13.);
   c*=.47+.19*abs(n.y)+.65*sunlight(sun.y)*max(0.,dot(n,sun));
-  c=fog(c*(.85+.27*fract(style*13.)),pos);
-  if(style>=0. && style<4.){
-    float lit=style>=2. && style<3.?.19:.08;
-    c+=lit*(1.-abs(n.y))*windowLight(style,pos);
-  }
+  c=fog(c,pos)+lit*(1.-abs(n.y))*windowLight(style,pos);
   color=vec4(c,material.y);
 }`
 

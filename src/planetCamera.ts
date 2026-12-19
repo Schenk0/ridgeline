@@ -46,8 +46,12 @@ export function pointerOffset(x: number, y: number, span: number, { tilt, bearin
 export function zoomCenter(lon: number, lat: number, from: number, to: number,
   x: number, y: number, terrain: boolean, pitch: number, heading: number) {
   const offset = (span: number) => pointerOffset(x, y, span, viewingAngles(span, terrain, pitch, heading))
-  const p = unproject(orientation(lon, lat), ...offset(from))
-  const [u, v] = offset(to)
+  return anchorGlobe(lon, lat, ...offset(from), ...offset(to))
+}
+
+// Rotate the globe so the point at (x,y) moves to (u,v) in disc coordinates.
+export function anchorGlobe(lon: number, lat: number, x: number, y: number, u: number, v: number) {
+  const p = unproject(orientation(lon, lat), x, y)
   if (!p || u*u + v*v >= 1) return { lon, lat }
   const w = Math.sqrt(1 - u*u - v*v)
   lat = clamp(Math.asin(clamp(p[1] / Math.hypot(v, w), -1, 1)) - Math.atan2(v, w), -Math.PI / 2, Math.PI / 2)

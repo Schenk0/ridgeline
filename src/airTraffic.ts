@@ -94,7 +94,7 @@ export function services(planet: Planet) {
   const cached = networks.get(planet)
   if (cached) return cached
   const lines: Service[] = []
-  const ends = airfields(planet).flatMap(field => field.parallel
+  const ends = airfields(planet).filter(f => !f.military).flatMap(field => field.parallel
     ? [{ field, offset: field.parallel }, { field, offset: 0 }] : [{ field, offset: 0 }])
   const available = new Set(ends)
   for (const from of ends) {

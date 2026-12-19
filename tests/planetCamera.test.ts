@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { closest, orbitalSpan, pointerOffset, rad, viewingAngles, zoomCenter } from '../src/planetCamera.ts'
+import { anchorGlobe, closest, orbitalSpan, pointerOffset, rad, viewingAngles, zoomCenter } from '../src/planetCamera.ts'
 import { orientation, unproject } from '../src/globe.ts'
 import { radius } from '../src/sphere.ts'
 
-test('ordinary zoom tilts continuously to eye level while the map stays overhead', () => {
+test('the geology viewer can tilt continuously to eye level or stay overhead', () => {
   let previous = 0
   for (let span = 2 * orbitalSpan; span > closest; span *= .99) {
     const { tilt } = viewingAngles(span, true, 0, 0)
@@ -41,4 +41,22 @@ test('the point under the cursor survives a tilted descent across the date line'
   assert.ok(lon < 0)
   const after = point(lon, lat, 10500)
   before.forEach((v, i) => assert.ok(Math.abs(v - after[i]) < 1e-10))
+})
+
+test('flight map picking stays anchored from the limb to a street across the date line', () => {
+  let lon = Math.PI - .04, lat = .18
+  const x = .22, y = -.07
+  const r = radius * 1000
+  let span = 4 * r
+  const pick = () => unproject(orientation(lon, lat), x * span / r, y * span / r)!
+  const start = pick()
+  for (const next of [300000, orbitalSpan, 32000, 8000, 1200, closest]) {
+    const target = anchorGlobe(lon, lat, x * span / r, y * span / r, x * next / r, y * next / r)
+    lon = target.lon
+    lat = target.lat
+    span = next
+    const end = pick()
+    assert.ok(lon < 0)
+    start.forEach((v, i) => assert.ok(Math.abs(v - end[i]) < 1e-10))
+  }
 })

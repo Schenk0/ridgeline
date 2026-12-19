@@ -1,4 +1,5 @@
-import { civilisation, generations } from './civilisation.ts'
+import { generations } from './civilisation.ts'
+import { drawLights } from './mapLights.ts'
 import { profiles, type Kind } from './flight.ts'
 import type { Planet } from './geology.ts'
 import { orientation, type globe } from './globe.ts'
@@ -26,8 +27,6 @@ export async function mainMenu(
   const ctx = lights.getContext('2d')!
   const progress = document.querySelector('progress')!
   const motion = matchMedia('(prefers-reduced-motion: reduce)')
-  const { grid } = planet
-  const { towns } = civilisation(planet)
   el('planet').append(earth, lights)
   menu.hidden = false
 
@@ -83,23 +82,12 @@ export async function mainMenu(
     }
     const frame = orientation(longitude, .15)
     const scale = size * .445
+    const sun: [number, number, number] = [-.78, .51, .36]
     renderer.draw({ frame, scale, layer: 0, stage: 0, grid: false, faults: false,
-      displacement: 0, moving: true, sun: [-.78, .51, .36] })
+      displacement: 0, moving: true, sun })
     const generation = motion.matches ? generations : Math.round(progress.value * generations)
     ctx.clearRect(0, 0, size, size)
-    ctx.fillStyle = '#ffdb86'
-    for (const { cell, history } of towns) {
-      const population = history[generation]
-      if (!population) continue
-      const dot = (i: number) => frame[i] * grid.x[cell] + frame[i+1] * grid.y[cell] + frame[i+2] * grid.z[cell]
-      const z = dot(6)
-      if (z <= 0) continue
-      const x = dot(0), y = dot(3)
-      const r = Math.min(2.6, .5 + Math.sqrt(population) / 220) * size / 720
-      ctx.globalAlpha = Math.min(1, z * 5) * .85
-      ctx.fillRect(size / 2 + scale * x - r, size / 2 - scale * y - r, 2 * r, 2 * r)
-    }
-    ctx.globalAlpha = 1
+    drawLights(ctx, planet, frame, scale, size, size, sun, size / 460, generation)
     if (!motion.matches) timer = window.setTimeout(draw, 50)
   }
   window.addEventListener('resize', draw, { signal })

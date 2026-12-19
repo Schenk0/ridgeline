@@ -269,7 +269,6 @@ const strokes = [
 ] as const
 
 function roof(style: number, height: number) {
-  if (style === 11) return '#f2d4a0'
   if (style === 12) return '#c79b70'
   if (style >= 9) return '#ffede0'
   if (style >= 7) return '#ffc656'
@@ -609,10 +608,6 @@ function draw() {
           continue
         }
         ctx.fillRect(-a, -b, 2 * a, 2 * b)
-        if (pass && style === 11) {
-          ctx.fillStyle = '#896747'
-          ctx.fillRect(-a, -b, 2 * a, 1.3)
-        }
         if (pass && scale > 0.5 && style < 5) {
           ctx.fillStyle = '#ffffff50'
           ctx.fillRect(-a, -b, 2 * a, 1.3)
@@ -705,7 +700,6 @@ const structures: Record<number, string> = {
   8: 'Crane',
   9: 'Bridge',
   10: 'Rail bridge',
-  11: 'Promenade',
   12: 'Public pier',
 }
 function inspect(u: number, v: number) {

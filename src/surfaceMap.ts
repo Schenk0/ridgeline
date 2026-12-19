@@ -1,10 +1,11 @@
+import { airportLayout } from './airportBuildings.ts'
 import { reserved } from './airports.ts'
-import { siteNames } from './infrastructure.ts'
+import { bases, siteNames } from './infrastructure.ts'
 import { convergence, direction, project, radiusM, type Atlas } from './chart.ts'
 import { civilisation } from './civilisation.ts'
 import { lots, type Block } from './cityPlan.ts'
 import { latitudeCooling } from './climate.ts'
-import { districtPlan, onPromenade, onStreet, stride } from './districts.ts'
+import { districtPlan, onPromenade, onStreet, streetLamps, stride } from './districts.ts'
 import type { Planet, Vector } from './geology.ts'
 import { smooth } from './noise.ts'
 import { perspective } from './planetCamera.ts'
@@ -43,9 +44,9 @@ const blocks = {
   Waterfront: '#b3ad93',
 }
 
-// A north-up sheet in chart metres. The terrain shader drapes it over
-// the same mesh that handles picking, so roads cannot float above a ridge.
-export function surfaceMap() {
+// Both the flight planner and the geology viewer use the same lots and routes.
+// The viewer supplies its own lighting and 3D buildings.
+export function surfaceMap(flat = false) {
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')!
   const size = 2048
@@ -58,7 +59,7 @@ export function surfaceMap() {
   // A block belongs to one immutable survey. Reuse its eligible lots as
   // the camera crosses texture scales, and release them with the chart.
   const parcels = new WeakMap<Block, number[]>()
-  let shadowX = 0, shadowZ = 0
+  let shadowX = 0, shadowZ = 0, night = 0
   const buildings: number[] = []
   const places: Landmark[] = []
   function paint(atlas: Atlas, chart?: Chart) {
@@ -70,6 +71,7 @@ export function surfaceMap() {
     buildings.length = places.length = 0
     const visible = (x: number, z: number, r = 0) =>
       Math.max(Math.abs(x - rootX), Math.abs(z - rootZ)) < width / 2 + r
+    const lamps = new Path2D(), windows = new Path2D()
     const roads = [new Path2D(), new Path2D(), new Path2D(), new Path2D()]
     const fields = planetAirports(atlas).nearby(rootX, rootZ, width + 3000)
     if (!chart) {
@@ -101,6 +103,11 @@ export function surfaceMap() {
         const line = roads[l.rail ? 3 : l.track || l.street === 'walk' ? 0 : l.street === 'local' ? 1 : 2]
         line.moveTo(l.x, l.z)
         line.lineTo(l.x + l.dx, l.z + l.dz)
+        if (night && width < 26000) streetLamps(l, Math.hypot(l.dx, l.dz), (x, z, _, kind) => {
+          const r = Math.max(kind === 2 ? 2 : 1, (kind === 2 ? 1.5 : .85) / px)
+          lamps.moveTo(x + r, z)
+          lamps.arc(x, z, r, 0, Math.PI * 2)
+        })
       }
       function box(
         x: number,
@@ -119,8 +126,20 @@ export function surfaceMap() {
           ctx.globalAlpha = 1 - smooth(8000, 42000, width)
           buildings.push(x - rootX, z - rootZ, a, d, c, s, h, style)
         }
+        if (night && h > 4 && width < 14000 && (style * 103 + h) % 3 > 1) {
+          const r = Math.min(a * .55, Math.max(1.3, .85 / px))
+          windows.rect(x + d * s - r, z - d * c - r, 2 * r, 2 * r)
+        }
         ctx.fillStyle = roofColour(style)
         ctx.fillRect(-a, -d, 2 * a, 2 * d)
+        if (flat && style < 5 && Math.min(a, d) * px > 1.5) {
+          ctx.strokeStyle = '#28333d99'
+          ctx.lineWidth = Math.max(.32, 1 / px)
+          ctx.strokeRect(-a, -d, 2 * a, 2 * d)
+          ctx.fillStyle = '#24324542'
+          if (style < 2) ctx.fillRect(-a, 0, 2 * a, d)
+          else ctx.fillRect(-a * .62, -d * .55, a, d * .86)
+        }
         ctx.restore()
       }
       function drawLots(a: number[]) {
@@ -167,9 +186,12 @@ export function surfaceMap() {
         }
         for (const f of town.fronts) {
           if (!visible(f.x, f.z, 120)) continue
-          box(f.x, f.z, f.half + 2, 7, f.c, f.s, 0, 5)
-          if (f.pier) box(f.x + f.s * 32, f.z - f.c * 32, 4, 32, f.c, f.s, 0, 5)
-          if (f.shop) box(f.shop.x, f.shop.z, 8, 7, f.c, f.s, f.shop.height, 4.35)
+          ctx.beginPath()
+          for (const p of f.walk) ctx.lineTo(p.x, p.z)
+          ctx.fillStyle = roofColour(5)
+          ctx.fill()
+          if (f.pier) box(f.x + f.s * 24, f.z - f.c * 24, 4, 40, f.c, f.s, 0, 5)
+          if (f.shop) box(f.shop.x, f.shop.z, 8, 7, f.c, f.s, f.shop.height, f.shop.style)
           if (f.terrace)
             box(f.terrace.x, f.terrace.z, 8, 7, f.c, f.s, 10 + (f.roll % 11), 1 + (f.roll % 64) / 100)
         }
@@ -187,6 +209,51 @@ export function surfaceMap() {
           )
         if (p.quay)
           box(p.x - (p.c * p.yard) / 2, p.z - (p.s * p.yard) / 2, p.yard / 2 + 17, p.quay, p.c, p.s, 0, 5)
+        if (flat && p.kind) {
+          ctx.save()
+          ctx.transform(p.c, p.s, -p.s, p.c, p.x, p.z)
+          ctx.fillStyle = '#ada58e'
+          if (p.kind === 'depot') ctx.fillRect(-93, -55, 190, 114)
+          if (p.kind === 'mine') {
+            ctx.fillRect(-276, -142, 128, 284)
+            for (let r = 238; r > 20; r -= 36) {
+              ctx.beginPath()
+              ctx.ellipse(35, 0, r / 1.21, r, 0, 0, Math.PI * 2)
+              ctx.fill()
+              ctx.strokeStyle = '#635144'
+              ctx.lineWidth = 6
+              ctx.stroke()
+              ctx.fillStyle = '#49382dab'
+            }
+          }
+          if (p.base) {
+            const { u, v } = p.base
+            const large = p.base === bases[2]
+            ctx.fillStyle = '#93976d'
+            ctx.fillRect(-u, -v, 2 * u, 2 * v)
+            ctx.strokeStyle = ctx.fillStyle = '#414949'
+            ctx.lineWidth = 10
+            ctx.strokeRect(10 - u, 10 - v, 2 * u - 20, 2 * v - 20)
+            const pads = large ? [-48, 48] : p.base === bases[1] ? [-23] : []
+            for (const z of large ? [-94, -48, 0, 48, 94] : pads.length ? [-48, 0, 48] : [0])
+              ctx.fillRect(10 - u, z - 5, 2 * u - 20, 10)
+            ctx.lineWidth = 4
+            ctx.strokeStyle = '#ffe494'
+            for (const x of pads) {
+              ctx.beginPath()
+              ctx.arc(x, 0, 30, 0, Math.PI * 2)
+              ctx.moveTo(x - 8, -14)
+              ctx.lineTo(x - 8, 14)
+              ctx.moveTo(x + 8, -14)
+              ctx.lineTo(x + 8, 14)
+              ctx.moveTo(x - 8, 0)
+              ctx.lineTo(x + 8, 0)
+              ctx.fill()
+              ctx.stroke()
+            }
+          }
+          ctx.restore()
+        }
         drawLots(p.lots)
       }
     }
@@ -214,19 +281,53 @@ export function surfaceMap() {
       }
       ctx.globalAlpha = 1
     }
+    if (night) {
+      ctx.globalCompositeOperation = 'source-atop'
+      ctx.globalAlpha = .77 * night
+      ctx.fillStyle = '#071428'
+      ctx.fillRect(rootX - width, rootZ - width, width * 2, width * 2)
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.globalAlpha = 1
+    }
     for (const outline of [true, false])
       roads.forEach((road, i) => {
         ctx.globalAlpha = i === 0 ? 1 - smooth(8000, 20000, width)
           : i === 1 ? 1 - smooth(22000, 54000, width) : 1
-        ctx.strokeStyle = outline ? '#292e31ce' : ['#dacbb8', '#dedacf', '#ffd27a', '#593f38'][i]
+        ctx.strokeStyle = outline ? '#292e31ce' : ['#dacbb8', '#f4ecda', '#ffd27a', '#593f38'][i]
         ctx.lineWidth = Math.max([4, 8, 15, 5][i], [.85, 1.2, 2.2, 1.35][i] / px) + (outline ? 1.2 / px : 0)
         ctx.stroke(road)
+        if (!outline && night) {
+          ctx.globalAlpha *= night
+          ctx.strokeStyle = ['#49515d', '#8e694a', '#eca24c', '#958c89'][i]
+          ctx.stroke(road)
+        }
         ctx.globalAlpha = 1
       })
+    if (night) {
+      ctx.globalAlpha = night
+      ctx.fillStyle = '#ffc67e'
+      ctx.fill(windows)
+      ctx.fillStyle = '#fff2ab'
+      ctx.fill(lamps)
+      ctx.globalAlpha = 1
+    }
     for (const a of fields) {
       ctx.save()
       ctx.translate(a.x, a.z)
       ctx.rotate(a.heading)
+      if (flat) {
+        ctx.fillStyle = night > .5 ? '#293545' : '#979f7c'
+        ctx.fillRect(-90, -a.halfLength - 80, (a.parallel ?? 0) + 180, 2 * a.halfLength + 160)
+        if (!a.dirt) {
+          ctx.fillStyle = night > .5 ? '#5d6066' : '#aaa79d'
+          const half = a.parallel ? 348 : 188
+          ctx.fillRect(0, -half, a.parallel ?? 240, 2 * half)
+        }
+        for (const b of airportLayout(a)) {
+          ctx.fillStyle = b.admin ? '#d9c7ab' : '#727d85'
+          ctx.fillRect(b.x, b.z - b.width / 2, b.depth, b.width)
+        }
+      }
       const h = a.halfLength,
         w = Math.max(a.halfWidth, 1.75 / px)
       for (const u of a.parallel ? [0, a.parallel] : [0]) {
@@ -248,23 +349,26 @@ export function surfaceMap() {
       const { x, z } = project(chart.frame, focus)
       if (Math.hypot(x, z) < r) return chart
     }
-    let chart = close(local, 20000) ?? (span < 33000 ? close(remote, 8000) : undefined)
+    let chart = !flat || span < 33000 ? close(local, 20000) : undefined
+    if (!chart && span < 33000) chart = close(remote, moving && flat ? 14000 : 8000)
     if (!chart && span < 33000 && !moving) {
       chart = remote = mapChart({ planet, frame })
     }
-    const next = Math.max(750, span * (1.35 + 1.1 * smooth(0, 1, tilt)))
+    const dark = flat ? smooth(.12, -.12, sun[2]) : 0
     const same = previous === chart?.plan && axes.length > 0
     if (!same) axes = chart?.frame ?? frame
     let at = project(axes, focus)
     const angle = convergence(axes, at.x, at.z)
     let c = Math.cos(angle), s = Math.sin(angle)
+    const next = flat ? Math.max(160, span * 1.35 * (Math.abs(c) + Math.abs(s)))
+      : Math.max(750, span * (1.35 + 1.1 * smooth(0, 1, tilt)))
     const length = smooth(0, .24, sun[2]) / Math.max(.75, sun[2])
     const dx = (s * sun[1] - c * sun[0]) * length, dz = (s * sun[0] + c * sun[1]) * length
     const repaint =
-      !same ||
+      !same || Math.abs(dark - night) > .035 ||
       (!!chart && Math.hypot(dx - shadowX, dz - shadowZ) > .05) ||
       (width > 42000) !== (next > 42000) ||
-      Math.max(Math.abs(at.x - rootX), Math.abs(at.z - rootZ)) > width * 0.13 ||
+      Math.max(Math.abs(at.x - rootX), Math.abs(at.z - rootZ)) > width * (flat ? .08 : .13) ||
       next > width * 1.12 ||
       next < width * 0.72
     if (repaint) {
@@ -278,12 +382,14 @@ export function surfaceMap() {
       rootX = at.x
       rootZ = at.z
       width = next
+      night = dark
       shadowX = dx
       shadowZ = dz
       paint({ planet, frame: axes }, chart)
     }
     return {
       canvas,
+      detail: chart ? smooth(33000, 18500, span) : 0,
       buildings,
       places,
       repaint,
