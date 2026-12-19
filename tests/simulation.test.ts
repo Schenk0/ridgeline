@@ -359,6 +359,36 @@ test('pulling above the reference stall speed can separate the flow, unloading r
   }
 })
 
+test('the Raptor settles after a correction in thin air even as it loses altitude', () => {
+  const f = new Flight(world, 'valley', 'raptor')
+  f.y = 24000
+  f.speed = 0.9 * f.profile.stall / Math.sqrt(densityRatio(f.y))
+  f.power = f.throttle = 1
+  fly(f, 0.5, { pitch: 1, bank: 1, yaw: 1 })
+  fly(f, 3.5)
+  for (let i = 0; i < 4 * 120; i++) {
+    fly(f, 1 / 120)
+    assert.ok(Math.hypot(f.pitchRate, f.rollRate, f.yawRate) < 0.04)
+  }
+  assert.ok(f.climb < 0)
+})
+
+test('a steady pull in thin air stalls without repeatedly pitching up and down', () => {
+  for (const [kind, altitude] of [['raptor', 24000], ['blackbird', 32000], ['spirit', 12000]] as const) {
+    const f = new Flight(world, 'valley', kind)
+    f.y = altitude
+    f.speed = f.profile.stall / Math.sqrt(densityRatio(altitude))
+    f.power = f.throttle = 1
+    let stalled = false
+    for (let i = 0; i < 8 * 120; i++) {
+      fly(f, 1 / 120, { pitch: 1 })
+      stalled ||= f.stall
+      if (i >= 3 * 120) assert.ok(Math.abs(f.pitchRate) < 0.04, kind + ' pitch rate ' + f.pitchRate)
+    }
+    assert.ok(stalled && f.y < altitude, kind)
+  }
+})
+
 test('braking adds drag and a slow wing cannot support the aircraft', () => {
   for (const kind of ['cub', 'blackbird', 'raptor'] as const) {
     const coast = new Flight(world, 'valley', kind)
