@@ -2,14 +2,15 @@ import { direction, frameAt, radiusM } from './chart.ts'
 import { latitudeCooling } from './climate.ts'
 import { contact, rock, type Planet } from './geology.ts'
 import { iceCover } from './ice.ts'
+import { planetSample } from './planetTerrain.ts'
 import { cellAt } from './sphere.ts'
 
 export const names = [
   'Plate interior', 'Continental collision', 'Coastal subduction', 'Island arc',
   'Continental rift', 'Spreading ridge', 'Transform fault', 'River mouth', 'Lake',
-  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit', 'Wooded hills', 'Dune field', 'Volcano', 'Frozen lake',
+  'Open plains', 'Fjord coast', 'Dissected plateau', 'Dry steppe', 'Folded ridges', 'Limestone hills', 'Meandering river', 'Alpine valley', 'Highest summit', 'Wooded hills', 'Dune field', 'Volcano', 'Frozen lake', 'Glacier', 'Icebergs',
 ]
-export const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17, hills = 18, dunes = 19, volcano = 20, ice = 21
+export const river = 7, lake = 8, plain = 9, fjord = 10, plateau = 11, steppe = 12, folds = 13, limestone = 14, meander = 15, alpine = 16, summit = 17, hills = 18, dunes = 19, volcano = 20, ice = 21, glacier = 22, icebergs = 23
 
 // Score the breadth of the skyline ahead from low flight. Subtract the
 // globe's drop below the tangent plane and cap each ray so a single tall
@@ -139,6 +140,16 @@ export function landmarks(world: Planet, main: Int32Array) {
         const view = skyline(world, frameAt([x[i], y[i], z[i]]), height[i])
         consider(dunes, i, basin * (0.1 + view) * (1 - relief[i] / 250) * (1 - 4 * moisture[i]))
       }
+    }
+    if (world.glacier[i] > 65 && Math.abs(y[i]) > 0.85) {
+      let ice = 0
+      for (let d = 0; d < 8; d++) ice += world.glacier[neighbors[i * 8 + d]]
+      consider(glacier, i, ice * world.glacier[i] * (1 + Math.min(1, relief[i] / 800)))
+    }
+    if (ocean[i] && height[i] < -250 && Math.abs(y[i]) > 0.87 && Math.abs(y[i]) < 0.95) {
+      const frame = frameAt([x[i], y[i], z[i]])
+      const { berg } = planetSample({ planet: world, frame }, 0, 0)
+      if (berg > 10) consider(icebergs, i, berg * (1 - iceCover(x[i], y[i], z[i], 0, world.seed)))
     }
     if (ocean[i] && glacial[i] > 200 && height[i] < -75 && height[i] + glacial[i] > 0) {
       // Prefer a drowned channel enclosed by two high walls.

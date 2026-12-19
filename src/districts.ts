@@ -15,9 +15,10 @@ import {
 } from './neighbourhood.ts'
 import { foundations } from './foundations.ts'
 import type { Front } from './waterfront.ts'
-import { fieldMargin, localPoint, type Airport } from './airports.ts'
+import { localPoint, reserved, type Airport } from './airports.ts'
 import { convergence, project, type Atlas } from './chart.ts'
-import { cityPlan, contains, lots, type Block, type Plot } from './cityPlan.ts'
+import { complete } from './generation.ts'
+import { planCity, type cityPlan, contains, lots, type Block, type Plot } from './cityPlan.ts'
 import { planetSample } from './planetTerrain.ts'
 import { civilisation, townRadius } from './civilisation.ts'
 import { clamp, hash, mix, noise, smooth, tau } from './noise.ts'
@@ -75,6 +76,10 @@ function nearest<T extends Holding>(plots: T[], x: number, z: number) {
 // The Surface map can survey a remote region without allocating flight
 // textures or changing the terrain pages under the paused aircraft.
 export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number) {
+  return complete(planDistricts(atlas, fields, mapRange))
+}
+
+function* planDistricts(atlas: Atlas, fields: Airport[], mapRange?: number) {
   const range = mapRange ?? 62000
   const { planet, frame } = atlas
   const { grid, seed } = planet
@@ -106,27 +111,25 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
       extent: radius + 6500 * Math.sqrt(harvest),
     }
   })
-  const { lines, line, access, finish, nearby } = roads(atlas, fields, mapRange)
+  const { lines, line, access, finish, nearby } = yield* roads(atlas, fields, mapRange)
   const drives: { from: Point; city: (typeof places)[number] }[] = []
   const terminals: [Point, Point][] = []
   for (const a of fields) {
+    // Avoid surveying access roads for airports on the far side of the globe.
+    if (Math.hypot(a.x, a.z) > range + 6000) continue
     const city = places.find((p) => p.town.cell === a.town)
-    if (
-      !city ||
-      Math.hypot(city.x - a.x, city.z - a.z) > 50000 ||
-      (mapRange && Math.hypot(a.x, a.z) > range + 6000)
-    )
-      continue
+    if (!city || Math.hypot(city.x - a.x, city.z - a.z) > 50000) continue
     // Meet the terminal from its landside, skirting either runway end if needed.
     const { across, aft } = localPoint(a, city.x, city.z)
     const drive = (u: number, v: number) => ({
       x: a.x + a.cos * u - a.sin * v,
       z: a.z + a.sin * u + a.cos * v,
     })
-    const gate = drive(245, 0)
+    const entrance = a.dirt ? 105 : 245
+    const gate = drive(entrance, 0)
     if (across < 110 || (a.parallel && across > a.parallel - 110)) {
       const v = (a.halfLength + 320) * (aft > 0 ? 1 : -1)
-      const exit = drive(245, v)
+      const exit = drive(entrance, v)
       const corner = drive(across < 110 ? -220 : (a.parallel ?? 0) + 220, v)
       terminals.push([gate, exit], [exit, corner])
       drives.push({ from: corner, city })
@@ -154,6 +157,7 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
   for (const p of places) {
     const { town } = p
     if (Math.hypot(p.x, p.z) > range + 2000) continue
+    yield
     if (town.port) {
       coast: for (let k = 0; k < 4; k++) {
         const neighbor = grid.neighbors[8 * town.cell + k]
@@ -335,6 +339,7 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
   const local = places.filter((p) => Math.hypot(p.x, p.z) < range)
   const plans = new Map<number, ReturnType<typeof cityPlan>>()
   for (const p of local) {
+    yield
     const reach = 1.5 * p.radius + 320
     const sites = works.filter((b) => Math.hypot(b.x - p.x, b.z - p.z) < reach + b.radius)
     const strips = fields.filter((a) => Math.hypot(a.x - p.x, a.z - p.z) < reach + a.halfLength + 1900)
@@ -346,7 +351,7 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
         sites.some((b) => occupies(b, x, z))
       )
     }
-    const result = cityPlan(p, sample, blocked, (x, z) => {
+    const result = yield* planCity(p, sample, blocked, (x, z) => {
       let d = Infinity
       for (const l of nearby(x, z, 190)) d = Math.min(d, separation(l, x, z))
       return Math.sqrt(d)
@@ -354,13 +359,19 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
     plans.set(p.town.cell, result)
   }
   const entrances = new Map([...plans].map(([cell, plan]) => [cell, plan.junctions]))
-  const { paths, verges } = finish(entrances)
+  const { paths, verges } = yield* finish(entrances)
   for (const [a, b] of terminals) line(a, b)
-  for (const { from, city } of drives) access(from, city, entrances.get(city.town.cell) ?? [])
-  for (const result of plans.values())
+  for (const { from, city } of drives) {
+    yield
+    yield* access(from, city, entrances.get(city.town.cell) ?? [])
+  }
+  for (const result of plans.values()) {
+    yield
     for (const { a, b, avenue } of result.streets)
       line(a, b, false, false, a.h, b.h, avenue ? 'avenue' : 'local')
+  }
   for (const { fronts } of plans.values()) {
+    yield
     for (const f of fronts) {
       if (f.access) line(f, f.access, false, false, f.water + 2.5, f.access.h, 'walk')
       // Keep public piers out of the bridge approaches.
@@ -380,9 +391,10 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
       }
     }
   }
-  const sites = infrastructure(atlas, local, fields, works, { nearby, line, paths, verges })
+  const sites = yield* infrastructure(atlas, local, fields, works, { nearby, line, paths, verges })
   works.push(...sites)
   for (const { start, end, key } of verges) {
+    yield
     if (Math.hypot(start.x, start.z) > (mapRange ?? 52000)) continue
     const length = Math.hypot(end.x - start.x, end.z - start.z)
     const side = key & 2 ? 1 : -1
@@ -443,8 +455,8 @@ export function districtPlan(atlas: Atlas, fields: Airport[], mapRange?: number)
   }
 }
 
-export function districts(atlas: Atlas, fields: Airport[]) {
-  const plan = districtPlan(atlas, fields)
+export function* districts(atlas: Atlas, fields: Airport[]) {
+  const plan = yield* planDistricts(atlas, fields)
   // Four layers share one integer sampler: fields, roads, pad references and pads.
   const pixels = new Uint32Array(16 * N * N)
   return {
@@ -466,15 +478,6 @@ export function districts(atlas: Atlas, fields: Airport[]) {
     gardens: new Array<Float32Array | undefined>((N / tile) ** 2),
     blocks: new Array<Float32Array | undefined>((N / tile) ** 2),
   }
-}
-
-export function reserved(airport: Airport | undefined, x: number, z: number) {
-  if (!airport) return false
-  const { across, aft } = localPoint(airport, x, z)
-  return (
-    fieldMargin(airport, across, aft) < 46 ||
-    (across > -205 && across < (airport.parallel ?? 0) + 205 && Math.abs(aft) < airport.halfLength + 1900)
-  )
 }
 
 // Keep the cartographic footprints and the flight lots out of the same rights of way.
@@ -551,6 +554,12 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
   } = w
   const { layout, pavement, occupies, nearby } = city
   const gardens: number[] = []
+  function plantGardenTree(x: number, z: number, height: number, kind: number) {
+    // Even planted street trees need a growing season. Sample inside
+    // this page so its neighbour need not be resident yet.
+    const k = (Math.floor(x / cell) & (N - 1)) + N * (Math.floor(z / cell) & (N - 1))
+    if (w.climate[4 * k] / 255 > 0.2) gardens.push(x, z, height, kind)
+  }
   const details: number[] = []
   const houses: number[] = []
   const spans: number[] = []
@@ -700,7 +709,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
         const x = p.x - (p.yard + 40) * p.c - v * p.s,
           z = p.z - (p.yard + 40) * p.s + v * p.c
         if (inside(x, z) && dryLot(x, z) && !nearby(x, z, 12).length && !reserved(airport, x, z))
-          gardens.push(x, z, 9 + (v & 4), 1.4)
+          plantGardenTree(x, z, 9 + (v & 4), 1.4)
       }
     }
     // Fort walls share corners. Keep the whole enclosure on one terrace.
@@ -742,7 +751,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       if (f.shop && u >= 0) {
         details.push(X, Z, 1.8, 1.8, c, s, 2.7, parasol + (n % 4) / 4, X, Z, 0.16, 0.16, c, s, 2.7, counter)
       } else {
-        gardens.push(X, Z, 7 + (n & 3), 1.25)
+        plantGardenTree(X, Z, 7 + (n & 3), 1.25)
         details.push(X, Z, 1.9, 1.9, c, s, 0.62, planter)
         details.push(X - s * 2.7, Z + c * 2.7, 1.5, 0.4, c, s, 0.75, bench)
       }
@@ -783,7 +792,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       }
   }
   for (const [index, block] of parcels.entries()) {
-    if (index % 32 === 0) yield
+    if (index % 8 === 0) yield
     const p = nearest(plots, block.x, block.z).plot
     if (!p) continue
     const streets = city.nearby(block.x, block.z, 160)
@@ -856,7 +865,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       },
       ({ x, z }, key) => {
         if (inside(x, z))
-          gardens.push(
+          plantGardenTree(
             x,
             z,
             6 + ((key >> 4) & 3) + (block.zone === 'Park' ? 4 : 0),
@@ -885,7 +894,7 @@ export function* develop(w: World, page: Page, airport: Airport | undefined, wid
       !occupied(x, z)
     )
       return
-    gardens.push(x, z, 9 + (n & 7), 1.6)
+    plantGardenTree(x, z, 9 + (n & 7), 1.6)
     if (n & 8) {
       details.push(x, z, 3.8, 2.4, c, s, 0.65, planter)
       details.push(x + s * 3.1, z - c * 3.1, 1.6, 0.4, c, s, 0.8, bench)

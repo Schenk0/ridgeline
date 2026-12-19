@@ -1,16 +1,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { approachStart, fieldMargin, gradeSite, localPoint, runwayPair } from '../src/airports.ts'
+import { aircraftAt, services } from '../src/airTraffic.ts'
 import { hitsBuilding } from '../src/airportBuildings.ts'
 import { civilisation, generations, industry } from '../src/civilisation.ts'
 import { countries, migration, readSociety } from '../src/societyMap.ts'
 import { deckHeight, hitsHouse, stride } from '../src/districts.ts'
 import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
-import { departure, Flight, input } from '../src/flight.ts'
+import { departure, Flight, input, minimumRunway } from '../src/flight.ts'
 import { plant } from '../src/forest.ts'
 import { contact, generatePlanet, rock } from '../src/geology.ts'
-import { iceCover } from '../src/ice.ts'
-import { ice, lake, landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
+import { glaciers, iceCover } from '../src/ice.ts'
+import { glacier, ice, icebergs, lake, landmarks, plain, steppe, volcano } from '../src/landmarks.ts'
 import { planetSample } from '../src/planetTerrain.ts'
 import { schedule } from '../src/freight.ts'
 import { hash } from '../src/noise.ts'
@@ -18,8 +19,8 @@ import { alignment } from '../src/roads.ts'
 import { mainTributaries } from '../src/riverSurface.ts'
 import { airfields, planetAirports, startingFrame, valleyCourse } from '../src/planetSites.ts'
 import { mapChart } from '../src/surfaceMap.ts'
-import { cellAt, sphere } from '../src/sphere.ts'
-import { cell, N, createWorld, frozenWater, generatePage, ground, pageIndex, pages, sample, tile } from '../src/terrain.ts'
+import { cellAt, reachLength, sphere } from '../src/sphere.ts'
+import { biome, cell, N, createWorld, frozenWater, generatePage, ground, pageIndex, pages, sample, tile } from '../src/terrain.ts'
 
 const planet = generatePlanet(458, sphere(80))
 
@@ -62,6 +63,58 @@ test('lake shortcuts agree with the water surface sampled for flight', () => {
     assert.ok(h < water && water > 0)
     assert.equal(iceCover(...direction(frame, 0, 0), water, world.seed) >= 0.5, site === ice)
   }
+})
+
+test('a glacier collects snow upstream, melts downslope and ends at a lake', () => {
+  const grid = sphere(2)
+  grid.area.fill(1)
+  grid.y.fill(0)
+  const height = Float32Array.of(3800, 3600, 3050, 1500)
+  const rain = Float32Array.of(1, 1, 0, 0)
+  const lake = new Float32Array(4)
+  const receiver = Int32Array.of(1, 2, 3, -1), order = Int32Array.of(3, 2, 1, 0)
+  const flow = () => glaciers(grid, height, rain, lake, receiver, order)
+  const [head, trunk, tongue, bare] = flow()
+  assert.ok(head > 0 && trunk > head && tongue > 0 && tongue < trunk)
+  assert.equal(bare, 0)
+  lake[1] = 50
+  assert.deepEqual([...flow()], [head, 0, 0, 0])
+})
+
+test('polar landmarks lead to raised glacier ice and an iceberg surrounded by navigable sea', () => {
+  const sheet = planetSample({ planet: world, frame: siteFrame(glacier) }, 0, 0)
+  assert.ok(sheet.glacier > 40 && sheet.h > sheet.water)
+  const frame = siteFrame(icebergs)
+  const w = createWorld(world.seed, 0, { planet: world, frame })
+  generatePage(w, { x: 0, z: 0 })
+  const top = sample(w.water, 0, 0)
+  assert.ok(top > 10 && ground(w, 0, 0) < -60)
+  assert.ok(iceCover(...direction(frame, 0, 0), 0, w.seed) < 0.5)
+  assert.ok(frozenWater(w, 0, 0, top))
+  assert.equal(biome(w, 0, 0), 'Frozen water')
+  assert.ok(Array.from({ length: tile }, (_, i) => biome(w, i * cell, 0)).includes('Ocean'))
+})
+
+test('polar settlement needs a fishing coast or an industrial prospect and leaves thick ice clear', () => {
+  const { grid, glacier, seed } = world
+  const society = civilisation(world)
+  const towns = society.towns.filter(t => Math.abs(grid.y[t.cell]) > 0.9175)
+  assert.ok(towns.some(t => t.port && t.traffic && t.population > 1000))
+  let snowy = 0
+  for (const t of towns) {
+    const i = t.cell
+    const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+    const site = planetSample({ planet: world, frame }, 0, 0)
+    assert.ok(glacier[i] < 20 && site.glacier < 5 && site.h > site.water + 3)
+    if (t.port) {
+      assert.ok(grid.neighbors.subarray(8 * i, 8 * i + 4).some(j =>
+        world.ocean[j] && iceCover(grid.x[j], grid.y[j], grid.z[j], 0, seed) < 0.5))
+    } else {
+      assert.ok(t.founded >= industry && society.grade[i] > 0.65)
+      if (site.temp < 0.107) snowy++
+    }
+  }
+  assert.ok(snowy > 0 && snowy < towns.length)
 })
 
 test('the freezing line follows elevation and the absolute chart across a cache wrap', () => {
@@ -136,6 +189,54 @@ test('moving and rotating a chart preserves the runway and its practice approach
   assert.ok(airports.nearby(final.x, final.z, 3000).includes(a))
 })
 
+test('a local dirt strip serves the Cub while jets route to a suitable paved runway', () => {
+  const fields = airfields(world)
+  const strip = fields.find(f => f.dirt)!
+  const frame = frameAt(strip.unit)
+  const airports = planetAirports({ planet: world, frame })
+  const local = airports.nearest(0, 0, minimumRunway('cub'))
+  assert.equal(local.name, strip.name)
+  assert.ok(hitsBuilding(local, 70, 0, 3))
+  assert.ok(!hitsBuilding(local, 0, 0, 3))
+  for (const kind of ['raptor', 'blackbird', 'spirit'] as const) {
+    const field = airports.nearest(0, 0, minimumRunway(kind))
+    assert.ok(field.halfLength * 2 >= (kind === 'raptor' ? 1200 : 1600))
+  }
+})
+
+test('shuttles roll on the assigned runway, cross charts and land at the other airport', () => {
+  const lines = services(world)
+  const frame = startingFrame(world, 'runway')
+  const home = planetAirports({ planet: world, frame }).nearest(0, 0)
+  const jet = lines.find(l => l.jet && l.from.offset && l.from.field.name === home.name)!
+  assert.ok(jet, 'the starting hub on seed 458 should have a parallel departure')
+  const bush = lines.find(l => l.from.field.dirt || l.to.field.dirt)!
+  assert.ok(!bush.jet)
+  for (const line of [jet, bush]) {
+    const { from, to, phase, leg, wait } = line
+    const base = 2 * (leg + wait) - phase
+    for (const [end, t] of [[from, 1], [to, leg - 1]] as const) {
+      const frame = frameAt(end.field.unit)
+      const runway = planetAirports({ planet: world, frame }).nearest(0, 0)
+      const plane = aircraftAt(line, base + t, frame)!
+      const point = localPoint(runway, plane.x, plane.z)
+      assert.ok(Math.abs(point.across - end.offset) < runway.halfWidth)
+      assert.ok(Math.abs(point.aft) < runway.halfLength)
+      assert.equal(plane.y, runway.y)
+      assert.equal(plane.gear, 1)
+    }
+    const t = base + leg / 2
+    const moved = frameAt(direction(line.frame, 14000, 17000), 2.4)
+    const a = aircraftAt(line, t, line.frame)!, b = aircraftAt(line, t, moved)!
+    const expected = project(moved, direction(line.frame, a.x, a.z))
+    assert.ok(Math.hypot(b.x - expected.x, b.z - expected.z) < 0.01)
+    assert.equal(a.y, b.y)
+    assert.ok(a.y > Math.max(from.field.y, to.field.y))
+    const opposite = aircraftAt(line, t + leg + wait, line.frame)!
+    assert.ok(Math.cos(opposite.heading - a.heading) < -0.999)
+  }
+})
+
 test('airports serve domestic settlements and the hub grades both runways around its terminal', () => {
   const { towns, owner } = civilisation(world)
   const fields = airfields(world)
@@ -144,6 +245,9 @@ test('airports serve domestic settlements and the hub grades both runways around
     assert.ok(town && town.population > 0)
     assert.equal(owner[cellAt(world.grid.size, ...field.unit)], town.country)
   }
+  const himeles = fields.find(f => f.town === 559813)!
+  assert.ok(himeles.halfLength >= 1100)
+  assert.ok(reachLength(world.grid, 559813, cellAt(world.grid.size, ...himeles.unit)) < 12)
   const hub = fields.find(f => f.parallel)
   assert.ok(hub)
   const airport = planetAirports({ planet: world, frame: frameAt(hub.unit) }).nearest(0, 0)

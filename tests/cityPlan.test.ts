@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { appendBlock } from '../src/settlements.ts'
-import { cityPlan, contains, lots, overlaps, type Plot } from '../src/cityPlan.ts'
+import { cityPlan, planCity, contains, lots, overlaps, type Plot } from '../src/cityPlan.ts'
 import {
   landscape,
   garden,
@@ -59,9 +59,22 @@ test('avenues cross to dry banks, and every block fronts the connected network',
 
 test('districts are reproducible, with transition blocks and an avenue hospital', () => {
   const { blocks } = survey()
+  // Count terrain probes between scheduler checkpoints. A wall clock
+  // assertion would measure the load on the test machine too.
+  let probes = 0
+  const work = planCity(site, (x) => {
+    probes++
+    return river(x)
+  }, () => false, (_, z) => Math.abs(z))
+  let step
+  do {
+    probes = 0
+    step = work.next()
+    assert.ok(probes < 1000, `Uninterrupted city survey made ${probes} probes`)
+  } while (!step.done)
   assert.deepEqual(
     blocks.map((b) => b.zone),
-    survey().blocks.map((b) => b.zone),
+    step.value.blocks.map((b) => b.zone),
   )
   assert.ok(blocks.some((b) => b.zone === 'High-rise'))
   assert.ok(blocks.some((b) => b.zone === 'Industry'))

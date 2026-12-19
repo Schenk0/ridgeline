@@ -1,4 +1,5 @@
 import { buildingBatch } from './buildings.ts'
+import { iceEdge, iceRelief } from './ice.ts'
 import { latitudeGLSL } from './climate.ts'
 import { regionalSpan, surfaceMap } from './surfaceMap.ts'
 import { groundPlacement, groundCover } from './groundCover.ts'
@@ -126,6 +127,7 @@ void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
 
 const buildGround = `#version 300 es
 ${common}
+${iceRelief}
 uniform sampler2D rivers;
 uniform samplerCube origins;
 uniform float riverSpan;
@@ -321,8 +323,10 @@ void main(){
   float stream=dot(river.ba,vec2(256.,1.))*63.75;
   bool grade=stream>water+.125;
   float land=smoothstep(0.,4.,grade?max(shore,base.x-water):shore);
-  float bank=river.g*fade*land;
-  float channel=river.r*fade;
+  float thickness=255.*textureLod(inlets,site,0.).g;
+  float openChannel=1.-smoothstep(8.,36.,thickness)*smoothstep(2.,55.,shore);
+  float bank=river.g*fade*land*openChannel;
+  float channel=river.r*fade*openChannel;
   if(shore<=-1.6 && (!grade || base.x<=water))channel=0.;
   if(bank>0. || channel>0.){
     float level=grade?mix(water,stream,land):water;
@@ -332,6 +336,10 @@ void main(){
     wet+=floodplain*max(0.,.49+.3*hill.z+.23*spur.w-wet);
     if(channel>.5)water=level;
   }
+  float glacier=thickness*smoothstep(2.,55.,h-water)*(1.-bank);
+  float seam=abs(spur.z+.27*hill.y+.14*ledge.z);
+  h+=glacier*(1.+.13*hill.w)-17.*smoothstep(5.,65.,glacier)*(1.-smoothstep(0.,.16,seam));
+  if(water==0. && h< -60. && abs(p.y)>.85)water=freeboard(p.y,h,hill,spur,ledge);
   float depth=water-h;
   float flooded=max(step(0.,depth),channel);
   // Keep the river surface continuous, including across antialiased banks.
@@ -500,6 +508,7 @@ ${atmosphere}
 in vec3 local, normal;
 in vec2 sampleNode;
 in float shade, distanceToEye;
+uniform samplerCube inlets;
 uniform bool picking, grid, faults;
 uniform samplerCube origins;
 uniform int layer;
@@ -569,6 +578,8 @@ void main(){
   cliff+=detail.z*.16+layers.x*(.045+.08*rock.x)*(1.-smoothstep(5.,40.,stepSize));
   vec3 land=mix(grass,cliff,max(bare,.62*smoothstep(2560.,3200.,cold)));
   land=mix(land,vec3(.90,.945,.995)+.047*detail.x,snow);
+  float thickness=texture(inlets,p).g*255.*smoothstep(2.,55.,h)*(1.-props.a);
+  if(thickness>5.)land=mix(land,glacierColor(p,thickness,stepSize),smoothstep(5.,32.,thickness));
   vec3 blockFace=vec3(point.xy+15.*coarse.xy,h);
   vec3 cracks=field(blockFace/7.).xyz*(1.-smoothstep(3.,16.,stepSize));
   land+=.082*cracks.x*bare;
@@ -601,9 +612,12 @@ void main(){
     c=layerColor(p,bed,h<.1?bed:h,water,props.a*.45)*(.74+.37*diffuse);
     if(layer==5)c=mix(c,vec3(.36,.88,1.),water*props.a);
   }else if(water>.1){
-    float cover=iceCover(p,h);
+    bool berg=h>=${iceEdge} && depth-h>60. && abs(p.y)>.85 && h<85.;
+    float cover=berg?1.:iceCover(p,h);
     vec3 blue;
-    if(cover>=.5){
+    if(berg){
+      blue=bergColor(p,h,n.z,dot(n,sun));
+    }else if(cover>=.5){
       blue=iceColor(p,cover)*(.83+.23*max(0.,dot(normalize(normal),sun)))+.024*detail.x;
     }else{
       blue=mix(vec3(.11,.54,.56),vec3(.046,.27,.374),smoothstep(0.,42.,depth));

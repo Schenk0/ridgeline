@@ -1,12 +1,13 @@
-import type { Airport } from './airports.ts'
+import { reserved, type Airport } from './airports.ts'
 import { direction, type Atlas } from './chart.ts'
 import { civilisation, type Town } from './civilisation.ts'
 import { planetSample } from './planetTerrain.ts'
 import type { Point, roads } from './roads.ts'
 import { cellAt } from './sphere.ts'
 
-type Network = ReturnType<typeof roads>
-type Corridors = Pick<Network, 'nearby' | 'line'> & ReturnType<Network['finish']>
+type SurveyResult<T> = T extends Generator<void, infer R> ? R : never
+type Network = SurveyResult<ReturnType<typeof roads>>
+type Corridors = Pick<Network, 'nearby' | 'line'> & SurveyResult<ReturnType<Network['finish']>>
 type Place = Point & { town: Town; radius: number }
 type Works = Point & {
   c: number
@@ -26,7 +27,7 @@ export type Development = Site | (Works & { kind?: undefined; level?: undefined 
 
 export const siteNames = { mine: 'Open pit', base: 'Military base', depot: 'Rail depot' }
 
-export function infrastructure(
+export function* infrastructure(
   atlas: Atlas,
   places: Place[],
   fields: Airport[],
@@ -39,7 +40,7 @@ export function infrastructure(
   function clear(x: number, z: number, r: number) {
     return (
       !places.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.radius * 1.35 + r + 100) ** 2) &&
-      !fields.some((a) => (a.x - x) ** 2 + (a.z - z) ** 2 < (a.halfLength + 1900 + r) ** 2) &&
+      !fields.some((a) => reserved(a, x, z, r)) &&
       !works.some((b) => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.radius + r + 50) ** 2) &&
       !sites.some((b) => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.radius + r + 600) ** 2)
     )
@@ -77,6 +78,7 @@ export function infrastructure(
   for (const p of places) {
     const { town } = p
     if (!town.traffic) continue
+    yield
     for (const mine of [true, false]) {
       if (!(mine ? town.mine : town.fort || town.capital)) continue
       const radius = mine ? 315 : 200
@@ -134,6 +136,7 @@ export function infrastructure(
   // a busy line. Both switches meet actual surveyed track points.
   for (const [route, legs] of paths) {
     if (!route.rail || route.traffic < 300) continue
+    yield
     const points = [...legs.values()].flat()
     for (let i = 0; i < points.length; i++) {
       const a = points[i]

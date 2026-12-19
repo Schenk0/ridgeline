@@ -1,5 +1,5 @@
 import type { Planet } from './geology.ts'
-import { agriculture, generations, industry, mechanisation, migrate, resources, sailing, frontier, type Culture } from './migration.ts'
+import { agriculture, coldSite, generations, industry, mechanisation, migrate, resources, sailing, frontier, type Culture } from './migration.ts'
 import { clamp, hash, smooth } from './noise.ts'
 import { connect, type Network } from './routes.ts'
 import { reachLength } from './sphere.ts'
@@ -93,8 +93,11 @@ function settlements(p: Planet, land: Land, people: People) {
     if (!arrival[i] || height[i] < 6 || height[i] > 2300 || p.flow[i] > Math.max(50, grid.area[i] * 4)) continue
     const farm = fertility[i] + 0.33 * habitat[i]
     const prospect = grade[i] * (1 - clamp(relief[i] / 1600))
-    const quality = Math.max(farm, 0.42 * prospect) + (coast[i] ? 0.15 * habitat[i] : 0)
-    if (quality < 0.21 || habitat[i] < 0.09) continue
+    let quality = Math.max(farm, 0.42 * prospect) + (coast[i] ? 0.15 * habitat[i] : 0)
+    if (quality < 0.21 || habitat[i] < 0.09) {
+      quality = coldSite(p, land, i, prospect)
+      if (!quality) continue
+    }
     rank[i] = quality * (0.65 + hash(i, 8, seed) / 4294967296 * 0.6) * (1.2 - arrival[i] / 600)
     candidates.push(i)
   }
@@ -244,6 +247,8 @@ function simulate(p: Planet): Society {
     const area = p.grid.area[i] / (1 + (access[i] / 11) ** 2)
     farms[a].food += area * fertility[i] * 76
     farms[a].wild += area * land.habitat[i] * 8
+    // Fish support the harbour locally without creating exportable grain.
+    if (towns[a].port && land.fishery[towns[a].cell]) farms[a].wild += area * 65 * land.fishery[i] / 255
     farms[a].wood += area * p.moisture[i] ** 2 * (1 - fertility[i]) * 6
   }
   const { exchange, need, deliveries } = commerce(towns, links, routes, farms, mineral, grade)

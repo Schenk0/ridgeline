@@ -1,3 +1,4 @@
+import { complete } from './generation.ts'
 import { feed, nearestJunction, type Junction } from './cityPlan.ts'
 import { fieldMargin, localPoint, type Airport } from './airports.ts'
 import { direction, frameAt, project, radiusM, type Atlas } from './chart.ts'
@@ -23,6 +24,10 @@ type Survey = (x: number, z: number) => { h: number; water: number; reserved?: b
 // construction cost so far plus the straight-line distance still to go.
 // Allow sideways and backward steps so the road can double back on a slope.
 export function alignment(from: Point, to: Point, sample: Survey, rail = false) {
+  return complete(traceAlignment(from, to, sample, rail))
+}
+
+function* traceAlignment(from: Point, to: Point, sample: Survey, rail: boolean) {
   const length = Math.hypot(to.x - from.x, to.z - from.z)
   if (length < 1) return []
   const c = (to.x - from.x) / length,
@@ -54,7 +59,9 @@ export function alignment(from: Point, to: Point, sample: Survey, rail = false) 
   }
   probe(start)
   offer(start, remaining[start])
+  let visited = 0
   for (let i = take(); i !== end && i >= 0; i = take()) {
+    if (++visited % 128 === 0) yield
     const spent = distance[i] - remaining[i]
     for (let b = -1; b <= 1; b++)
       for (let a = -1; a <= 1; a++) {
@@ -115,7 +122,7 @@ const surveys = new WeakMap<Atlas['planet'], Map<number, Station[]>>()
 
 // Build the shared network before surveying. A through road may move away
 // from regional cell centres, while towns and branching junctions stay fixed.
-export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
+export function* roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
   const { planet, frame } = atlas
   const { grid, seed } = planet
   const edgeKey = (i: number, j: number) => Math.min(i, j) * grid.x.length + Math.max(i, j)
@@ -167,7 +174,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
       else sectors.set(key, [segment])
     }
   }
-  function survey(local: Atlas, from: Point, to: Point, rail = false, key?: number) {
+  function* survey(local: Atlas, from: Point, to: Point, rail = false, key?: number) {
     const world = (x: number, z: number) =>
       local === atlas ? { x, z } : project(frame, direction(local.frame, x, z))
     const centre = world((from.x + to.x) / 2, (from.z + to.z) / 2)
@@ -175,7 +182,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
     const nearby = fields.filter((a) => (a.x - centre.x) ** 2 + (a.z - centre.z) ** 2 < range ** 2)
     const stations =
       (key !== undefined ? previousSurveys?.get(key) : undefined) ??
-      alignment(
+      (yield* traceAlignment(
         from,
         to,
         (x, z) => {
@@ -189,7 +196,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
           return q
         },
         rail,
-      )
+      ))
     if (key !== undefined) currentSurveys.set(key, stations)
     return stations.map((p) => ({ ...world(p.x, p.z), y: p.y }))
   }
@@ -197,9 +204,9 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
     for (let n = 1; n < points.length; n++)
       line(points[n - 1], points[n], false, false, points[n - 1].y, points[n].y)
   }
-  function access(from: Point, town: Point, nodes: Junction[]) {
+  function* access(from: Point, town: Point, nodes: Junction[]) {
     const gate = nearestJunction(from, nodes)
-    pave(survey(atlas, from, gate ?? town))
+    pave(yield* survey(atlas, from, gate ?? town))
     if (gate) feed(gate)
   }
   function connect(i: number, j: number) {
@@ -207,6 +214,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
     nodes.get(i)!.add(j)
   }
   for (const route of routes) {
+    yield
     if (route.sea) continue
     for (let k = 1; k < route.path.length; k++) {
       const i = route.path[k - 1],
@@ -250,7 +258,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
     }
     Object.assign(other[mid], path[mid])
   }
-  function section(cells: number[]) {
+  function* section(cells: number[]) {
     const i = cells[0],
       j = cells[cells.length - 1]
     if (frame[6] * grid.x[i] + frame[7] * grid.y[i] + frame[8] * grid.z[i] < horizon) return
@@ -258,7 +266,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
     // Use a reproducible tangent frame so re-centring the flight chart
     // can't move a road to the other side of a hill.
     const local = { planet, frame: frameAt(unit(i)) }
-    const points = survey(
+    const points = yield* survey(
       local,
       { x: 0, z: 0 },
       project(local.frame, unit(j)),
@@ -291,9 +299,10 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
         chain.push(i)
         if (chain.length === 5 || fixed.has(i)) {
           if (i === chain[0]) {
-            section(chain.slice(0, -1))
-            section(chain.slice(-2))
-          } else section(chain)
+            yield* section(chain.slice(0, -1))
+            yield* section(chain.slice(-2))
+          } else yield* section(chain)
+          yield
           chain = [i]
         }
         if (fixed.has(i)) break
@@ -303,10 +312,13 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
         i = next
       }
     }
-  for (const section of sections) pave(section)
+  for (const section of sections) {
+    pave(section)
+    yield
+  }
   // The uncut surveys above inform zoning and the siting of works. Only
   // pave the portions outside the towns once we know the actual streets.
-  function finish(entrances: Map<number, Junction[]>) {
+  function* finish(entrances: Map<number, Junction[]>) {
     lines.length = 0
     sectors.clear()
     const paths = new Map<Route, Map<number, Point[]>>()
@@ -316,6 +328,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
       return paved.get(a)?.has(b) || paved.get(b)?.has(a)
     }
     for (const route of routes) {
+      yield
       if (route.sea) continue
       const { path } = route
       const legs = new Map<number, Station[]>()
@@ -328,7 +341,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
       const feeders = new Map<Station, Junction[]>()
       // Walk from the countryside towards each town. A fork can be
       // several regional cells inside the footprint of a large city.
-      function enter(start: boolean) {
+      function* enter(start: boolean) {
         const nodes = entrances.get(start ? path[0] : path[path.length - 1])
         if (!nodes?.length) return
         const local = nodes[0]
@@ -347,7 +360,7 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
             const outside = leg[n - step]
             const approach =
               Math.hypot(entry.x - outside.x, entry.z - outside.z) > 190
-                ? survey(atlas, outside, gate).slice(1, -1)
+                ? (yield* survey(atlas, outside, gate)).slice(1, -1)
                 : []
             legs.set(
               k,
@@ -361,8 +374,8 @@ export function roads(atlas: Atlas, fields: Airport[], mapRange?: number) {
           }
         }
       }
-      enter(true)
-      enter(false)
+      yield* enter(true)
+      yield* enter(false)
       const travel = new Map<number, Point[]>()
       let previous: Point | undefined
       for (const [k, leg] of legs) {

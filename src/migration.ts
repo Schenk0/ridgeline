@@ -1,5 +1,9 @@
+import { frameAt } from './chart.ts'
+import { latitudeCooling } from './climate.ts'
+import { iceCover } from './ice.ts'
 import { noise3, rock, type Planet } from './geology.ts'
 import { clamp, hash, random, smooth } from './noise.ts'
+import { planetSample } from './planetTerrain.ts'
 import { reachLength } from './sphere.ts'
 
 export const generations = 280
@@ -54,6 +58,7 @@ export function resources(p: Planet) {
   const fertility = new Float32Array(n), habitat = new Float32Array(n)
   const mineral = new Uint8Array(n), grade = new Float32Array(n)
   const coast = new Uint8Array(n), river = new Float32Array(n)
+  const fishery = new Uint8Array(n)
   const land: number[] = []
   for (let i = 0; i < n; i++) {
     if (height[i] <= 0 || lakeDepth[i]) continue
@@ -77,6 +82,17 @@ export function resources(p: Planet) {
     const fishing = coast[i] ? 0.26 : 0
     habitat[i] = warm * (0.18 + 0.82 * flat) * (0.58 * water + fishing + 0.28 * fresh)
 
+    // A cold port needs a navigable approach. Count only the accessible
+    // part of its fishing grounds, independently of farming and migration.
+    if (coast[i] && height[i] + latitudeCooling(y[i]) >= 2450) {
+      for (let d = 0; d < 4; d++) {
+        const j = neighbors[8 * i + d]
+        if (!ocean[j]) continue
+        const cover = iceCover(x[j], y[j], z[j], 0, seed)
+        if (cover < 0.5) fishery[i] = Math.max(fishery[i], 255 * (1 - cover))
+      }
+    }
+
     // The exposed rock constrains the deposit type. A regional field stands
     // in for the missing history of ore enrichment and buried peat basins.
     const r = bedrock[i]
@@ -92,7 +108,26 @@ export function resources(p: Planet) {
       grade[i] = quality
     }
   }
-  return { fertility, mineral, grade, habitat, coast, river, land }
+  return { fertility, mineral, grade, habitat, coast, river, fishery, land }
+}
+
+// A short growing season rules out farming sooner than it rules out
+// fishing or importing food for a mine. Evaluate these sites after the
+// first migration so industrial resources cannot attract human origins.
+export function coldSite(p: Planet, land: ReturnType<typeof resources>, i: number, prospect: number) {
+  const { height, relief, glacier, grid } = p
+  if (height[i] > 650 || relief[i] > 800 || glacier[i] >= 20 || height[i] + latitudeCooling(grid.y[i]) < 2450) return 0
+  let quality = 0
+  if (land.coast[i]) {
+    const access = land.fishery[i] / 255
+    const site = 0.17 + 0.13 * land.river[i] + 0.22 * prospect + 0.05 * (land.coast[i] - 1)
+    quality = access * site * (1 - 0.4 * relief[i] / 800)
+  } else if (prospect > 0.65 && land.river[i] > 0.15) quality = 0.42 * prospect
+  if (quality < 0.21) return 0
+  // The regional shoreline can cut through a building lot at flight scale.
+  const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+  const site = planetSample({ planet: p, frame }, 0, 0)
+  return site.h > site.water + 3 && site.glacier < 5 ? quality : 0
 }
 
 // Crossing a river costs more than following the valley. Include distance
