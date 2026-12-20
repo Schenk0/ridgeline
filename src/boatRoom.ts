@@ -98,9 +98,9 @@ function draw(thumbnail = false) {
   const model = models[selected]
   const { length, width, height } = model
   const aspect = canvas.width / canvas.height
-  const span = all ? 210 : length
+  const span = all ? 260 : length
   const half =
-    Math.max(span / aspect, all ? 155 : Math.max(height * 1.7, length * 0.6)) /
+    Math.max(span / aspect, all ? 235 : Math.max(height * 1.7, length * 0.6)) /
     (thumbnail ? 1.94 : 1.62) /
     zoom
   mat4.ortho(matrix, -half * aspect, half * aspect, -half, half, -600, 600)
@@ -123,7 +123,7 @@ function draw(thumbnail = false) {
   gl.enable(gl.DEPTH_TEST)
   if (all) {
     for (const [i, boat] of models.entries()) {
-      gl.uniform3f(offset, 0, 0, (i - 1.5) * 39)
+      gl.uniform3f(offset, 0, 0, (i - (models.length - 1) / 2) * 39)
       boat.draw()
     }
   } else model.draw()
@@ -142,7 +142,7 @@ function choose(index: number, preset?: number) {
   const { length, triangles } = models[selected]
   document.querySelector('h2')!.textContent = all ? 'Fleet' : choices[index].textContent
   document.querySelector('#info span')!.textContent = all
-    ? 'All four at the same scale'
+    ? 'All models at the same scale'
     : length + ' m long · ' + triangles + ' triangles'
   choices.forEach((b, i) => b.setAttribute('aria-pressed', String(!all && i === selected)))
   views.forEach((b, i) => b.setAttribute('aria-pressed', String(i === mode)))

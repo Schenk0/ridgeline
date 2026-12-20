@@ -141,7 +141,9 @@ For a separate geology lab with time stages and plate motion, open `dist/Planet.
 
 ## Follow a shipment
 
-On seed **458**, open **M → Explore → Largest city**. Select **Trade** and expand **Local history and economy**. The gold line follows steel from Vizus to Himeles. Follow it back to the mill, or choose **Fly here** to start 5.2 km south of the city center, heading toward the port.
+On seed **458**, open **M → Explore → Trading port** to see [Himeles on the **Trade** layer](docs/trade-map.jpg). Expand **Local history and economy**. The gold line follows steel from Vizus to Himeles. Follow it back to the mill, or choose **Fly here** to start 5.2 km south of the city center, heading toward the port.
+
+Choose **Explore → Mining town** to see the **Minerals** layer. In flight, freighters show the main cargo on each sea lane in the same colours as trains and trucks. Look for grain, iron ore or coal in open holds, strapped bundles of timber, and copper or steel in containers. Ferries, tankers and tugs are background traffic.
 
 ![A bush plane over the outskirts of Himeles on seed 458](docs/himeles.jpg)
 
@@ -221,7 +223,7 @@ A worker unpacks the game module once at startup. The HTML stores the module as 
 
 ## Inspect the boats
 
-Open `dist/Boats.html` after `pnpm build`, or visit `/boats.html` during development. Pick a container ship, tanker, car ferry or tugboat. Drag to orbit and scroll or pinch to zoom. **Fleet** shows the four models together at the same scale, with the hulls cut off at the waterline.
+Open `dist/Boats.html` after `pnpm build`, or visit `/boats.html` during development. Pick a container ship, bulk carrier, timber ship, tanker, car ferry or tugboat. Drag to orbit and scroll or pinch to zoom. [**Fleet**](docs/cargo-fleet.jpg) shows all six models together at the same scale, with the hulls cut off at the waterline.
 
 ## Inspect the buildings
 

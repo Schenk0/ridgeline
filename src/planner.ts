@@ -376,7 +376,7 @@ export function planner(choose: (action: Action | undefined, point: number[], fi
     const target = Number(places.selectedOptions[0].dataset.layer)
     places.selectedIndex = 0
     history.reset()
-    if (!layer.selectedIndex && target && target !== migration) {
+    if (!layer.selectedIndex && (target === countries || target === aviation)) {
       visit(site, target === aviation ? 12000 : 16000)
       return
     }

@@ -78,20 +78,48 @@ function vessel(length: number, beam: number, deck: number, paint: V, stripe: V,
   return { mesh, block, bridge, mast }
 }
 
-function containerShip() {
+// Same goods order and paint as the wagons and trucks.
+export const cargoPaint = [0xe6bf77, 0x964633, 0x393e44, 0xca7540, 0x7d919e, 0x936945]
+
+function freighter(good: number) {
+  const paint = cargoPaint[good]
+  const load: V = [(paint >> 16) / 255, ((paint >> 8) & 255) / 255, (paint & 255) / 255]
   const { mesh, block, bridge, mast } = vessel(106, 20, 7, navy, red)
   block(-36, 7, 11, 14, 9, white)
   block(-36, 12, 11.3, 14.2, 1.3, glass)
   bridge(-33, 16, 17, white)
   block(-44, 7, 4, 6, 11, red)
   block(-44, 18, 4, 6, 2, rubber)
-  const colors = [red, teal, gold, steel, oxide]
-  for (let i = 0; i < 5; i++) {
-    for (let j = 0; j < 4; j++) {
-      const x = -22 + i * 12.7,
-        z = (j - 1.5) * 4.2
-      block(x, 7, 12, 3.95, 4, colors[(i + 2 * j) % 5], z)
-      if (i !== 3 && (i + j) % 4 !== 1) block(x, 11, 12, 3.95, 4, colors[(3 * i + j + 2) % 5], z)
+  if (good < 3) {
+    // Four coamed holds for grain, iron ore or coal, with cranes between them.
+    for (const x of [-21, -5, 11, 27]) {
+      block(x, 7, 14, 15, 2, steel)
+      block(x, 9, 12.5, 13.5, 1.4, load, 0, -1.5, 2)
+    }
+    for (const x of [-13, 19]) {
+      block(x, 7, 1.7, 2, 8, gold)
+      block(x + 4, 15, 14, 1.2, 1, white)
+      block(x - 2, 14, 3, 2.5, 2, gold)
+    }
+  } else if (good === 5) {
+    // Bundled timber under transverse straps, restrained by deck stanchions.
+    for (const x of [-18, 3, 24]) {
+      for (let z = -6; z <= 6; z += 3)
+        block(x, 7, 19.5, 2.8, 6, load, z)
+      for (const u of [x - 6, x + 6]) {
+        block(u, 13, 0.6, 15, 0.3, rubber)
+        for (const z of [-7.8, 7.8]) block(u, 7, 0.8, 0.7, 7, red, z)
+      }
+    }
+  } else {
+    const colors = [red, teal, gold, steel, oxide]
+    for (let i = 0; i < 5; i++) {
+      for (let j = 0; j < 4; j++) {
+        const x = -22 + i * 12.7,
+          z = (j - 1.5) * 4.2
+        block(x, 7, 12, 3.95, 4, colors[(i + 2 * j) % 5], z)
+        if (i !== 3 && (i + j) % 4 !== 1) block(x, 11, 12, 3.95, 4, load, z)
+      }
     }
   }
   mast(43, 7, 6)
@@ -155,4 +183,6 @@ function tug() {
   return mesh
 }
 
-export const boats = [containerShip, tanker, ferry, tug]
+export const carriers = cargoPaint.map((_, good) => () => freighter(good))
+export { tanker, ferry, tug }
+export const boats = [carriers[4], tanker, ferry, tug, carriers[0], carriers[5]]

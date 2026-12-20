@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mat3, vec3 } from 'gl-matrix'
 import { aircraft, cockpit } from '../src/aircraft.ts'
-import { boats } from '../src/boats.ts'
+import { carriers, ferry, tanker, tug } from '../src/boats.ts'
+import { goods } from '../src/civilisation.ts'
 
 for (const kind of ['cub', 'raptor', 'blackbird', 'spirit'] as const) {
   test(`${kind} encloses the pilot below and behind while leaving the windshield clear`, () => {
@@ -45,8 +46,9 @@ for (const kind of ['cub', 'raptor', 'blackbird', 'spirit'] as const) {
   })
 }
 
-for (const build of boats) {
-  test(`${build.name} has closed surfaces with consistent winding`, () => {
+for (const [i, build] of [...carriers, tanker, ferry, tug].entries()) {
+  const name = goods[i] ? goods[i] + ' carrier' : build.name
+  test(`${name} has closed surfaces with consistent winding`, () => {
     assertClosed(build().vertices)
   })
 }

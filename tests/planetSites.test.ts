@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { approachStart, fieldMargin, gradeSite, localPoint, runwayPair } from '../src/airports.ts'
 import { aircraftAt, services } from '../src/airTraffic.ts'
 import { hitsBuilding } from '../src/airportBuildings.ts'
-import { basePower, civilisation, generations, industry } from '../src/civilisation.ts'
+import { cargoPaint, carriers } from '../src/boats.ts'
+import { basePower, civilisation, generations, goods, industry } from '../src/civilisation.ts'
 import { countries, migration, readSociety } from '../src/societyMap.ts'
 import { deckHeight, hitsHouse, stride } from '../src/districts.ts'
 import { convergence, direction, frameAt, project, radiusM } from '../src/chart.ts'
@@ -398,6 +399,25 @@ test('road surveys go around a steep hill while keeping both junctions fixed', (
   assert.equal(route.at(-1)!.z, end.z)
   assert.ok(Math.max(...route.map(p => Math.abs(p.z))) > 500)
   assert.ok(Math.max(...route.map(p => p.y)) < 60)
+})
+
+test('sea freight shows the principal load in its net trade direction through every turn', () => {
+  const { routes } = civilisation(world)
+  const { grid, seed } = world
+  for (const [good, name] of goods.entries()) {
+    const route = routes.find(r => r.sea && r.traffic && r.cargo.indexOf(Math.max(...r.cargo)) === good)!
+    const i = route.path[0], j = route.path.at(-1)!
+    const frame = frameAt([grid.x[i], grid.y[i], grid.z[i]])
+    const lines = schedule({ planet: world, frame }, { paths: new Map(), channels: new Map() })
+    const key = hash(i, j, seed)
+    const cargo = lines.filter(l => l.key === key && l.paint)
+    assert.ok(cargo.length, name)
+    for (const l of cargo) {
+      assert.equal(l.ship, carriers[good], name)
+      assert.equal(l.paint, cargoPaint[good])
+      assert.equal(Math.sign(l.speed), Math.sign(route.net[good]) || 1)
+    }
+  }
 })
 
 test('Laziman freight keeps physical wagon spacing through the short approach to Milamir', () => {

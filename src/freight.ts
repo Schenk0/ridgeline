@@ -1,4 +1,4 @@
-import { boats } from './boats.ts'
+import { cargoPaint, carriers, ferry, tanker, tug } from './boats.ts'
 import { geometry } from './mesh.ts'
 import { deckHeight } from './districts.ts'
 import { project, type Atlas } from './chart.ts'
@@ -38,7 +38,8 @@ export function schedule(
 ) {
   const { grid, seed } = planet
   const lines = []
-  for (const route of civilisation(planet).routes) {
+  const { routes, towns } = civilisation(planet)
+  for (const route of routes) {
     const { path, traffic, sea, rail, cargo, net } = route
     const road = paths.get(route)
     if (!sea && !road) continue
@@ -83,8 +84,17 @@ export function schedule(
     const phase = spacing * (key / 4294967296)
     const good = cargo.indexOf(Math.max(...cargo))
     const speed = (sea ? 9 : rail ? 24 : 16) * (Math.sign(net[good]) || 1)
-    const paint = [0xe6bf77,0x964633,0x393e44,0xca7540,0x7d919e,0x936945][good]
-    for (const l of leg) lines.push({ ...l, key, sea, rail, spacing, phase, speed, paint })
+    const ship = sea ? carriers[good] : undefined
+    // Keep occasional background traffic halfway between freighters. These
+    // vessels carry no simulated load and never replace a shipment.
+    const extra = sea && key % 4 === 0
+      ? total < 10000 ? tug : towns[route.from].industry || towns[route.to].industry ? tanker : ferry
+      : undefined
+    for (const l of leg) {
+      const line = { ...l, key, ship, rail, spacing, phase, speed, paint: cargoPaint[good] }
+      lines.push(line)
+      if (extra) lines.push({ ...line, ship: extra, phase: (phase + spacing / 2) % spacing, paint: 0 })
+    }
   }
   return lines
 }
@@ -127,7 +137,7 @@ out vec4 color;
 void main(){color=vec4(rgb,1.);}`
 
 export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
-  const ships = boats.map(build => geometry(gl, build().vertices))
+  const ships = new Map([...carriers, tanker, ferry, tug].map(build => [build, geometry(gl, build().vertices)]))
   const boat = gl.getUniformLocation(program, 'boat')
   const vao = gl.createVertexArray()
   const buffer = gl.createBuffer()
@@ -152,9 +162,9 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
     }
     boxes.length = 0
     for (const l of lines) {
-      const { dx, dz, speed, sea, rail, phase, spacing, length, start, end, paint } = l
-      const reach = sea ? 6500 : rail ? 4000 : 1800
-      const range = lights && !sea ? rail ? 20000 : 11000 : reach
+      const { dx, dz, speed, ship, rail, phase, spacing, length, start, end, paint } = l
+      const reach = ship ? 6500 : rail ? 4000 : 1800
+      const range = lights && !ship ? rail ? 20000 : 11000 : reach
       if (Math.max(Math.abs(l.x-x), Math.abs(l.z-z)) > range+length) continue
       const train = rail ? trainAt(spacing, phase, speed, time) : undefined
       const sign = train?.sign ?? Math.sign(speed)
@@ -165,17 +175,14 @@ export function freight(gl: WebGL2RenderingContext, program: WebGLProgram) {
         if (offset < 0) continue
         for (let d = offset; d < end-start; d += spacing) {
           const along = d*length/(end-start)
-          const lane = sea || rail ? 0 : 1.8*sign
+          const lane = ship || rail ? 0 : 1.8*sign
           const a = l.x + dx*along - dz*lane, b = l.z + dz*along + dx*lane
           const distance2 = (a-x)**2 + (b-z)**2
           if (distance2 > range**2) continue
-          if (sea) {
+          if (ship) {
             if (ground(world,a,b) > -3 || sample(world.water,a,b) > 0) continue
-            // Recover the ship's slot before wrapping at each leg so it keeps
-            // its model through turns and chart changes in either direction.
-            const slot = Math.round((start + d - phase - time*speed) / spacing)
             gl.uniform4f(boat,a,b,sign*dx,sign*dz)
-            ships[hash(l.key,slot,world.seed) % ships.length]()
+            ships.get(ship)!()
             continue
           }
           const close = distance2 <= reach**2
