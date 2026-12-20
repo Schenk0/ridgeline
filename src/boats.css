@@ -37,7 +37,7 @@ span { color: #adb6bb; font-size: 13px; font-variant-numeric: tabular-nums }
 #controls span { margin-right: 20px }
 #controls button { width: 42px; height: 42px; padding: 0; font-size: 21px; display: grid; place-items: center }
 #controls svg { width: 19px }
-footer { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line) }
+footer { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-top: 1px solid var(--line) }
 footer button { display: flex; align-items: center; flex-direction: column; min-width: 0; padding: 1vh 0 2vh; border-top: 2px solid transparent }
 footer button[aria-pressed=true] { border-color: currentColor }
 footer canvas { display: block; width: 100%; height: clamp(48px, 11vh, 130px); object-fit: contain }
@@ -46,7 +46,7 @@ noscript { position: absolute; top: 35%; text-align: center; width: 100% }
   h1 { font-size: 15px; gap: 6px }
   h1 svg { width: 23px }
   nav button { padding: 11px 8px; font-size: 13px }
-  footer button { font-size: clamp(10px, 3vw, 12px); padding-bottom: max(14px, env(safe-area-inset-bottom)) }
+  footer button { font-size: clamp(10px, 2.5vw, 12px); padding-bottom: max(14px, env(safe-area-inset-bottom)) }
   #controls span { display: none }
   footer canvas { height: 8vh }
 }
